@@ -1,15 +1,26 @@
-# ClawMate
+# 心魔 Xinmo
 
 [English](./doc/README.en.md) | 中文
 
-> 为 OpenClaw 添加一个有温度的角色伴侣。
+> 从长期目标到今天的下一步：一个有角色、有记忆、会监督执行的 OpenClaw 伴侣。
 
-她知道现在几点，知道你在做什么。你问她在哪，她就告诉你；你不问，她也可能随手发来一张自拍。
+心魔在 ClawMate 的角色、语音和图片能力上，加入 OKR、任务、时间记录、每日监督、可控记忆和本地番茄钟。现有 npm 包名、插件 ID 与 `clawmate_*` 工具名暂时保留，保证升级兼容。
 
 ---
 
 ## 功能
 
+- **目标到执行** — 使用统一 Provider 接口连接 Local、飞书 OKR、飞书任务和 Toggl
+- **任务推荐** — 根据 KR 影响、截止时间、进度风险、连续性和可用时间给出可解释排序
+- **每日监督** — 保存明确确认的今日计划，通过 OpenClaw Cron 执行早间计划、午后检查和晚间复盘，并持续计算完成度
+- **执行激励** — 从真实完成度和专注时间推导连续天数、成就和好感度，正反馈驱动坚持，绝不凭空编造
+- **情绪自适应督导** — 按用户表达的状态切换安抚/鼓励/鞭策/关怀策略，拖延时引用用户自己确认过的今日计划，并设有危机支持边界
+- **角色成长** — Agent 私有关系维度（信任/亲密/默契）用枚举增量结算，角色透露的稳定设定与经历保持前后一致
+- **世界感知** — 可选接入 wttr.in 天气与内置节日表，自然融入问候与自拍场景；深夜仍在计时时主动关怀劝其收尾
+- **跨会话记忆** — 只保存用户明确确认的资料、偏好、交流风格和目标背景，支持查看、删除和清空
+- **时间记录与番茄钟** — OpenClaw 工具负责统一计时，Tauri 2 Desktop 在菜单栏显示番茄倒计时
+- **可控活动监督** — 仅在计时中截屏，提前 5 秒提示，支持 `Esc` 取消，默认只记录应用级摘要；可显式授权复用 OpenClaw 图片理解，桌面端无需填写模型密钥，分析后两端删除原图
+- **Gateway 同步** — Desktop 通过认证 RPC 拉取权威快照、批量提交离线动作，并用 Keychain 保存连接凭据
 - **时间感知** — 根据早晨、上课、午休、傍晚、深夜等时段自动切换场景与穿搭
 - **情境生图** — 根据当前对话和状态生成角色自拍，支持写实与动漫风格
 - **主动发图** — 支持配置触发频率，在日常聊天中随机发送自拍表达关心
@@ -21,13 +32,17 @@
 
 ## 应用场景
 
+- **执行伴侣** — 目标拆解、每日计划、过程监督和复盘
+- **虚拟导师** — 学习辅导、知识答疑、进度跟踪和专注计时
 - **个人伴侣** — 日常陪伴、情感交流、生活助手
-- **虚拟导师** — 学习辅导、知识答疑、进度跟踪
 - **智能客服** — 企业服务、品牌形象、客户互动
 - **专业顾问** — 健康管理、心理咨询、职业指导
 
 ## 开发计划
 
+- ✅️ **生产力核心** — Local Provider、飞书 OKR/任务、Toggl、推荐、每日复盘
+- ✅️ **记忆与情绪日记** — 用户确认记忆、风格偏好、轻量趋势
+- ✅️ **Xinmo Desktop** — Tauri 2、SQLite/outbox、Gateway 同步、真实定时监督、每日完成度、活动时间线、菜单栏番茄钟和截图监督已实现
 - ✅️ **更多角色** — 添加不同性格和背景的内置角色
 - ✅️ **多 Agent 支持** — 多 Agent 场景下支持按 Agent 单独配置
 - ✅️ **语音交互** — 角色语音合成，支持语音对话
@@ -89,7 +104,9 @@
 npx @clawmate/clawmate
 ```
 
-交互式安装向导会引导你完成角色选择、主动发图配置、语音配置和图像服务配置；多 Agent 场景下也支持只配置某个 Agent。
+交互式安装向导会引导你完成角色选择、主动发图配置、语音配置和图像服务配置；生产力系统默认使用 Local Provider，可按 [心魔架构与 Provider 配置](packages/clawmate-companion/docs/xinmo-architecture.md) 切换飞书和 Toggl。
+
+安装完成后，可让 Agent 使用 `clawmate_supervision_schedule`，或在 Desktop 设置中确认并部署每日监督。Cron 由 Gateway 主机执行，Desktop 本机无需安装 OpenClaw。推荐规则见 [Xinmo Productivity Skill](packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md)。
 
 ### 复刻音色安装说明（阿里云 CosyVoice Clone）
 
@@ -176,7 +193,18 @@ git clone https://github.com/BytePioneer-AI/clawmate.git
 cd clawmate
 npm install
 npm run clawmate:setup
+npm run desktop:web
 ```
+
+Desktop 原生开发需要 Rust/Cargo 与 macOS 构建工具：
+
+```bash
+npm run desktop:dev
+npm run desktop:build
+```
+
+`desktop:build` 会在 `apps/xinmo-desktop/src-tauri/target/release/bundle/` 生成 macOS 应用包和 DMG。推送 `desktop-v*` 标签会触发 Desktop Release 工作流；公开分发前应配置 Apple Developer P12 证书、签名身份与 notarization secrets。
+
 多 Agent 配置示例：
 
 ```json

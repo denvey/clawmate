@@ -1,15 +1,21 @@
-# ClawMate
+# Xinmo
 
 English | [中文](../README.md)
 
-> Add a warm character companion to OpenClaw.
+> Connect long-term goals to today's next action with a character-driven OpenClaw companion.
 
-She knows what time it is and what you're doing. Ask her where she is, and she'll tell you; don't ask, and she might spontaneously send you a selfie.
+Xinmo extends ClawMate's characters, voice, and image generation with OKRs, tasks, time tracking, daily accountability, user-controlled memory, and a local Pomodoro desktop app. Existing package names, plugin IDs, and `clawmate_*` tools remain for compatibility.
 
 ---
 
 ## Features
 
+- **Goals to Execution** — Replaceable Local, Feishu OKR/Task, and Toggl providers
+- **Explainable Recommendations** — Deterministic ranking by impact, deadlines, risk, continuity, and available time
+- **Daily Accountability** — Confirmed morning plans, afternoon check-ins, and evening reviews deployed and inspected through OpenClaw Cron
+- **Controlled Memory** — Save only explicitly confirmed profile, preference, style, and goal context
+- **Desktop Focus** — Tauri 2 menu-bar Pomodoro, scheduled supervision controls, authenticated Gateway sync, SQLite outbox, native Keychain credentials, and privacy-controlled activity capture
+- **Replaceable Vision** — App-only summaries by default; remote screenshot analysis requires a configured HTTPS endpoint and explicit upload consent
 - **Time Awareness** — Morning, class, lunch break, evening, late night - scenes and outfits automatically switch with time
 - **Contextual Image Generation** — Generate selfies based on conversation content and current state (supports photorealistic and anime styles), not template-based
 - **Proactive Selfies** — Configurable trigger frequency, randomly sends selfies during casual chats to show care
@@ -76,6 +82,8 @@ npx @clawmate/clawmate
 ```
 
 The interactive installation wizard will guide you through character selection, proactive selfie configuration, and image service setup.
+
+Use `clawmate_supervision_schedule` or Xinmo Desktop Settings to confirm and deploy the three daily supervision slots. Cron runs on the Gateway host; Desktop does not require a local OpenClaw installation.
 
 After installation, say to your Agent:
 

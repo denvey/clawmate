@@ -3,7 +3,7 @@
   "version": "0.3.1",
   "private": true,
   "type": "module",
-  "description": "ClawMate companion plugin for OpenClaw",
+  "description": "Xinmo execution companion plugin for OpenClaw, compatible with ClawMate",
   "openclaw": {
     "extensions": [
       "./index.ts"
@@ -15,6 +15,6 @@
   "dependencies": {
     "@google/genai": "^1.44.0",
     "openai": "^6.22.0",
-    "ws": "^8.18.0"
+    "ws": "^8.21.0"
   }
 }

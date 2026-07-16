@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * ClawMate Companion - One-Click Installer for OpenClaw
+ * Xinmo - ClawMate-compatible one-click installer for OpenClaw
  *
  * npx @clawmate/clawmate
  */
@@ -143,7 +143,7 @@ const T = {
     openclaw_ok: "openclaw CLI 已安装",
     dir_missing: "~/.openclaw 目录不存在，正在创建...",
     dir_ok: "OpenClaw 目录就绪",
-    already_installed: "ClawMate Companion 插件已安装",
+    already_installed: "心魔（兼容 ClawMate）插件已安装",
     reinstall: "重新安装/更新配置? (y/N): ",
     no_change: "未做任何更改。",
     selected: "已选择:",
@@ -160,7 +160,7 @@ const T = {
     link_ok: "插件链接成功",
     link_fail: "openclaw plugins install 命令失败，尝试手动配置...",
     config_written: "配置已写入:",
-    summary_ready: "ClawMate Companion 已就绪!",
+    summary_ready: "心魔 Xinmo 已就绪!",
     summary_path: "插件路径:",
     summary_provider: "图像服务:",
     summary_target: "配置目标:",
@@ -194,11 +194,11 @@ const T = {
     target_configured_tag: "已配置",
     target_enabled_tag: "已启用",
     target_disabled_tag: "已停用",
-    target_shared_desc: "这里只设置共享默认值；只有单独确认过的 Agent 才会启用 ClawMate",
-    agent_enable: "启用 ClawMate",
-    agent_disable: "停止 ClawMate",
-    agent_enabled_done: "该 Agent 已启用 ClawMate",
-    agent_disabled_done: "该 Agent 已停止 ClawMate",
+    target_shared_desc: "这里只设置共享默认值；只有单独确认过的 Agent 才会启用心魔",
+    agent_enable: "启用心魔",
+    agent_disable: "停止心魔",
+    agent_enabled_done: "该 Agent 已启用心魔",
+    agent_disabled_done: "该 Agent 已停止心魔",
     clear_shared_character: "清除共享角色（回退到内置默认）",
     clear_shared_provider: "清除共享图像服务（回退到 Mock）",
     clear_shared_proactive: "清除共享主动发图设置",
@@ -324,7 +324,7 @@ const T = {
     openclaw_ok: "openclaw CLI installed",
     dir_missing: "~/.openclaw directory not found, creating...",
     dir_ok: "OpenClaw directory ready",
-    already_installed: "ClawMate Companion plugin already installed",
+    already_installed: "Xinmo (ClawMate-compatible) plugin already installed",
     reinstall: "Reinstall / update config? (y/N): ",
     no_change: "No changes made.",
     selected: "Selected:",
@@ -341,7 +341,7 @@ const T = {
     link_ok: "Plugin linked successfully",
     link_fail: "openclaw plugins install failed, trying manual config...",
     config_written: "Config written to:",
-    summary_ready: "ClawMate Companion is ready!",
+    summary_ready: "Xinmo is ready!",
     summary_path: "Plugin path:",
     summary_provider: "Image service:",
     summary_target: "Config target:",
@@ -375,11 +375,11 @@ const T = {
     target_configured_tag: "configured",
     target_enabled_tag: "enabled",
     target_disabled_tag: "stopped",
-    target_shared_desc: "Shared defaults only define fallback values; ClawMate activates only for agents you confirm individually",
-    agent_enable: "Enable ClawMate",
-    agent_disable: "Stop ClawMate",
-    agent_enabled_done: "ClawMate enabled for this agent",
-    agent_disabled_done: "ClawMate stopped for this agent",
+    target_shared_desc: "Shared defaults only define fallback values; Xinmo activates only for agents you confirm individually",
+    agent_enable: "Enable Xinmo",
+    agent_disable: "Stop Xinmo",
+    agent_enabled_done: "Xinmo enabled for this agent",
+    agent_disabled_done: "Xinmo stopped for this agent",
     clear_shared_character: "Clear shared character (use built-in default)",
     clear_shared_provider: "Clear shared image service (fall back to Mock)",
     clear_shared_proactive: "Clear shared proactive selfie setting",
@@ -1065,7 +1065,8 @@ function hasSharedScopeConfig(pluginConfig) {
     (typeof existing.selectedCharacter === "string" && existing.selectedCharacter.trim()) ||
     (typeof existing.defaultProvider === "string" && existing.defaultProvider.trim()) ||
     existing.proactiveSelfie !== undefined ||
-    existing.tts !== undefined
+    existing.tts !== undefined ||
+    existing.productivity !== undefined
   );
 }
 
@@ -1084,7 +1085,8 @@ function hasManagedAgentOverrides(agentConfig) {
     Object.prototype.hasOwnProperty.call(config, "degradeMessage") ||
     Object.prototype.hasOwnProperty.call(config, "providers") ||
     Object.prototype.hasOwnProperty.call(config, "proactiveSelfie") ||
-    Object.prototype.hasOwnProperty.call(config, "tts")
+    Object.prototype.hasOwnProperty.call(config, "tts") ||
+    Object.prototype.hasOwnProperty.call(config, "productivity")
   );
 }
 
@@ -1315,7 +1317,7 @@ function ensurePluginDependencies(pluginPath) {
 function printBanner() {
   console.log(`
 ${c("magenta", "┌──────────────────────────────────────────────────┐")}
-${c("magenta", "│")}  ${c("bright", "ClawMate Companion")} - OpenClaw Plugin Installer  ${c("magenta", "│")}
+${c("magenta", "│")}  ${c("bright", "心魔 Xinmo")} - ClawMate-Compatible Installer  ${c("magenta", "│")}
 ${c("magenta", "└──────────────────────────────────────────────────┘")}
 
 ${t("banner_desc")}

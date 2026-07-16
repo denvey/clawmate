@@ -15,6 +15,11 @@ export function resolveGeneratedAudioDir(now = new Date()): string {
   return path.join(resolveOpenClawHome(), "media", "clawmate-voice", day);
 }
 
+export function resolveStickerDir(now = new Date()): string {
+  const day = now.toISOString().slice(0, 10);
+  return path.join(resolveOpenClawHome(), "media", "clawmate-stickers", day);
+}
+
 export function resolveSoulMdPath(workspaceDir?: string): string {
   if (typeof workspaceDir === "string" && workspaceDir.trim()) {
     return path.join(workspaceDir, "SOUL.md");

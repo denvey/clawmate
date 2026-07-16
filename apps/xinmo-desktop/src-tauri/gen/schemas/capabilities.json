@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Permissions for Xinmo desktop windows","local":true,"windows":["main","capture-toast"],"permissions":["core:default","core:window:allow-hide","core:window:allow-show","global-shortcut:allow-register","global-shortcut:allow-unregister","notification:default"]}}

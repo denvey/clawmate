@@ -1,6 +1,7 @@
 # Project-specific
 doc/reference-projects/
 clawmate/image/
+*.tgz
 
 # Dependencies
 node_modules/
@@ -28,6 +29,7 @@ coverage/
 dist/
 build/
 out/
+target/
 
 # Caches
 .cache/
@@ -59,3 +61,4 @@ out/
 .codex/
 
 .claude/
+garden-gpt-image-2/

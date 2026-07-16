@@ -1,0 +1,49 @@
+name: Desktop Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - uses: apple-actions/import-codesign-certs@v3
+        if: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - run: npm run desktop:build
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Archive macOS application
+        run: ditto -c -k --sequesterRsrc --keepParent "apps/xinmo-desktop/src-tauri/target/release/bundle/macos/心魔.app" "apps/xinmo-desktop/src-tauri/target/release/bundle/macos/心魔_macos_${RUNNER_ARCH}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xinmo-desktop-macos
+          if-no-files-found: error
+          path: |
+            apps/xinmo-desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            apps/xinmo-desktop/src-tauri/target/release/bundle/macos/*.zip
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        with:
+          generate_release_notes: true
+          files: apps/xinmo-desktop/src-tauri/target/release/bundle/dmg/*.dmg

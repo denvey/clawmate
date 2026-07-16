@@ -1,0 +1,320 @@
+import { useRef, useState } from "react";
+import { CalendarCheck, Check, ChevronDown, ChevronRight, Compass, Pause, Play, Plus, RefreshCcw, ShieldCheck, Square } from "lucide-react";
+import {
+  acceptDailyCandidates,
+  convertLegacyTimeEntry,
+  createTask,
+  dismissDailyCandidates,
+  endFocusSession,
+  endLegacyTimeEntry,
+  openExternalUrl,
+  refreshDailyCandidates,
+  toggleTask,
+} from "../lib/backend";
+import { taskExternalTarget } from "../lib/external-links";
+import { formatTimer, formatTrackedTime } from "../lib/format";
+import { supervisionCopy, supervisionResultCopy } from "../lib/supervision-copy";
+import type { ActionRunner } from "../lib/actions";
+import { useConfirmation } from "../components/Confirmation";
+import { LegacyTimeEntryBanner, isDuplicateLegacyTimer } from "../components/LegacyBanner";
+import { TaskRow } from "../components/TaskRow";
+import { ProgressRing } from "../components/ProgressRing";
+import { ClassificationReview, DailyPlanEditor } from "../components/TaskEditor";
+import type { DashboardState, DesktopTask } from "../types";
+
+function DailyProgress({ dashboard, onEdit }: { dashboard: DashboardState; onEdit: () => void }) {
+  const summary = dashboard.dailySummary;
+  const progress = Math.round(summary.completionRate * 100);
+  const remaining = Math.max(0, summary.planned - summary.completed);
+  const message = summary.overdue > 0
+    ? `${summary.overdue} 项已逾期，先处理最关键的一项`
+    : remaining > 0 ? `还差 ${remaining} 项，保持节奏` : "今日计划已完成";
+  return (
+    <button className="day-summary" onClick={onEdit} aria-label={`管理今日计划，当前完成 ${progress}%`}>
+      <span className="day-summary__main">
+        <strong>今天</strong>
+        <span className="day-summary__meter" aria-hidden="true"><i style={{ width: `${progress}%` }} /></span>
+        <span className="day-summary__count">{summary.completed}/{summary.planned}</span>
+        <CalendarCheck size={15} aria-hidden="true" />
+      </span>
+      <span className="day-summary__stats">
+        <span><small>计划</small><strong>{summary.planned}</strong></span>
+        <span><small>完成</small><strong>{summary.completed}</strong></span>
+        <span><small>专注</small><strong>{formatTrackedTime(summary.trackedSeconds)}</strong></span>
+        {dashboard.gamification && dashboard.gamification.currentStreak > 0 && (
+          <span><small>连续</small><strong>{dashboard.gamification.currentStreak} 天</strong></span>
+        )}
+      </span>
+      <span className={`day-summary__message ${summary.overdue > 0 ? "has-overdue" : ""}`}>
+        {message}
+      </span>
+      {dashboard.dailyPlan?.note && <span className="day-summary__message">{dashboard.dailyPlan.note}</span>}
+    </button>
+  );
+}
+
+export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, onStartTask, onPause, onResume, onEnd }: {
+  dashboard: DashboardState;
+  busy: boolean;
+  run: ActionRunner;
+  onOpenSettings: () => void;
+  onOpenTask: (id: string) => void;
+  onStartTask: (task: DesktopTask) => void;
+  onPause: () => void;
+  onResume: () => void;
+  onEnd: () => void;
+}) {
+  const confirm = useConfirmation();
+  const [newTask, setNewTask] = useState("");
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
+  const [planEditorOpen, setPlanEditorOpen] = useState(false);
+  const [classificationReviewOpen, setClassificationReviewOpen] = useState(false);
+  const newTaskInputRef = useRef<HTMLInputElement>(null);
+  const activeTasks = dashboard.tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
+  const plannedIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
+  const todayTasks = plannedIds.map((id) => dashboard.tasks.find((task) => task.id === id)).filter((task): task is DesktopTask => Boolean(task));
+  const activeTodayTasks = todayTasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
+  const endedTasks = todayTasks.filter((task) => task.status === "completed" || task.status === "cancelled");
+  const recommendation = dashboard.recommendations[0];
+  const recommendedTask = activeTasks.find((task) => task.id === recommendation?.taskId);
+  const fallbackTask = activeTodayTasks[0] ?? recommendedTask ?? activeTasks[0];
+  const focus = dashboard.focusSession;
+  const isBreak = focus.phase !== "focus";
+  const focusTaskMissing = !isBreak
+    && focus.status !== "idle"
+    && Boolean(focus.taskId)
+    && !dashboard.tasks.some((task) => task.id === focus.taskId);
+  const supervision = supervisionCopy(dashboard);
+  const latestSupervisionResult = focus.id
+    ? dashboard.activitySummaries.find((summary) => summary.focusSessionId === focus.id)
+    : undefined;
+  const pendingClassificationCount = dashboard.tasks.filter((task) => ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus)).length;
+
+  const openTaskExternal = (task: DesktopTask) => {
+    const target = taskExternalTarget(task);
+    if (!target) return;
+    void run(
+      `open-external-${task.id}`,
+      () => openExternalUrl(target),
+      task.externalUrl ? "已在飞书中打开" : "飞书未提供该任务的直达链接，已打开飞书任务",
+    );
+  };
+
+  const focusTaskAction = (task: DesktopTask) => {
+    const isCurrent = focus.taskId === task.id && focus.status !== "idle";
+    if (isCurrent && focus.status === "running") onPause();
+    else if (isCurrent && focus.status === "paused") onResume();
+    else onStartTask(task);
+  };
+
+  const toggleTaskAction = (task: DesktopTask, completed: boolean) => {
+    const completingActive = completed && focus.taskId === task.id && focus.status !== "idle";
+    const execute = () => void run(
+      `${completed ? "complete" : "reopen"}-${task.id}`,
+      async () => {
+        if (completingActive) await endFocusSession("completed");
+        await toggleTask(task.id, completed);
+      },
+      completed ? "任务已完成" : "任务已重开",
+    );
+    if (completingActive) {
+      confirm({
+        title: "完成任务并结束专注？",
+        message: "已经记录的专注时间会保存，监督也会随本轮结束。",
+        confirmLabel: "完成并结束",
+        action: execute,
+      });
+    } else {
+      execute();
+    }
+  };
+
+  const submitTask = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const title = newTask.trim();
+    if (!title) return;
+    const completed = await run("create-task", () => createTask(title), "任务已添加，目标路径将在后台归类");
+    if (completed) setNewTask("");
+  };
+
+  const sessionProgress = focus.totalSeconds > 0
+    ? Math.round((1 - focus.remainingSeconds / focus.totalSeconds) * 100)
+    : 0;
+
+  return (
+    <>
+      {dashboard.legacyTimeEntry && !isDuplicateLegacyTimer(dashboard.legacyTimeEntry, focus) && (
+        <LegacyTimeEntryBanner
+          entry={dashboard.legacyTimeEntry}
+          focus={focus}
+          busy={busy}
+          onContinue={onResume}
+          onConvert={() => void run("convert-legacy", convertLegacyTimeEntry, "已将这段计时转为专注")}
+          onEnd={() => void run("end-legacy", endLegacyTimeEntry, "已保存并结束独立计时")}
+        />
+      )}
+
+      <section className={`card focus-card status-${focus.status} ${isBreak ? "is-break" : ""}`} aria-labelledby="focus-heading">
+        <DailyProgress dashboard={dashboard} onEdit={() => setPlanEditorOpen(true)} />
+        <div className="focus-status">
+          <span id="focus-heading">{isBreak ? (focus.status === "running" ? "休息中" : "准备休息") : focus.status === "running" ? "专注中" : focus.status === "paused" ? "专注已暂停" : "准备专注"}</span>
+          <i aria-hidden="true" />
+          <span className={`phase phase-${focus.phase}`}>{isBreak ? (focus.phase === "long_break" ? "长休息" : "短休息") : "专注"}</span>
+        </div>
+        <div className="timer-line">
+          <time>{formatTimer(focus.remainingSeconds)}</time>
+          <ProgressRing progress={focus.status === "idle" && !isBreak ? 0 : sessionProgress} size={64} thickness={3} className="focus-ring">
+            <button
+              className="primary-icon focus-control"
+              disabled={busy}
+              onClick={() => {
+                if (focus.status === "running") onPause();
+                else if (focus.status === "paused" && focusTaskMissing) {
+                  if (fallbackTask) onStartTask(fallbackTask);
+                  else newTaskInputRef.current?.focus();
+                }
+                else if (focus.status === "paused" || isBreak) onResume();
+                else if (fallbackTask) onStartTask(fallbackTask);
+                else newTaskInputRef.current?.focus();
+              }}
+              aria-label={focus.status === "running"
+                ? "暂停"
+                : focus.status === "paused" && focusTaskMissing
+                  ? fallbackTask ? "原任务已移除，开始推荐任务" : "原任务已移除，添加任务"
+                  : focus.status === "paused"
+                    ? "继续"
+                    : isBreak ? "开始休息" : fallbackTask ? "开始推荐任务" : "添加任务"}
+            >
+              {focus.status === "running"
+                ? <Pause size={22} fill="currentColor" />
+                : !isBreak && focus.status === "idle" && !fallbackTask
+                  ? <Plus size={22} />
+                  : <Play size={22} fill="currentColor" />}
+            </button>
+          </ProgressRing>
+        </div>
+        <div className="focus-task">
+          <strong>{isBreak
+            ? "离开屏幕，活动一下"
+            : focus.status !== "idle"
+              ? focus.taskTitle ?? "原专注任务已移除"
+              : fallbackTask?.title ?? "添加一项任务开始"}</strong>
+          <span>{focusTaskMissing
+            ? "原任务已从任务列表移除，可结束本轮或开始下一项"
+            : focus.status === "idle" && !isBreak
+              ? `今日已完成 ${focus.completedFocusSessions} 个番茄`
+              : `本轮已专注 ${formatTrackedTime(focus.elapsedSeconds)}`}</span>
+        </div>
+        {(focus.status !== "idle" || isBreak) && (
+          <div className="focus-actions">
+            <button className="focus-end-action" onClick={onEnd} disabled={busy}>
+              <Square size={13} fill="currentColor" />
+              <span>{isBreak ? "跳过休息" : "结束本轮"}</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="card task-section" aria-labelledby="tasks-heading">
+        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{activeTodayTasks.length} 未完成</span></div>
+        <form className="quick-add" onSubmit={submitTask}>
+          <Plus size={16} />
+          <input ref={newTaskInputRef} value={newTask} onChange={(event) => setNewTask(event.target.value)} placeholder="输入任务，保存后由 AI 归类" aria-label="任务标题" />
+          <button type="submit" disabled={busy || !newTask.trim()}>添加</button>
+        </form>
+        <div className="task-list">
+          {activeTodayTasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              active={focus.taskId === task.id && focus.status !== "idle"}
+              paused={focus.status === "paused"}
+              planned={dashboard.dailySummary.plannedTaskIds.includes(task.id)}
+              busy={busy}
+              onOpen={onOpenTask}
+              onFocus={focusTaskAction}
+              onOpenExternal={openTaskExternal}
+              onToggle={(item) => toggleTaskAction(item, true)}
+            />
+          ))}
+          {activeTodayTasks.length === 0 && <div className="empty-state"><strong>今天还没有待执行任务</strong><span>从下面的 AI 候选中选择，或打开今日计划添加已有任务。</span></div>}
+        </div>
+        {endedTasks.length > 0 && (
+          <details className="completed-group">
+            <summary>已结束 {endedTasks.length}</summary>
+            {endedTasks.map((task) => (
+              <TaskRow key={task.id} task={task} active={false} paused={false} planned={dashboard.dailySummary.plannedTaskIds.includes(task.id)} busy={busy} onOpen={onOpenTask} onFocus={focusTaskAction} onOpenExternal={openTaskExternal} onToggle={(item) => toggleTaskAction(item, false)} />
+            ))}
+          </details>
+        )}
+        {pendingClassificationCount > 0 && (
+          <button className="classification-entry" type="button" onClick={() => setClassificationReviewOpen(true)}>
+            <Compass size={16} /><span><strong>{pendingClassificationCount} 项等待确认目标路径</strong><small>任务已经保存，不影响现在开始执行</small></span><ChevronRight size={15} />
+          </button>
+        )}
+      </section>
+
+      {dashboard.dailyCandidates.length > 0 && (
+        <details className="card candidate-section" open>
+          <summary className="section-heading candidate-summary">
+            <div><span className="section-kicker">由目标推导</span><h2 id="candidate-heading">AI 今日候选</h2></div>
+            <span className="candidate-summary__tools">
+              <button className="icon-button" onClick={(event) => { event.preventDefault(); void run("refresh-candidates", refreshDailyCandidates, "已请求更新今日候选"); }} disabled={busy} aria-label="更新 AI 今日候选"><RefreshCcw size={14} /></button>
+              <ChevronDown size={15} aria-hidden="true" />
+            </span>
+          </summary>
+          <div className="candidate-list">
+            {dashboard.dailyCandidates.map((candidate) => {
+              const task = candidate.taskId ? dashboard.tasks.find((item) => item.id === candidate.taskId) : undefined;
+              const title = task?.title ?? candidate.proposedTitle ?? "未命名行动";
+              return (
+                <label className="candidate-row" key={candidate.id}>
+                  <input type="checkbox" checked={selectedCandidateIds.has(candidate.id)} onChange={(event) => setSelectedCandidateIds((current) => {
+                    const next = new Set(current); if (event.target.checked) next.add(candidate.id); else next.delete(candidate.id); return next;
+                  })} />
+                  <span><strong>{title}</strong><small>{candidate.kind === "new_action" ? "AI 建议的新行动 · 确认后才创建" : "已有任务"} · {candidate.estimatedPomodoros ?? 1} 个番茄</small><p>{candidate.reason}</p></span>
+                  {task && <button type="button" className="candidate-open" onClick={(event) => { event.preventDefault(); onOpenTask(task.id); }} aria-label={`打开任务 ${title}`}><ChevronRight size={16} /></button>}
+                </label>
+              );
+            })}
+            <div className="candidate-actions">
+              <button className="text-button is-secondary" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("dismiss-candidates", () => dismissDailyCandidates([...selectedCandidateIds]), "已移除所选候选").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}>暂不考虑</button>
+              <button className="save-task" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("accept-candidates", () => acceptDailyCandidates([...selectedCandidateIds]), "已加入今日任务").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}><Check size={16} />加入今日</button>
+            </div>
+          </div>
+        </details>
+      )}
+      {dashboard.dailyCandidates.length === 0 && (
+        <div className="candidate-hint">
+          <span>还没有 AI 今日候选，连接后由规划助手生成。</span>
+          <button className="text-button is-secondary" onClick={() => void run("refresh-candidates", refreshDailyCandidates, "已请求更新今日候选")} disabled={busy} aria-label="更新 AI 今日候选">生成候选</button>
+        </div>
+      )}
+
+      <section className={`card supervision-panel ${dashboard.supervision.enabled ? "is-active" : ""}`} aria-label="截屏监督状态">
+        <button type="button" className="supervision-strip" onClick={onOpenSettings}>
+          <ShieldCheck size={18} />
+          <div><strong>{supervision.title}</strong><span>{supervision.detail}</span></div>
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
+        {latestSupervisionResult && (
+          <div className={`supervision-result status-${latestSupervisionResult.alignment}`} role="status" aria-live="polite">
+            <div className="supervision-result__meta">
+              <span>最近检查</span>
+              <time>{new Date(latestSupervisionResult.capturedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>
+            </div>
+            <strong>{supervisionResultCopy(latestSupervisionResult.alignment)}</strong>
+            <p>{latestSupervisionResult.note ?? latestSupervisionResult.applications.join("、")}</p>
+          </div>
+        )}
+      </section>
+
+      {planEditorOpen && (
+        <DailyPlanEditor dashboard={dashboard} onClose={() => setPlanEditorOpen(false)} onSaved={async () => { setPlanEditorOpen(false); await run("save-plan", async () => undefined); }} />
+      )}
+      {classificationReviewOpen && <ClassificationReview dashboard={dashboard} onClose={() => setClassificationReviewOpen(false)} onSaved={async () => { setClassificationReviewOpen(false); await run("classification-saved", async () => undefined, "目标路径已确认并锁定"); }} />}
+    </>
+  );
+}
+
+export { DailyProgress };

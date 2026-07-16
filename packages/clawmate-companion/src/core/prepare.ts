@@ -1,5 +1,6 @@
 import { loadCharacterAssets } from "./characters";
 import { resolveTimeState } from "./time-state";
+import { describeWorldState, type WorldState } from "./world-state";
 import type { CharacterStyle, ClawMateConfig, SelfieMode } from "./types";
 
 export interface PrepareResult {
@@ -9,6 +10,7 @@ export interface PrepareResult {
     recommendedOutfit: string;
     recommendedLighting: string;
   };
+  worldContext: string | null;
   modeGuide: {
     mode: SelfieMode;
     requirements: string[];
@@ -27,6 +29,7 @@ export interface PrepareSelfieOptions {
   config: ClawMateConfig;
   cwd?: string;
   now?: Date;
+  world?: WorldState | null;
 }
 
 const SHARED_RULES = [
@@ -105,6 +108,7 @@ export async function prepareSelfie(options: PrepareSelfieOptions): Promise<Prep
       recommendedOutfit: timeState.state.outfit ?? "",
       recommendedLighting: timeState.state.lighting ?? "",
     },
+    worldContext: options.world ? describeWorldState(options.world) || null : null,
     modeGuide: {
       mode,
       requirements: MODE_REQUIREMENTS[mode],

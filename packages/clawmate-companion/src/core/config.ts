@@ -2,14 +2,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { ClawMateError } from "./errors";
+import { normalizePresenceConfig } from "./companion-presence";
 import type {
   ClawMateConfig,
+  CompanionConfig,
   FallbackPolicy,
   ProviderConfig,
   ProvidersConfig,
   RetryPolicy,
   ProactiveSelfieConfig,
+  ProductivityConfig,
   TtsConfig,
+  WorldConfig,
 } from "./types";
 
 const DEFAULT_CHARACTER_ROOT = path.join("skills", "clawmate-companion", "assets", "characters");
@@ -91,8 +95,59 @@ function normalizeProactiveSelfie(value: unknown): ProactiveSelfieConfig {
   };
 }
 
+function normalizeProductivity(value: unknown): ProductivityConfig {
+  const source = asObject(value);
+  const recommendationLimit = toFiniteNumber(source.recommendationLimit);
+  const providers: Record<string, Record<string, unknown>> = {};
+
+  for (const [name, rawConfig] of Object.entries(asObject(source.providers))) {
+    if (rawConfig && typeof rawConfig === "object" && !Array.isArray(rawConfig)) {
+      providers[name] = rawConfig as Record<string, unknown>;
+    }
+  }
+
+  return {
+    enabled: source.enabled !== false,
+    dataRoot: normalizeText(source.dataRoot) || undefined,
+    workspaceId: normalizeText(source.workspaceId) || "personal",
+    planningAgentId: normalizeText(source.planningAgentId) || "main",
+    allowedWorkspaceIds: Array.isArray(source.allowedWorkspaceIds)
+      ? [...new Set(source.allowedWorkspaceIds
+          .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+          .map((item) => item.trim()))]
+      : [normalizeText(source.workspaceId) || "personal"],
+    okrProvider: normalizeText(source.okrProvider) || "local",
+    taskProvider: normalizeText(source.taskProvider) || "local",
+    timeProvider: normalizeText(source.timeProvider) || "local",
+    recommendationLimit:
+      recommendationLimit !== null && Number.isInteger(recommendationLimit) && recommendationLimit > 0
+        ? Math.min(recommendationLimit, 10)
+        : 3,
+    providers,
+  };
+}
+
 function normalizeBaseUrl(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value.trim().replace(/\/+$/, "") : fallback;
+}
+
+function normalizeWorld(value: unknown): WorldConfig {
+  const source = asObject(value);
+  return {
+    weatherEnabled: source.weatherEnabled === true,
+    location: normalizeText(source.location),
+    holidaysEnabled: source.holidaysEnabled !== false,
+  };
+}
+
+function normalizeCompanion(value: unknown): CompanionConfig {
+  const source = asObject(value);
+  return {
+    relationshipEnabled: source.relationshipEnabled !== false,
+    stickerEnabled: source.stickerEnabled === true,
+    stickerBaseUrl: normalizeBaseUrl(source.stickerBaseUrl, "https://api.tangdouz.com"),
+    presence: normalizePresenceConfig(source.presence),
+  };
 }
 
 function normalizeTts(value: unknown): TtsConfig {
@@ -190,6 +245,9 @@ export function normalizeConfig(raw: unknown): ClawMateConfig {
     providers,
     proactiveSelfie: normalizeProactiveSelfie(source.proactiveSelfie),
     tts: normalizeTts(source.tts),
+    productivity: normalizeProductivity(source.productivity),
+    world: normalizeWorld(source.world),
+    companion: normalizeCompanion(source.companion),
     userCharacterRoot:
       typeof source.userCharacterRoot === "string" && source.userCharacterRoot
         ? source.userCharacterRoot

@@ -1,11 +1,17 @@
 {
   "name": "@clawmate/clawmate",
   "version": "0.3.1",
-  "description": "One-click installer for the ClawMate OpenClaw companion plugin",
+  "description": "One-click installer for Xinmo, compatible with the ClawMate OpenClaw plugin",
   "license": "MIT",
   "type": "commonjs",
+  "workspaces": [
+    "apps/*"
+  ],
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "esbuild": "^0.28.1"
   },
   "bin": {
     "clawmate": "bin/clawmate.cjs"
@@ -22,10 +28,18 @@
     "packages/clawmate-companion/skills/clawmate-companion/assets",
     "packages/clawmate-companion/skills/clawmate-companion-tts/SKILL.md",
     "packages/clawmate-companion/skills/clawmate-companion-tts/SKILL.zh.md",
+    "packages/clawmate-companion/skills/xinmo-productivity",
+    "packages/clawmate-companion/docs/xinmo-architecture.md",
     "packages/clawmate-companion/src/core",
+    "!packages/clawmate-companion/src/**/*.test.ts",
     "packages/clawmate-companion/src/plugin.ts"
   ],
   "scripts": {
+    "typecheck": "tsc --noEmit && npm run typecheck --workspace @xinmo/desktop",
+    "test": "node --import tsx --test packages/clawmate-companion/src/**/*.test.ts && npm test --workspace @xinmo/desktop",
+    "desktop:dev": "npm run tauri dev --workspace @xinmo/desktop",
+    "desktop:build": "npm run tauri build --workspace @xinmo/desktop",
+    "desktop:web": "npm run dev --workspace @xinmo/desktop",
     "clawmate:plugin:check": "node packages/clawmate-companion/scripts/check-manifest-id.mjs",
     "clawmate:probe:openai": "cd packages/clawmate-companion && node --import tsx skills/clawmate-companion/scripts/probe-openai-edits.ts",
     "clawmate:probe:tts": "cd packages/clawmate-companion && node --import tsx scripts/probe-qwen-tts.ts",

@@ -1,8 +1,36 @@
 {
   "id": "clawmate-companion",
-  "name": "ClawMate Companion",
-  "description": "角色化自拍生成插件（Tool + Skill）",
+  "name": "心魔 Xinmo",
+  "description": "兼容 ClawMate 的执行陪伴插件：角色、目标、任务、时间、语音与图片",
   "version": "0.3.1",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "clawmate_prepare_selfie",
+      "clawmate_generate_selfie",
+      "clawmate_generate_tts",
+      "clawmate_prepare_character",
+      "clawmate_create_character",
+      "clawmate_companion",
+      "clawmate_task",
+      "clawmate_okr",
+      "clawmate_project",
+      "clawmate_execution_context",
+      "clawmate_daily_candidates",
+      "clawmate_time",
+      "clawmate_recommend_tasks",
+      "clawmate_daily_plan",
+      "clawmate_daily_review",
+      "clawmate_supervision_schedule",
+      "clawmate_memory",
+      "clawmate_mood"
+    ],
+    "gatewayMethodDispatch": [
+      "authenticated-request"
+    ]
+  },
   "skills": [
     "./skills"
   ],
@@ -80,6 +108,106 @@
             "type": "number",
             "minimum": 0,
             "maximum": 1
+          }
+        }
+      },
+      "world": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "weatherEnabled": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "string"
+          },
+          "holidaysEnabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "companion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "relationshipEnabled": {
+            "type": "boolean"
+          },
+          "stickerEnabled": {
+            "type": "boolean"
+          },
+          "stickerBaseUrl": {
+            "type": "string"
+          },
+          "presence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "breakChat": { "type": "boolean" },
+              "randomChat": { "type": "boolean" },
+              "randomWindow": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "start": { "type": "string" },
+                  "end": { "type": "string" }
+                }
+              },
+              "maxPerDay": { "type": "integer", "minimum": 1, "maximum": 10 },
+              "minGapMinutes": { "type": "integer", "minimum": 15, "maximum": 720 },
+              "quietHours": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "start": { "type": "string" },
+                  "end": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "productivity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "dataRoot": {
+            "type": "string"
+          },
+          "workspaceId": {
+            "type": "string"
+          },
+          "planningAgentId": {
+            "type": "string"
+          },
+          "allowedWorkspaceIds": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "okrProvider": {
+            "type": "string"
+          },
+          "taskProvider": {
+            "type": "string"
+          },
+          "timeProvider": {
+            "type": "string"
+          },
+          "recommendationLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "providers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
           }
         }
       },
@@ -258,6 +386,106 @@
                   "type": "number",
                   "minimum": 0,
                   "maximum": 1
+                }
+              }
+            },
+            "world": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "weatherEnabled": {
+                  "type": "boolean"
+                },
+                "location": {
+                  "type": "string"
+                },
+                "holidaysEnabled": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "companion": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "relationshipEnabled": {
+                  "type": "boolean"
+                },
+                "stickerEnabled": {
+                  "type": "boolean"
+                },
+                "stickerBaseUrl": {
+                  "type": "string"
+                },
+                "presence": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": { "type": "boolean" },
+                    "breakChat": { "type": "boolean" },
+                    "randomChat": { "type": "boolean" },
+                    "randomWindow": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": { "type": "string" },
+                        "end": { "type": "string" }
+                      }
+                    },
+                    "maxPerDay": { "type": "integer", "minimum": 1, "maximum": 10 },
+                    "minGapMinutes": { "type": "integer", "minimum": 15, "maximum": 720 },
+                    "quietHours": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": { "type": "string" },
+                        "end": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "productivity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "dataRoot": {
+                  "type": "string"
+                },
+                "workspaceId": {
+                  "type": "string"
+                },
+                "planningAgentId": {
+                  "type": "string"
+                },
+                "allowedWorkspaceIds": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "okrProvider": {
+                  "type": "string"
+                },
+                "taskProvider": {
+                  "type": "string"
+                },
+                "timeProvider": {
+                  "type": "string"
+                },
+                "recommendationLimit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "providers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
                 }
               }
             },

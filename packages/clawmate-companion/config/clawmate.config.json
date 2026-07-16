@@ -17,6 +17,40 @@
     "enabled": false,
     "probability": 0.1
   },
+  "world": {
+    "weatherEnabled": false,
+    "location": "",
+    "holidaysEnabled": true
+  },
+  "companion": {
+    "relationshipEnabled": true,
+    "stickerEnabled": false,
+    "stickerBaseUrl": "https://api.tangdouz.com"
+  },
+  "productivity": {
+    "enabled": true,
+    "workspaceId": "personal",
+    "planningAgentId": "main",
+    "allowedWorkspaceIds": ["personal"],
+    "okrProvider": "local",
+    "taskProvider": "local",
+    "timeProvider": "local",
+    "recommendationLimit": 3,
+    "providers": {
+      "feishu": {
+        "command": "lark-cli",
+        "identity": "user",
+        "includeProgress": true,
+        "timeoutMs": 30000,
+        "maxPages": 10
+      },
+      "toggl": {
+        "command": "toggl",
+        "timeoutMs": 30000,
+        "maxEntries": 10000
+      }
+    }
+  },
   "tts": {
     "enabled": false,
     "provider": "aliyun-official",

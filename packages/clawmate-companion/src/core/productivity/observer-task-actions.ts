@@ -1,0 +1,114 @@
+import type { TaskProvider } from "./ports";
+import type { ObserverAction } from "./protocol";
+import type { Task, UpdateTaskInput } from "./types";
+
+export interface ObserverTaskActionResult {
+  clientTaskId?: string;
+  task?: Task;
+}
+
+export function resolveObserverTaskAliases(
+  action: ObserverAction,
+  aliases: Map<string, string>,
+): ObserverAction {
+  if (action.type === "task.create") return action;
+  if (action.type === "daily_plan.update") {
+    return {
+      ...action,
+      taskIds: action.taskIds.map((taskId) => aliases.get(taskId) ?? taskId),
+    };
+  }
+  if ("taskId" in action && action.taskId && aliases.has(action.taskId)) {
+    return { ...action, taskId: aliases.get(action.taskId)! } as ObserverAction;
+  }
+  return action;
+}
+
+export function resolveObserverProjectAliases(action: ObserverAction, aliases: Map<string, string>): ObserverAction {
+  if (action.type === "project.create") return action;
+  if ("projectId" in action && typeof action.projectId === "string" && aliases.has(action.projectId)) {
+    return { ...action, projectId: aliases.get(action.projectId)! } as ObserverAction;
+  }
+  return action;
+}
+
+function normalizedOptionalText(value: string | null): string | undefined {
+  return value?.trim() || undefined;
+}
+
+function taskMatchesUpdate(
+  task: Task,
+  action: Extract<ObserverAction, { type: "task.update" }>,
+): boolean {
+  return task.title === action.title.trim()
+    && task.description === normalizedOptionalText(action.description)
+    && task.priority === action.priority
+    && task.dueAt === (action.dueAt ?? undefined)
+    && task.objectiveId === (action.objectiveId ?? undefined)
+    && task.keyResultId === (action.keyResultId ?? undefined)
+    && task.projectId === (action.projectId ?? undefined)
+    && task.estimatedPomodoros === (action.estimatedPomodoros ?? undefined);
+}
+
+export async function applyObserverTaskAction(
+  provider: TaskProvider,
+  action: ObserverAction,
+  eventId: string,
+): Promise<ObserverTaskActionResult | null> {
+  switch (action.type) {
+    case "task.create": {
+      const task = await provider.createTask({
+        title: action.title,
+        idempotencyKey: eventId,
+        description: action.description,
+        listId: action.listId,
+        parentTaskId: action.parentTaskId,
+        priority: action.priority,
+        dueAt: action.dueAt,
+        assigneeIds: action.assigneeIds,
+        objectiveId: action.objectiveId,
+        keyResultId: action.keyResultId,
+        projectId: action.projectId,
+        classification: action.classification,
+        origin: action.origin,
+        estimatedPomodoros: action.estimatedPomodoros,
+        tags: action.tags,
+      });
+      return { task, clientTaskId: action.clientTaskId };
+    }
+    case "task.update": {
+      const current = await provider.getTask(action.taskId);
+      if (current && taskMatchesUpdate(current, action)) return { task: current };
+      const input: UpdateTaskInput = {
+        title: action.title,
+        description: action.description,
+        priority: action.priority,
+        dueAt: action.dueAt,
+        objectiveId: action.objectiveId,
+        keyResultId: action.keyResultId,
+        projectId: action.projectId,
+        estimatedPomodoros: action.estimatedPomodoros,
+        expectedRevision: action.expectedRevision,
+      };
+      return { task: await provider.updateTask(action.taskId, input) };
+    }
+    case "task.complete": {
+      const current = await provider.getTask(action.taskId);
+      if (current?.status === "completed") return { task: current };
+      return { task: await provider.completeTask(action.taskId, action.expectedRevision) };
+    }
+    case "task.reopen": {
+      const current = await provider.getTask(action.taskId);
+      if (current?.status === "todo") return { task: current };
+      return { task: await provider.reopenTask(action.taskId, action.expectedRevision) };
+    }
+    case "task.delete": {
+      const current = await provider.getTask(action.taskId);
+      if (!current) return {};
+      await provider.deleteTask(action.taskId, action.expectedRevision);
+      return {};
+    }
+    default:
+      return null;
+  }
+}

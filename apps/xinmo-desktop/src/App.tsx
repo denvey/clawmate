@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { CalendarCheck, CheckCircle2, CircleAlert, History, Settings, Target, TimerReset, X } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import {
+  endFocusSession,
+  getDashboardState,
+  isTauri,
+  openExternalUrl,
+  pauseFocusSession,
+  resumeFocusSession,
+  startFocusSession,
+} from "./lib/backend";
+import { taskExternalTarget } from "./lib/external-links";
+import { headerDate } from "./lib/format";
+import type { ActionRunner } from "./lib/actions";
+import {
+  ConfirmationContext,
+  ConfirmationDialog,
+  type ConfirmationOptions,
+  type ConfirmationRequester,
+} from "./components/Confirmation";
+import { DeviationAlertBanner } from "./components/AppChrome";
+import { CaptureToast } from "./components/CaptureToast";
+import { TaskEditor } from "./components/TaskEditor";
+import { TodayView } from "./views/TodayView";
+import { GoalsView } from "./views/GoalsView";
+import { RecordsView } from "./views/RecordsView";
+import { SettingsView, type SettingsGroup } from "./views/SettingsView";
+import type { DashboardState, DesktopTask, SupervisionDeviationAlert } from "./types";
+
+// Re-exports kept stable for App.test.tsx
+export { ConfirmationDialog } from "./components/Confirmation";
+export { DeviationAlertBanner } from "./components/AppChrome";
+export { TaskRow } from "./components/TaskRow";
+export { LegacyTimeEntryBanner } from "./components/LegacyBanner";
+export { TodayView } from "./views/TodayView";
+export { GoalsView } from "./views/GoalsView";
+
+type View = "today" | "goals" | "records" | "settings";
+
+function initialView(): View {
+  const view = new URLSearchParams(window.location.search).get("view");
+  return view === "goals" || view === "records" || view === "settings" ? view : "today";
+}
+
+function MainApp() {
+  const [dashboard, setDashboard] = useState<DashboardState>();
+  const [view, setView] = useState<View>(initialView);
+  const [error, setError] = useState<string>();
+  const [busyAction, setBusyAction] = useState<string>();
+  const [actionNotice, setActionNotice] = useState<{ message: string; error?: boolean }>();
+  const [deviationAlert, setDeviationAlert] = useState<SupervisionDeviationAlert>();
+  const [editingTaskId, setEditingTaskId] = useState<string>();
+  const [returnView, setReturnView] = useState<Exclude<View, "settings">>("today");
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("focus");
+  const [confirmation, setConfirmation] = useState<ConfirmationOptions>();
+
+  const refresh = useCallback(async () => {
+    try {
+      setDashboard(await getDashboardState());
+      setError(undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 1000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (dashboard?.recoveryNotice) setActionNotice({ message: dashboard.recoveryNotice });
+  }, [dashboard?.recoveryNotice]);
+
+  useEffect(() => {
+    if (!actionNotice) return;
+    const timer = window.setTimeout(
+      () => setActionNotice(undefined),
+      actionNotice.error ? 8000 : 3600,
+    );
+    return () => window.clearTimeout(timer);
+  }, [actionNotice]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const cleanup = listen<SupervisionDeviationAlert>("supervision://deviation", (event) => {
+      setDeviationAlert(event.payload);
+      void refresh();
+    });
+    return () => { void cleanup.then((unlisten) => unlisten()); };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const cleanup = listen<{ alignment: "aligned" | "misaligned" | "uncertain"; note: string }>("supervision://analysis", (event) => {
+      const prefix = event.payload.alignment === "aligned"
+        ? "监督检查完成：与当前任务一致"
+        : event.payload.alignment === "misaligned"
+          ? "监督检查完成：可能已经偏离任务"
+          : "监督检查完成：暂时无法确定是否偏离";
+      setActionNotice({ message: `${prefix} · ${event.payload.note}` });
+      void refresh();
+    });
+    return () => { void cleanup.then((unlisten) => unlisten()); };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const cleanup = listen<string | null>("supervision://finished", (event) => {
+      if (!event.payload) return;
+      setActionNotice({ message: `监督检查未完成：${event.payload}`, error: true });
+      void refresh();
+    });
+    return () => { void cleanup.then((unlisten) => unlisten()); };
+  }, [refresh]);
+
+  const run = useCallback<ActionRunner>(async (key, action, success) => {
+    if (busyAction) return false;
+    setBusyAction(key);
+    setActionNotice(undefined);
+    try {
+      await action();
+      await refresh();
+      if (success) setActionNotice({ message: success });
+      return true;
+    } catch (reason) {
+      setActionNotice({ message: reason instanceof Error ? reason.message : String(reason), error: true });
+      return false;
+    } finally {
+      setBusyAction(undefined);
+    }
+  }, [busyAction, refresh]);
+
+  const openSettings = (group: SettingsGroup = "focus") => {
+    if (view !== "settings") setReturnView(view);
+    setSettingsGroup(group);
+    setView("settings");
+  };
+
+  const requestConfirmation = useCallback<ConfirmationRequester>((options) => {
+    setConfirmation(options);
+  }, []);
+
+  const confirmCurrentAction = () => {
+    const action = confirmation?.action;
+    setConfirmation(undefined);
+    if (action) void action();
+  };
+
+  const startTask = (task: DesktopTask) => {
+    if (!dashboard) return;
+    const focus = dashboard.focusSession;
+    if (focus.taskId === task.id && focus.status === "paused") {
+      void run("resume-focus", resumeFocusSession, "已继续专注");
+      return;
+    }
+    const replaceCurrent = focus.phase === "focus" && focus.status !== "idle" && focus.taskId !== task.id;
+    const execute = () => void run(
+      `start-${task.id}`,
+      () => startFocusSession(task.id, replaceCurrent),
+      `已开始专注：${task.title}`,
+    );
+    if (replaceCurrent) {
+      requestConfirmation({
+        title: "切换专注任务？",
+        message: `结束“${focus.taskTitle ?? "当前任务"}”并开始“${task.title}”。已经记录的时间会保留。`,
+        confirmLabel: "结束并开始",
+        action: execute,
+      });
+    } else {
+      execute();
+    }
+  };
+
+  const pauseCurrent = () => { void run("pause-focus", pauseFocusSession, "专注与监督已暂停"); };
+  const resumeCurrent = () => {
+    void run(
+      "resume-focus",
+      resumeFocusSession,
+      dashboard?.legacyTimeEntry ? "已保存独立计时并继续专注" : "已继续专注",
+    );
+  };
+  const endCurrent = () => {
+    if (!dashboard) return;
+    const isBreak = dashboard.focusSession.phase !== "focus";
+    const execute = () => void run("end-focus", () => endFocusSession("cancelled"), isBreak ? "已跳过休息" : "本轮专注已结束");
+    if (isBreak) {
+      execute();
+    } else {
+      requestConfirmation({
+        title: "结束本轮专注？",
+        message: "已经记录的时间会保存，监督会立即停止。",
+        confirmLabel: "结束本轮",
+        destructive: true,
+        action: execute,
+      });
+    }
+  };
+
+  const syncLabel = useMemo(() => {
+    if (!dashboard) return "连接中";
+    if (dashboard.sync.conflictEvents > 0) return `${dashboard.sync.conflictEvents} 冲突`;
+    return dashboard.sync.pendingEvents > 0 ? `${dashboard.sync.pendingEvents} 待同步` : "已同步";
+  }, [dashboard]);
+
+  if (!dashboard) return <main className="loading-state"><TimerReset size={24} /><span>{error ?? "正在读取本地状态"}</span></main>;
+
+  return (
+    <ConfirmationContext.Provider value={requestConfirmation}>
+    <main className="app-shell">
+      <header className="app-header">
+        <div className="brand-copy"><strong>心魔</strong><span>Xinmo</span></div>
+        <button className="header-status" onClick={() => dashboard.sync.conflictEvents && openSettings("sync")} disabled={!dashboard.sync.conflictEvents}>
+          <strong>{headerDate()}</strong>
+          <span className={`sync-label ${dashboard.sync.conflictEvents ? "has-conflict" : dashboard.sync.pendingEvents ? "has-pending" : ""}`}>{syncLabel}</span>
+        </button>
+        <div className="header-actions">
+          <button className="icon-button" onClick={() => openSettings("focus")} aria-label="打开设置" title="设置">
+            <Settings size={18} />
+          </button>
+        </div>
+      </header>
+
+      {error && <div className="error-banner">{error}</div>}
+      {actionNotice && (
+        <div className={`action-notice ${actionNotice.error ? "is-error" : ""}`} role={actionNotice.error ? "alert" : "status"} aria-live="polite">
+          {actionNotice.error ? <CircleAlert size={14} aria-hidden="true" /> : <CheckCircle2 size={14} aria-hidden="true" />}
+          <span>{actionNotice.message}</span>
+          <button type="button" onClick={() => setActionNotice(undefined)} aria-label="关闭提示"><X size={13} /></button>
+        </div>
+      )}
+      {deviationAlert && (
+        <DeviationAlertBanner
+          alert={deviationAlert}
+          onReturnToTask={() => { setView("today"); setDeviationAlert(undefined); }}
+          onDismiss={() => setDeviationAlert(undefined)}
+        />
+      )}
+
+      <div className="app-content">
+        {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
+        {view === "goals" && <GoalsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} />}
+        {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => setView("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
+        {view === "settings" && <SettingsView dashboard={dashboard} refresh={refresh} initialGroup={settingsGroup} onBack={() => setView(returnView)} />}
+      </div>
+
+      {view !== "settings" && <nav className="app-nav" aria-label="主导航">
+        <button className={view === "today" ? "is-active" : ""} onClick={() => setView("today")}><CalendarCheck size={18} /><span>今天</span></button>
+        <button className={view === "goals" ? "is-active" : ""} onClick={() => setView("goals")}><Target size={18} /><span>目标</span></button>
+        <button className={view === "records" ? "is-active" : ""} onClick={() => setView("records")}><History size={18} /><span>记录</span></button>
+      </nav>}
+
+      {editingTaskId && dashboard.tasks.find((task) => task.id === editingTaskId) && (
+        <TaskEditor
+          key={editingTaskId}
+          task={dashboard.tasks.find((task) => task.id === editingTaskId)!}
+          dashboard={dashboard}
+          onClose={() => setEditingTaskId(undefined)}
+          onSaved={async () => { setEditingTaskId(undefined); await refresh(); setActionNotice({ message: "任务已保存" }); }}
+          onDeleted={async () => { setEditingTaskId(undefined); await refresh(); setActionNotice({ message: "任务已删除" }); }}
+          onOpenExternal={(task) => {
+            const target = taskExternalTarget(task);
+            if (target) void run(
+              `open-external-${task.id}`,
+              () => openExternalUrl(target),
+              task.externalUrl ? "已在飞书中打开" : "飞书未提供该任务的直达链接，已打开飞书任务",
+            );
+          }}
+        />
+      )}
+      {confirmation && (
+        <ConfirmationDialog
+          options={confirmation}
+          busy={Boolean(busyAction)}
+          onCancel={() => setConfirmation(undefined)}
+          onConfirm={confirmCurrentAction}
+        />
+      )}
+    </main>
+    </ConfirmationContext.Provider>
+  );
+}
+
+export default function App() {
+  const isCaptureWindow = isTauri && getCurrentWindow().label === "capture-toast";
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("capture-window-root", isCaptureWindow);
+    document.body.classList.toggle("capture-window-root", isCaptureWindow);
+    document.getElementById("root")?.classList.toggle("capture-window-root", isCaptureWindow);
+    return () => {
+      document.documentElement.classList.remove("capture-window-root");
+      document.body.classList.remove("capture-window-root");
+      document.getElementById("root")?.classList.remove("capture-window-root");
+    };
+  }, [isCaptureWindow]);
+  return isCaptureWindow ? <CaptureToast /> : <MainApp />;
+}

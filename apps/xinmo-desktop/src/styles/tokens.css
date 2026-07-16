@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light dark;
+
+  /* Neutral layers (macOS systemGray-adjacent, low chroma) */
+  --bg: oklch(0.962 0.004 250 / 0.92);
+  --bg-solid: oklch(0.962 0.004 250);
+  --surface: oklch(0.995 0.002 250);
+  --surface-2: oklch(0.972 0.003 250);
+  --ink: oklch(0.23 0.01 250);
+  --muted: oklch(0.5 0.012 250);
+  --faint: oklch(0.65 0.01 250);
+  --line: oklch(0.9 0.006 250);
+  --line-strong: oklch(0.84 0.008 250);
+
+  /* Control fills — 3 hover/active tiers */
+  --fill: color-mix(in oklch, var(--ink) 5%, transparent);
+  --fill-2: color-mix(in oklch, var(--ink) 8%, transparent);
+  --fill-3: color-mix(in oklch, var(--ink) 12%, transparent);
+
+  /* Accent: restrained graphite teal */
+  --accent: oklch(0.55 0.11 165);
+  --accent-soft: color-mix(in oklch, var(--accent) 10%, transparent);
+  --accent-strong: oklch(0.48 0.11 165);
+  --focus: var(--accent);
+
+  /* Semantics — unified saturation */
+  --warning: oklch(0.66 0.13 75);
+  --danger: oklch(0.56 0.17 28);
+  --blue: oklch(0.56 0.11 245);
+
+  /* Elevation */
+  --shadow-card: 0 1px 3px oklch(0 0 0 / 0.06), 0 0 0 0.5px oklch(0 0 0 / 0.04);
+  --shadow-pop: 0 24px 60px oklch(0 0 0 / 0.22), 0 2px 8px oklch(0 0 0 / 0.08);
+
+  /* Radii */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+
+  /* Spacing (4px base) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Type scale */
+  --fs-display: 44px;
+  --fs-title: 20px;
+  --fs-headline: 14px;
+  --fs-body: 13px;
+  --fs-footnote: 11px;
+  --fs-caption: 10.5px;
+
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-synthesis: none;
+  background: transparent;
+  color: var(--ink);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(0.2 0.006 250 / 0.88);
+    --bg-solid: oklch(0.2 0.006 250);
+    --surface: oklch(0.255 0.008 250);
+    --surface-2: oklch(0.3 0.009 250);
+    --ink: oklch(0.93 0.006 250);
+    --muted: oklch(0.7 0.01 250);
+    --faint: oklch(0.56 0.01 250);
+    --line: oklch(0.32 0.008 250);
+    --line-strong: oklch(0.38 0.01 250);
+    --fill: color-mix(in oklch, var(--ink) 6%, transparent);
+    --fill-2: color-mix(in oklch, var(--ink) 10%, transparent);
+    --fill-3: color-mix(in oklch, var(--ink) 15%, transparent);
+    --accent: oklch(0.75 0.1 165);
+    --accent-strong: oklch(0.8 0.1 165);
+    --warning: oklch(0.76 0.13 75);
+    --danger: oklch(0.7 0.16 28);
+    --blue: oklch(0.72 0.1 245);
+    --shadow-card: 0 1px 3px oklch(0 0 0 / 0.3), 0 0 0 0.5px oklch(1 0 0 / 0.06);
+    --shadow-pop: 0 24px 60px oklch(0 0 0 / 0.5), 0 2px 8px oklch(0 0 0 / 0.3);
+  }
+}

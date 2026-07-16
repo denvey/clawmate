@@ -1,0 +1,64 @@
+import { Check, Clock3, ExternalLink, Pause, Play } from "lucide-react";
+import { taskExternalTarget } from "../lib/external-links";
+import { dueLabel, priorityLabel } from "../lib/format";
+import type { DesktopTask } from "../types";
+
+export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen, onFocus, onOpenExternal }: {
+  task: DesktopTask;
+  onToggle: (task: DesktopTask) => void;
+  active: boolean;
+  paused: boolean;
+  planned: boolean;
+  busy: boolean;
+  onOpen: (id: string) => void;
+  onFocus: (task: DesktopTask) => void;
+  onOpenExternal?: (task: DesktopTask) => void;
+}) {
+  const completed = task.status === "completed";
+  const cancelled = task.status === "cancelled";
+  const ended = completed || cancelled;
+  const estimatedMinutes = task.estimatedPomodoros ? task.estimatedPomodoros * 25 : undefined;
+  const externalTarget = taskExternalTarget(task);
+  return (
+    <div className={`task-row ${active ? "is-active" : ""} ${ended ? "is-complete" : ""} ${externalTarget ? "has-external" : ""}`}>
+      <button className="task-check" onClick={() => onToggle(task)} disabled={busy} aria-label={ended ? "重开任务" : "完成任务"}>
+        {ended && <Check size={14} />}
+      </button>
+      <button className="task-main" onClick={() => onOpen(task.id)} disabled={busy} aria-label={`打开任务 ${task.title}`}>
+        <span className="task-title">{task.title}</span>
+        <span className="task-meta">
+          <span className={`priority priority-${task.priority}`}>{priorityLabel(task.priority)}</span>
+          {cancelled && <span className="ended-label">已取消</span>}
+          {planned && <span className="planned-label">今日</span>}
+          {task.classificationStatus === "unclassified" || task.classificationStatus === "classifying" ? <span className="classification-label">AI 归类中</span> : null}
+          {task.classificationStatus === "needs_confirmation" || task.classificationStatus === "failed" ? <span className="classification-label needs-confirmation">待确认路径</span> : null}
+          {dueLabel(task.dueAt) && <span>{dueLabel(task.dueAt)}</span>}
+          {estimatedMinutes && <span className="task-estimate"><Clock3 size={11} />{estimatedMinutes} 分钟</span>}
+        </span>
+      </button>
+      {externalTarget && (
+        <button
+          className="task-external"
+          onClick={() => onOpenExternal?.(task)}
+          disabled={busy}
+          aria-label={`在飞书中打开 ${task.title}`}
+          title={task.externalUrl ? "在飞书中打开" : "飞书未提供直达链接，将打开飞书任务"}
+        >
+          <ExternalLink size={15} />
+          <span>飞书</span>
+        </button>
+      )}
+      {!ended ? (
+        <button
+          className={`task-focus ${active ? "is-active" : ""}`}
+          onClick={() => onFocus(task)}
+          disabled={busy}
+          aria-label={active ? (paused ? `继续专注 ${task.title}` : `暂停专注 ${task.title}`) : `开始专注 ${task.title}`}
+          title={active ? (paused ? "继续专注" : "暂停专注") : "开始专注"}
+        >
+          {active && !paused ? <Pause size={16} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+        </button>
+      ) : <span className="task-focus-placeholder" aria-hidden="true" />}
+    </div>
+  );
+}

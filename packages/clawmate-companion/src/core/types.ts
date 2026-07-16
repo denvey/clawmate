@@ -82,6 +82,32 @@ export interface TtsConfig {
   clone: CloneTtsConfig;
 }
 
+export interface ProductivityConfig {
+  enabled: boolean;
+  dataRoot?: string;
+  workspaceId: string;
+  planningAgentId: string;
+  allowedWorkspaceIds: string[];
+  okrProvider: string;
+  taskProvider: string;
+  timeProvider: string;
+  recommendationLimit: number;
+  providers: Record<string, Record<string, unknown>>;
+}
+
+export interface WorldConfig {
+  weatherEnabled: boolean;
+  location: string;
+  holidaysEnabled: boolean;
+}
+
+export interface CompanionConfig {
+  relationshipEnabled: boolean;
+  stickerEnabled: boolean;
+  stickerBaseUrl: string;
+  presence: import("./companion-presence").CompanionPresenceConfig;
+}
+
 export interface ClawMateConfig {
   selectedCharacter: string;
   characterRoot: string;
@@ -95,6 +121,9 @@ export interface ClawMateConfig {
   providers: ProvidersConfig;
   proactiveSelfie: ProactiveSelfieConfig;
   tts: TtsConfig;
+  productivity: ProductivityConfig;
+  world: WorldConfig;
+  companion: CompanionConfig;
 }
 
 export interface Logger {

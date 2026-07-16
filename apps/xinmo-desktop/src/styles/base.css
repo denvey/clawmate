@@ -1,0 +1,31 @@
+* { box-sizing: border-box; }
+
+html, body, #root { width: 100%; min-height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+html.capture-window-root,
+body.capture-window-root,
+#root.capture-window-root { background: transparent !important; overflow: hidden; }
+
+button, input, textarea, select { font: inherit; letter-spacing: 0; }
+button { color: inherit; }
+
+h1, h2, h3 { font-weight: 650; letter-spacing: -0.01em; }
+
+::selection { background: color-mix(in oklch, var(--accent) 25%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
