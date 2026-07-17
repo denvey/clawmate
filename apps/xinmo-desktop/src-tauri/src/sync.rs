@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration as StdDuration;
 
-use chrono::{Duration, Utc};
+use chrono::{Duration, Local, Utc};
 use keyring::Entry;
 use reqwest::{Client, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -12,8 +12,9 @@ use uuid::Uuid;
 
 use super::{
     normalize_capture_interval_minutes, now_iso, remap_task_references, setting, write_setting,
-    AppState, DesktopGamification, DesktopGamificationAchievement, DesktopSupervisionSchedule,
-    DesktopSupervisionScheduleSlot, DesktopSupervisionScheduler, TaskIdAlias,
+    AppState, DesktopCompanion, DesktopCompanionMessage, DesktopGamification,
+    DesktopGamificationAchievement, DesktopSupervisionSchedule, DesktopSupervisionScheduleSlot,
+    DesktopSupervisionScheduler, ProductivityDataSources, TaskIdAlias,
 };
 
 const KEYRING_SERVICE: &str = "ai.xinmo.desktop.gateway";
@@ -45,6 +46,15 @@ pub(crate) struct SyncConfig {
     pub(crate) workspace_id: String,
     pub(crate) device_id: String,
     pub(crate) device_name: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TaskDraftImprovement {
+    title: String,
+    suggested_steps: Vec<String>,
+    reason: Option<String>,
+    analyzed_by: String,
 }
 
 #[derive(Clone)]
@@ -99,6 +109,8 @@ struct GatewayTask {
     description: Option<String>,
     status: String,
     priority: i64,
+    #[serde(default)]
+    tier: Option<String>,
     due_at: Option<String>,
     estimated_pomodoros: Option<i64>,
     completed_pomodoros: i64,
@@ -322,12 +334,39 @@ struct GatewayGamification {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GatewayCompanionMessage {
+    id: String,
+    source: String,
+    text: String,
+    created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayCompanion {
+    stage: String,
+    willpower_level: String,
+    mode: String,
+    mood_line: String,
+    message: String,
+    #[serde(default)]
+    messages: Vec<GatewayCompanionMessage>,
+    #[serde(default)]
+    selfie_path: Option<String>,
+    #[serde(default)]
+    overdue_frogs: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GatewaySnapshot {
     revision: i64,
     #[serde(default)]
     workspace_id: Option<String>,
     #[serde(default)]
     planning_agent_id: Option<String>,
+    #[serde(default)]
+    data_sources: Option<ProductivityDataSources>,
     #[serde(default)]
     objectives: Vec<GatewayObjective>,
     #[serde(default)]
@@ -351,6 +390,8 @@ struct GatewaySnapshot {
     supervision_schedule: Option<GatewaySupervisionSchedule>,
     #[serde(default)]
     gamification: Option<GatewayGamification>,
+    #[serde(default)]
+    companion: Option<GatewayCompanion>,
     supervision: GatewaySupervision,
 }
 
@@ -371,6 +412,22 @@ struct EventAcknowledgement {
     #[serde(default)]
     task: Option<GatewayTask>,
     error: Option<EventError>,
+}
+
+fn acknowledgement_errors(acknowledgements: &[EventAcknowledgement]) -> Vec<String> {
+    acknowledgements
+        .iter()
+        .filter(|acknowledgement| {
+            matches!(acknowledgement.status.as_str(), "conflict" | "rejected")
+        })
+        .map(|acknowledgement| {
+            acknowledgement
+                .error
+                .as_ref()
+                .map(|error| format!("{}: {}", error.code, error.message))
+                .unwrap_or_else(|| "同步事件被拒绝".into())
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,6 +466,12 @@ fn actionable_gateway_error(code: &str, message: &str) -> String {
             "OpenClaw 暂时不能分析图片：请更新 ClawMate 插件，并在 OpenClaw 中配置可识图模型".into(),
         "XINMO_OPENCLAW_VISION_INVALID_RESPONSE" =>
             "OpenClaw 返回的截图判断格式无效，本次已安全回退为应用摘要".into(),
+        "XINMO_OPENCLAW_TEXT_UNAVAILABLE" =>
+            "OpenClaw 暂时不能优化任务：请检查规划 Agent 的文本模型配置".into(),
+        "XINMO_OPENCLAW_TASK_DRAFT_INVALID_RESPONSE" =>
+            "OpenClaw 返回的任务优化格式无效，请重试或直接编辑任务".into(),
+        "XINMO_OPENCLAW_TASK_DRAFT_TIMEOUT" =>
+            "OpenClaw 任务优化超时，请稍后重试".into(),
         _ => format!("{code}: {message}"),
     }
 }
@@ -641,6 +704,112 @@ fn load_outbox(connection: &Connection) -> Result<Vec<OutboxEvent>, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Revision-conflicted creates are safe to replay: they are append-only, and
+/// the original event never reached the task provider. A fresh event ID is
+/// required because the Gateway remembers the rejected ID for idempotency.
+fn requeue_retryable_task_create_conflicts(connection: &mut Connection) -> Result<usize, String> {
+    let base_revision = setting(connection, "sync.base_revision")?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'task.create'
+                   AND last_error LIKE 'XINMO_REVISION_CONFLICT:%'
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    for (event_id, raw_payload, created_at) in &rows {
+        let mut payload = serde_json::from_str::<Value>(raw_payload).unwrap_or(Value::Null);
+        let task_id = payload
+            .get("taskId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let missing_plan_date = payload.get("addToDate").map_or(true, Value::is_null);
+        if missing_plan_date {
+            if let Some(task_id) = task_id.as_deref() {
+                let capture: Option<(Option<String>, Option<String>, Option<String>, Option<String>, String)> = transaction
+                    .query_row(
+                        "SELECT origin_channel, origin_created_at, project_id, key_result_id, classification_status
+                         FROM tasks WHERE id = ?1",
+                        params![task_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    )
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                if let Some((
+                    channel,
+                    origin_created_at,
+                    project_id,
+                    key_result_id,
+                    classification_status,
+                )) = capture
+                {
+                    let captured_from_today = channel.as_deref() == Some("today_quick_add")
+                        || (channel.as_deref() == Some("quick_add")
+                            && project_id.is_none()
+                            && key_result_id.is_none()
+                            && classification_status == "unclassified");
+                    if captured_from_today {
+                        if let Some(date) = origin_created_at
+                            .as_deref()
+                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                            .map(|value| value.with_timezone(&Local).format("%Y-%m-%d").to_string())
+                        {
+                            if let Some(object) = payload.as_object_mut() {
+                                object.insert("addToDate".into(), Value::String(date));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'task.create', ?2, ?3, 0, NULL, ?4, 'pending')",
+                params![Uuid::new_v4().to_string(), payload.to_string(), created_at, base_revision],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+        if let Some(task_id) = task_id {
+            transaction
+                .execute(
+                    "UPDATE tasks SET sync_state = 'pending' WHERE id = ?1 AND sync_state = 'conflict'",
+                    params![task_id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    write_setting(&transaction, "sync.last_error", "")?;
+    write_setting(&transaction, "sync.next_retry_at", "")?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(rows.len())
+}
+
 fn device_payload(config: &SyncConfig) -> Value {
     let platform = match std::env::consts::OS {
         "macos" => "macos",
@@ -691,6 +860,11 @@ fn action_event(event: &OutboxEvent, device_id: &str) -> Option<Value> {
         | "daily_candidates.accept"
         | "daily_candidates.dismiss"
         | "daily_candidates.refresh" => {}
+        "data_sources.update"
+        | "objective.create"
+        | "key_result.create"
+        | "objective.delete"
+        | "key_result.delete" => {}
         _ => return None,
     }
     action.insert("type".into(), Value::String(event.event_type.clone()));
@@ -798,6 +972,72 @@ pub(crate) async fn rpc(
     }
     body.payload
         .ok_or_else(|| "Gateway 响应缺少 payload".into())
+}
+
+fn normalize_task_draft_improvement(
+    mut improvement: TaskDraftImprovement,
+) -> Result<TaskDraftImprovement, String> {
+    improvement.title = improvement.title.trim().chars().take(200).collect();
+    if improvement.title.is_empty() {
+        return Err("OpenClaw 返回的任务标题为空，请重试".into());
+    }
+    let mut seen = HashSet::new();
+    improvement.suggested_steps = improvement
+        .suggested_steps
+        .into_iter()
+        .map(|step| step.trim().chars().take(200).collect::<String>())
+        .filter(|step| !step.is_empty() && seen.insert(step.clone()))
+        .take(5)
+        .collect();
+    improvement.reason = improvement
+        .reason
+        .map(|reason| reason.trim().chars().take(300).collect::<String>())
+        .filter(|reason| !reason.is_empty());
+    improvement.analyzed_by = "openclaw".into();
+    Ok(improvement)
+}
+
+#[tauri::command]
+pub(crate) async fn improve_task_draft(
+    title: String,
+    state: State<'_, AppState>,
+) -> Result<TaskDraftImprovement, String> {
+    let title = title.trim().chars().take(500).collect::<String>();
+    if title.is_empty() {
+        return Err("请先输入任务，再使用 AI 完善".into());
+    }
+    let config = {
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        let config = read_config(&connection)?;
+        if !config.enabled {
+            return Err("请先在设置中启用 OpenClaw 同步，再使用 AI 完善".into());
+        }
+        config
+    };
+    let token = read_token_with_timeout(config.device_id.clone())
+        .await?
+        .ok_or_else(|| "请先在设置中保存 Gateway Token，再使用 AI 完善".to_string())?;
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(StdDuration::from_secs(35))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let payload = rpc(
+        &client,
+        &config,
+        Some(&token),
+        "xinmo.observer.improveTaskDraft",
+        json!({
+            "agentId": config.agent_id,
+            "workspaceId": config.workspace_id,
+            "device": device_payload(&config),
+            "title": title,
+        }),
+    )
+    .await?;
+    let improvement = serde_json::from_value::<TaskDraftImprovement>(payload)
+        .map_err(|error| format!("OpenClaw 任务优化响应无效: {error}"))?;
+    normalize_task_draft_improvement(improvement)
 }
 
 fn apply_acknowledgements(
@@ -928,6 +1168,34 @@ fn apply_snapshot(
         .transaction()
         .map_err(|error| error.to_string())?;
 
+    if let Some(data_sources) = &snapshot.data_sources {
+        write_setting(
+            &transaction,
+            "data_sources.revision",
+            &data_sources.revision.to_string(),
+        )?;
+        write_setting(
+            &transaction,
+            "data_sources.updated_at",
+            &data_sources.updated_at,
+        )?;
+        write_setting(
+            &transaction,
+            "data_sources.okr_mode",
+            &data_sources.okr_mode,
+        )?;
+        write_setting(
+            &transaction,
+            "data_sources.task_mode",
+            &data_sources.task_mode,
+        )?;
+        write_setting(
+            &transaction,
+            "data_sources.task_scope",
+            &data_sources.task_scope,
+        )?;
+    }
+
     transaction
         .execute("DELETE FROM key_results", [])
         .map_err(|error| error.to_string())?;
@@ -998,11 +1266,19 @@ fn apply_snapshot(
             .as_ref()
             .map(|item| item.provider.as_str())
             .unwrap_or("gateway");
+        let tier = task
+            .tier
+            .as_deref()
+            .unwrap_or(if task.key_result_id.is_some() {
+                "frog"
+            } else {
+                "side"
+            });
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, status, priority, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, provider, external_url, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, 'synced')
+            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, provider, external_url, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, 'synced')
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
-               status = excluded.status, priority = excluded.priority,
+               status = excluded.status, priority = excluded.priority, tier = excluded.tier,
                due_at = excluded.due_at, estimated_pomodoros = excluded.estimated_pomodoros,
                completed_pomodoros = excluded.completed_pomodoros, objective_id = excluded.objective_id,
                key_result_id = excluded.key_result_id, project_id = excluded.project_id,
@@ -1015,7 +1291,7 @@ fn apply_snapshot(
                provider = excluded.provider,
                external_url = excluded.external_url,
                revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'",
-            params![task.id, task.title, task.description, task.status, task.priority, task.due_at,
+            params![task.id, task.title, task.description, task.status, task.priority, tier, task.due_at,
                 task.estimated_pomodoros, task.completed_pomodoros, task.objective_id,
                 task.key_result_id, task.project_id,
                 task.classification.as_ref().map(|item| item.status.as_str()).unwrap_or(if task.key_result_id.is_some() { "classified" } else { "unclassified" }),
@@ -1207,6 +1483,38 @@ fn apply_snapshot(
             .map_err(|error| error.to_string())?;
     }
 
+    if let Some(companion) = &snapshot.companion {
+        let desktop_companion = DesktopCompanion {
+            stage: companion.stage.clone(),
+            willpower_level: companion.willpower_level.clone(),
+            mode: companion.mode.clone(),
+            mood_line: companion.mood_line.clone(),
+            message: companion.message.clone(),
+            messages: companion
+                .messages
+                .iter()
+                .map(|message| DesktopCompanionMessage {
+                    id: message.id.clone(),
+                    source: message.source.clone(),
+                    text: message.text.clone(),
+                    created_at: message.created_at.clone(),
+                })
+                .collect(),
+            selfie_path: companion.selfie_path.clone(),
+            overdue_frogs: companion.overdue_frogs,
+        };
+        let payload =
+            serde_json::to_string(&desktop_companion).map_err(|error| error.to_string())?;
+        transaction
+            .execute(
+                "INSERT INTO companion_state (id, payload, updated_at)
+                 VALUES ('default', ?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+                params![payload, now_iso()],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+
     let local_active_focus = transaction
         .query_row(
             "SELECT id, focus_session_id FROM time_entries
@@ -1347,9 +1655,11 @@ fn record_failure(
 pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let (config, events, next_retry_at) = {
-        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        let config = read_config(&connection)?;
+        requeue_retryable_task_create_conflicts(&mut connection)?;
         (
-            read_config(&connection)?,
+            config,
             load_outbox(&connection)?,
             setting(&connection, "sync.next_retry_at")?,
         )
@@ -1385,6 +1695,7 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
         .filter_map(|event| activity_event(event, &config.device_id))
         .collect::<Vec<_>>();
 
+    let mut rejected_events = Vec::new();
     let result: Result<(), String> = async {
         let mut received_snapshot = false;
         if !action_events.is_empty() {
@@ -1403,6 +1714,7 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
             .await?;
             let response: PushActionsPayload = serde_json::from_value(payload)
                 .map_err(|error| format!("动作同步响应无效: {error}"))?;
+            rejected_events.extend(acknowledgement_errors(&response.acknowledgements));
             let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
             let mut aliases = apply_acknowledgements(&mut connection, &response.acknowledgements)?;
             aliases.extend(apply_snapshot(&mut connection, &response.snapshot)?);
@@ -1427,6 +1739,7 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
             .await?;
             let response: UploadActivityPayload = serde_json::from_value(payload)
                 .map_err(|error| format!("活动同步响应无效: {error}"))?;
+            rejected_events.extend(acknowledgement_errors(&response.acknowledgements));
             let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
             let aliases = apply_acknowledgements(&mut connection, &response.acknowledgements)?;
             drop(connection);
@@ -1460,7 +1773,15 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
         let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         record_failure(&connection, &events, error)?;
     }
-    result
+    result?;
+    if rejected_events.is_empty() {
+        Ok(())
+    } else {
+        let error = rejected_events.join("；");
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        write_setting(&connection, "sync.last_error", &error)?;
+        Err(error)
+    }
 }
 
 #[tauri::command]
@@ -1513,6 +1834,53 @@ mod tests {
     }
 
     #[test]
+    fn rejected_acknowledgements_are_reported_as_sync_errors() {
+        let acknowledgements = vec![EventAcknowledgement {
+            event_id: "schedule-event".into(),
+            status: "conflict".into(),
+            client_task_id: None,
+            task: None,
+            error: Some(EventError {
+                code: "XINMO_REVISION_CONFLICT".into(),
+                message: "监督日程已更新，请刷新后重试".into(),
+            }),
+        }];
+
+        assert_eq!(
+            acknowledgement_errors(&acknowledgements),
+            vec!["XINMO_REVISION_CONFLICT: 监督日程已更新，请刷新后重试".to_string()]
+        );
+    }
+
+    #[test]
+    fn task_draft_improvement_is_bounded_and_deduplicated() {
+        let improvement = normalize_task_draft_improvement(TaskDraftImprovement {
+            title: "  完成 AI 任务优化  ".into(),
+            suggested_steps: vec![
+                "接入 Gateway".into(),
+                "接入 Gateway".into(),
+                "完善桌面交互".into(),
+                "补齐测试".into(),
+                "更新文档".into(),
+                "验证发布".into(),
+                "超过上限".into(),
+            ],
+            reason: Some("  原任务包含多个交付物。  ".into()),
+            analyzed_by: "unexpected".into(),
+        })
+        .expect("normalize task draft improvement");
+
+        assert_eq!(improvement.title, "完成 AI 任务优化");
+        assert_eq!(improvement.suggested_steps.len(), 5);
+        assert_eq!(improvement.suggested_steps[0], "接入 Gateway");
+        assert_eq!(
+            improvement.reason.as_deref(),
+            Some("原任务包含多个交付物。")
+        );
+        assert_eq!(improvement.analyzed_by, "openclaw");
+    }
+
+    #[test]
     fn config_view_uses_saved_token_metadata_without_reading_keychain() {
         let connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -1523,6 +1891,62 @@ mod tests {
         let view = config_view(&connection).expect("load config view");
         assert!(view.has_token);
         assert_eq!(view.token_preview.as_deref(), Some("abcd••••••••wxyz"));
+    }
+
+    #[test]
+    fn revision_conflicted_task_creates_are_requeued_with_a_fresh_event_id() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("seeded task");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        connection
+            .execute(
+                "UPDATE tasks SET classification_status = 'unclassified', project_id = NULL,
+                   key_result_id = NULL, origin_channel = 'quick_add',
+                   origin_created_at = '2026-07-17T12:00:00Z', sync_state = 'conflict'
+                 WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("mark task conflicted");
+        write_setting(&connection, "sync.base_revision", "42").expect("write base revision");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES ('old-conflict', 'task.create', ?1, '2026-07-17T12:00:00Z', 1,
+                   'XINMO_REVISION_CONFLICT: 服务端状态已更新', 31, 'conflict')",
+                params![json!({ "taskId": task_id.clone(), "title": "保留本地任务" }).to_string()],
+            )
+            .expect("insert conflict");
+
+        assert_eq!(
+            requeue_retryable_task_create_conflicts(&mut connection).expect("requeue conflict"),
+            1,
+        );
+        let (event_id, base_revision, payload): (String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, base_revision, payload FROM outbox WHERE status = 'pending'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("pending retry");
+        assert_ne!(event_id, "old-conflict");
+        assert_eq!(base_revision, 42);
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).expect("retry payload")["addToDate"],
+            "2026-07-17",
+        );
+        let sync_state: String = connection
+            .query_row(
+                "SELECT sync_state FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .expect("task state");
+        assert_eq!(sync_state, "pending");
     }
 
     #[test]
@@ -1577,6 +2001,7 @@ mod tests {
                 "title": "验证 OKR 同步",
                 "status": "todo",
                 "priority": 3,
+                "tier": "frog",
                 "dueAt": "2026-07-11T10:00:00Z",
                 "estimatedPomodoros": 2,
                 "completedPomodoros": 1,
@@ -1650,6 +2075,34 @@ mod tests {
                 "lastAppliedAt": "2026-07-10T10:00:00Z",
                 "lastRefreshedAt": "2026-07-10T10:00:00Z"
             },
+            "gamification": {
+                "affinity": 12,
+                "level": "初识",
+                "currentStreak": 2,
+                "longestStreak": 5,
+                "totalCompletedTasks": 8,
+                "totalFocusSeconds": 7200,
+                "achievements": [{
+                    "id": "first-frog",
+                    "title": "第一只青蛙",
+                    "unlockedAt": "2026-07-10T09:00:00Z"
+                }]
+            },
+            "companion": {
+                "stage": "破冰",
+                "willpowerLevel": "初识",
+                "mode": "neutral",
+                "moodLine": "今天也一起往前走。",
+                "message": "先挑最重要的三件。",
+                "messages": [{
+                    "id": "presence-1",
+                    "source": "break",
+                    "text": "刚才那轮很扎实，起来走走吧。",
+                    "createdAt": "2026-07-10T10:00:00Z"
+                }],
+                "selfiePath": "/tmp/xinmo-selfie.png",
+                "overdueFrogs": 1
+            },
             "supervision": {
                 "enabled": true,
                 "captureIntervalMinutes": 20,
@@ -1673,11 +2126,11 @@ mod tests {
         let key_result_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM key_results", [], |row| row.get(0))
             .expect("count key results");
-        let links: (Option<String>, Option<String>, Option<String>, Option<String>, String) = connection
+        let links: (Option<String>, Option<String>, Option<String>, Option<String>, String, String) = connection
             .query_row(
-                "SELECT objective_id, key_result_id, project_id, external_url, classification_status FROM tasks WHERE id = 'task-1'",
+                "SELECT objective_id, key_result_id, project_id, external_url, classification_status, tier FROM tasks WHERE id = 'task-1'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             )
             .expect("load task links");
         let objective_url: Option<String> = connection
@@ -1722,6 +2175,7 @@ mod tests {
         assert_eq!(links.1.as_deref(), Some("kr-1"));
         assert_eq!(links.2.as_deref(), Some("project-1"));
         assert_eq!(links.4, "classified");
+        assert_eq!(links.5, "frog");
         assert_eq!(
             links.3.as_deref(),
             Some("https://applink.feishu.cn/client/todo/detail?guid=task-1")
@@ -1739,6 +2193,32 @@ mod tests {
         assert_eq!(schedule.revision, 3);
         assert_eq!(schedule.slots[0].job_id.as_deref(), Some("cron-morning"));
         assert_eq!(schedule.to.as_deref(), Some("chat-42"));
+        let gamification: DesktopGamification = serde_json::from_str(
+            &connection
+                .query_row(
+                    "SELECT payload FROM gamification_state WHERE id = 'default'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("load gamification payload"),
+        )
+        .expect("parse gamification payload");
+        let companion: DesktopCompanion = serde_json::from_str(
+            &connection
+                .query_row(
+                    "SELECT payload FROM companion_state WHERE id = 'default'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("load companion payload"),
+        )
+        .expect("parse companion payload");
+        assert_eq!(gamification.affinity, 12);
+        assert_eq!(gamification.achievements.len(), 1);
+        assert_eq!(companion.stage, "破冰");
+        assert_eq!(companion.overdue_frogs, 1);
+        assert_eq!(companion.messages.len(), 1);
+        assert_eq!(companion.messages[0].source, "break");
         assert_eq!(
             connection
                 .query_row("SELECT COUNT(*) FROM projects", [], |row| row
@@ -2061,10 +2541,10 @@ mod tests {
 pub(crate) fn spawn_sync_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
+            let _ = sync_once(&app, false).await;
             for _ in 0..30 {
                 super::tokio_sleep().await;
             }
-            let _ = sync_once(&app, false).await;
         }
     });
 }

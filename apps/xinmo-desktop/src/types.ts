@@ -1,4 +1,15 @@
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
+export type TaskTier = "frog" | "habit" | "side";
+export type ProductivityDataSourceMode = "local" | "remote" | "merge";
+export type FeishuTaskScope = "assigned" | "related";
+
+export interface ProductivityDataSources {
+  revision: number;
+  updatedAt: string;
+  okrMode: ProductivityDataSourceMode;
+  taskMode: ProductivityDataSourceMode;
+  taskScope: FeishuTaskScope;
+}
 
 export interface DesktopTask {
   id: string;
@@ -6,6 +17,7 @@ export interface DesktopTask {
   description?: string;
   status: TaskStatus;
   priority: number;
+  tier: TaskTier;
   dueAt?: string;
   estimatedPomodoros?: number;
   completedPomodoros: number;
@@ -254,6 +266,38 @@ export interface DesktopGamification {
   achievements: DesktopGamificationAchievement[];
 }
 
+export type CompanionMode = "push" | "care" | "neutral";
+
+export interface DesktopCompanionMessage {
+  id: string;
+  source: "random" | "break";
+  text: string;
+  createdAt: string;
+}
+
+/**
+ * 心魔角色在桌面的露面状态（沿 gamification 快照通道下发）。
+ * 数值由插件端确定性结算，桌面只渲染，绝不回写。
+ */
+export interface DesktopCompanion {
+  /** 关系/意志阶段名（初识…同频），仅供展示，不播报原始分。 */
+  stage: string;
+  /** 意志等级名（来自 gamification.level）。 */
+  willpowerLevel: string;
+  /** 双面态：push 施压 / care 关怀 / neutral 中性，驱动整窗氛围。 */
+  mode: CompanionMode;
+  /** 角色当日心情基调一句话（确定性派生）。 */
+  moodLine: string;
+  /** 角色对用户说的一句心里话（push/care 叙事）。 */
+  message: string;
+  /** 最近真正发送过的随机问候/休息问候。 */
+  messages?: DesktopCompanionMessage[];
+  /** 对话中最近生成的一张 selfie 本地路径；无则用静态立绘。 */
+  selfiePath?: string;
+  /** 当日逾期的青蛙数（push 施压素材）。 */
+  overdueFrogs: number;
+}
+
 export interface DesktopTrendPoint {
   date: string;
   focusSeconds: number;
@@ -265,6 +309,7 @@ export interface DesktopTrendPoint {
 export interface DashboardState {
   workspaceId: string;
   planningAgentId: string;
+  dataSources: ProductivityDataSources;
   tasks: DesktopTask[];
   projects: DesktopProject[];
   dailyCandidates: DesktopDailyCandidate[];
@@ -280,6 +325,7 @@ export interface DashboardState {
   supervision: SupervisionState;
   supervisionSchedule: DesktopSupervisionSchedule;
   gamification?: DesktopGamification | null;
+  companion?: DesktopCompanion | null;
   sync: {
     provider: string;
     pendingEvents: number;
@@ -299,6 +345,13 @@ export interface SyncConfig {
   tokenPreview?: string;
   lastSyncedAt?: string;
   lastError?: string;
+}
+
+export interface TaskDraftImprovement {
+  title: string;
+  suggestedSteps: string[];
+  reason?: string;
+  analyzedBy: "openclaw";
 }
 
 export interface VisionConfig {

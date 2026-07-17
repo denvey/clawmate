@@ -94,6 +94,32 @@ test("drawRandomCron stays inside the window and re-roll is once per day", async
   assert.equal(await service.shouldRollCron(), false);
 });
 
+test("records the exact proactive messages for the desktop pet", async () => {
+  const rootDir = await tempRoot();
+  const clock = new Date("2026-07-15T14:00:00");
+  const service = new CompanionPresenceService({
+    agentId: "main",
+    rootDir,
+    config: { ...DEFAULT_PRESENCE_CONFIG, enabled: true },
+    now: () => clock,
+  });
+
+  const first = await service.recordMessage({
+    id: "message-1",
+    source: "break",
+    text: "  这一轮辛苦了，先起来走走。  ",
+  });
+  const duplicate = await service.recordMessage({
+    id: "message-1",
+    source: "break",
+    text: "不会覆盖原消息",
+  });
+
+  assert.equal(first.text, "这一轮辛苦了，先起来走走。");
+  assert.deepEqual(duplicate, first);
+  assert.deepEqual(await service.listMessages(), [first]);
+});
+
 test("dailyMood is deterministic and prioritizes holiday over weather", () => {
   const date = new Date("2026-07-15T09:00:00");
   const world: WorldState = {

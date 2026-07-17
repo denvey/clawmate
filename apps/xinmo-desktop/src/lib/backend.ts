@@ -2,12 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   DashboardState,
   DesktopDailyPlan,
+  DesktopKeyResult,
+  DesktopObjective,
   DesktopProject,
   DesktopTask,
   DesktopTaskUpdate,
   DesktopTrendPoint,
+  ProductivityDataSources,
   SupervisionScheduleUpdate,
   SyncConfig,
+  TaskDraftImprovement,
   VisionConfig,
 } from "../types";
 import {
@@ -22,6 +26,13 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 const mockState: DashboardState = {
   workspaceId: "personal",
   planningAgentId: "main",
+  dataSources: {
+    revision: 1,
+    updatedAt: new Date().toISOString(),
+    okrMode: "merge",
+    taskMode: "merge",
+    taskScope: "related",
+  },
   goals: [{
     id: "objective-xinmo",
     title: "发布心魔 Desktop MVP",
@@ -63,6 +74,7 @@ const mockState: DashboardState = {
       description: "让专注状态在菜单栏中持续可见。",
       status: "in_progress",
       priority: 3,
+      tier: "frog",
       dueAt: new Date(Date.now() + 86_400_000).toISOString(),
       estimatedPomodoros: 3,
       completedPomodoros: 1,
@@ -83,6 +95,7 @@ const mockState: DashboardState = {
       title: "验证飞书任务同步",
       status: "todo",
       priority: 2,
+      tier: "frog",
       estimatedPomodoros: 2,
       completedPomodoros: 0,
       objectiveId: "objective-xinmo",
@@ -102,6 +115,7 @@ const mockState: DashboardState = {
       title: "补齐截图隐私设置",
       status: "todo",
       priority: 2,
+      tier: "side",
       estimatedPomodoros: 1,
       completedPomodoros: 0,
       classificationStatus: "unclassified",
@@ -217,6 +231,14 @@ const mockState: DashboardState = {
     lastSummary: "Visual Studio Code · 开发活动 · 与当前任务一致",
   },
   supervisionSchedule: getMockSupervisionSchedule(),
+  companion: {
+    stage: "知己",
+    willpowerLevel: "战友",
+    mode: "push",
+    moodLine: "今天有点想催你了。",
+    message: "那只写发布流程的青蛙，你躲三天了。别再点开又关掉——现在，25 分钟，就它。",
+    overdueFrogs: 1,
+  },
   sync: { provider: "Local", pendingEvents: 1, conflictEvents: 0, lastSyncedAt: new Date().toISOString() },
 };
 let mockLastTick = Date.now();
@@ -306,7 +328,9 @@ export async function getDashboardState(): Promise<DashboardState> {
     refreshMockDailySummary();
     mockState.supervisionSchedule = getMockSupervisionSchedule();
     mockLastTick = now;
-    return structuredClone(mockState);
+    const snapshot = structuredClone(mockState);
+    snapshot.dailyCandidates = snapshot.dailyCandidates.filter((candidate) => candidate.status === "pending");
+    return snapshot;
   }
   return call<DashboardState>("get_dashboard_state");
 }
@@ -330,7 +354,7 @@ export async function getTrendStats(days: number): Promise<DesktopTrendPoint[]> 
   return call<DesktopTrendPoint[]>("get_trend_stats", { days });
 }
 
-export async function createTask(title: string, context?: { projectId?: string; keyResultId?: string }): Promise<DesktopTask> {
+export async function createTask(title: string, context?: { projectId?: string; keyResultId?: string; addToToday?: boolean }): Promise<DesktopTask> {
   if (!isTauri) {
     const project = context?.projectId ? mockState.projects.find((item) => item.id === context.projectId) : undefined;
     const keyResultId = context?.keyResultId ?? project?.primaryKeyResultId;
@@ -340,6 +364,7 @@ export async function createTask(title: string, context?: { projectId?: string; 
       title,
       status: "todo",
       priority: 1,
+      tier: keyResultId ? "frog" : "side",
       completedPomodoros: 0,
       objectiveId: keyResult?.objectiveId,
       keyResultId,
@@ -356,9 +381,34 @@ export async function createTask(title: string, context?: { projectId?: string; 
     };
     mockState.tasks.push(task);
     mockState.sync.pendingEvents += 1;
+    if (context?.addToToday) {
+      await updateDailyPlan(
+        [...new Set([...(mockState.dailyPlan?.taskIds ?? []), task.id])],
+        mockState.dailyPlan?.note,
+      );
+    }
     return structuredClone(task);
   }
-  return call<DesktopTask>("create_task", { title, projectId: context?.projectId, keyResultId: context?.keyResultId });
+  return call<DesktopTask>("create_task", {
+    title,
+    projectId: context?.projectId,
+    keyResultId: context?.keyResultId,
+    addToToday: context?.addToToday,
+  });
+}
+
+export async function improveTaskDraft(title: string): Promise<TaskDraftImprovement> {
+  const normalized = title.trim();
+  if (!normalized) throw new Error("请先输入任务，再使用 AI 完善");
+  if (!isTauri) {
+    return {
+      title: normalized,
+      suggestedSteps: [],
+      reason: "浏览器预览不会调用 OpenClaw，原任务草稿已保留。",
+      analyzedBy: "openclaw",
+    };
+  }
+  return call<TaskDraftImprovement>("improve_task_draft", { title: normalized });
 }
 
 export async function acceptDailyCandidates(candidateIds: string[]): Promise<void> {
@@ -403,6 +453,95 @@ export async function createProject(title: string, primaryKeyResultId: string): 
     return structuredClone(project);
   }
   return call<DesktopProject>("create_project", { title, primaryKeyResultId });
+}
+
+export async function saveDataSources(input: Omit<ProductivityDataSources, "updatedAt">): Promise<ProductivityDataSources> {
+  if (!isTauri) {
+    mockState.dataSources = {
+      ...input,
+      revision: input.revision + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(mockState.dataSources);
+  }
+  return call<ProductivityDataSources>("save_data_sources", {
+    okrMode: input.okrMode,
+    taskMode: input.taskMode,
+    taskScope: input.taskScope,
+    expectedRevision: input.revision,
+  });
+}
+
+export async function createObjective(title: string): Promise<DesktopObjective> {
+  if (!isTauri) {
+    const objective: DesktopObjective = {
+      id: `objective_${crypto.randomUUID()}`,
+      title: title.trim(),
+      status: "active",
+      weight: 100,
+      provider: "local",
+      revision: 1,
+      keyResults: [],
+    };
+    mockState.goals.push(objective);
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(objective);
+  }
+  return call<DesktopObjective>("create_objective", { title });
+}
+
+export async function createKeyResult(objectiveId: string, title: string): Promise<DesktopKeyResult> {
+  if (!isTauri) {
+    const objective = mockState.goals.find((item) => item.id === objectiveId);
+    if (!objective) throw new Error("目标不存在");
+    const keyResult: DesktopKeyResult = {
+      id: `kr_${crypto.randomUUID()}`,
+      objectiveId,
+      title: title.trim(),
+      status: "active",
+      progress: 0,
+      weight: 100,
+      provider: "local",
+      revision: 1,
+    };
+    objective.keyResults.push(keyResult);
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(keyResult);
+  }
+  return call<DesktopKeyResult>("create_key_result", { objectiveId, title });
+}
+
+export async function deleteObjective(id: string): Promise<void> {
+  if (!isTauri) {
+    const objective = mockState.goals.find((item) => item.id === id);
+    if (!objective) return;
+    const keyResultIds = new Set(objective.keyResults.map((item) => item.id));
+    if (mockState.projects.some((item) => keyResultIds.has(item.primaryKeyResultId))
+      || mockState.tasks.some((item) => item.objectiveId === id || Boolean(item.keyResultId && keyResultIds.has(item.keyResultId)))) {
+      throw new Error("目标仍关联项目或任务，请先解除关联后再删除");
+    }
+    mockState.goals = mockState.goals.filter((item) => item.id !== id);
+    mockState.sync.pendingEvents += 1;
+    return;
+  }
+  await call("delete_objective", { objectiveId: id });
+}
+
+export async function deleteKeyResult(id: string): Promise<void> {
+  if (!isTauri) {
+    if (mockState.projects.some((item) => item.primaryKeyResultId === id || item.supportingKeyResultIds.includes(id))
+      || mockState.tasks.some((item) => item.keyResultId === id)) {
+      throw new Error("关键结果仍关联项目或任务，请先解除关联后再删除");
+    }
+    mockState.goals = mockState.goals.map((objective) => ({
+      ...objective,
+      keyResults: objective.keyResults.filter((item) => item.id !== id),
+    }));
+    mockState.sync.pendingEvents += 1;
+    return;
+  }
+  await call("delete_key_result", { keyResultId: id });
 }
 
 export async function updateDailyPlan(taskIds: string[], note?: string): Promise<DesktopDailyPlan> {
@@ -613,6 +752,21 @@ export async function updateSupervision(enabled: boolean, captureIntervalMinutes
     return;
   }
   await call("update_supervision", { enabled, captureIntervalMinutes });
+}
+
+let mockPetEnabled = false;
+
+export async function getPetEnabled(): Promise<boolean> {
+  if (!isTauri) return mockPetEnabled;
+  return call<boolean>("get_pet_enabled", {});
+}
+
+export async function setPetEnabled(enabled: boolean): Promise<void> {
+  if (!isTauri) {
+    mockPetEnabled = enabled;
+    return;
+  }
+  await call("set_pet_enabled", { enabled });
 }
 
 export async function testSupervisionCapture(): Promise<void> {

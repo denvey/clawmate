@@ -111,11 +111,12 @@ export class JsonCollectionStore<T> {
         } else {
           return { schemaVersion: 1, updatedAt: new Date(0).toISOString(), items: [] };
         }
+      } else {
+        throw new ClawMateError(`无法读取心魔数据文件: ${this.filePath}`, {
+          code: "XINMO_STORE_READ_FAILED",
+          details: { cause: error instanceof Error ? error.message : String(error) },
+        });
       }
-      throw new ClawMateError(`无法读取心魔数据文件: ${this.filePath}`, {
-        code: "XINMO_STORE_READ_FAILED",
-        details: { cause: error instanceof Error ? error.message : String(error) },
-      });
     }
 
     try {

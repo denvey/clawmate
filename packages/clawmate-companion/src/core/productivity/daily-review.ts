@@ -6,8 +6,19 @@ import type {
   DailyPlan,
   KeyResult,
   Task,
+  TaskTier,
   TimeReport,
 } from "./types";
+
+function emptyTierCounts(): Record<TaskTier, number> {
+  return { frog: 0, habit: 0, side: 0 };
+}
+
+function countByTier(tasks: Task[]): Record<TaskTier, number> {
+  const counts = emptyTierCounts();
+  for (const task of tasks) counts[task.tier] += 1;
+  return counts;
+}
 
 export interface DailyAccountabilityOptions {
   date?: string;
@@ -48,9 +59,9 @@ export function summarizeDailyAccountability(data: DailyAccountabilityData) {
   const plannedTaskIds = (plan?.taskIds.length ? plan.taskIds : fallbackPlanIds)
     .filter((taskId) => existingTaskIds.has(taskId));
   const plannedIds = new Set(plannedTaskIds);
-  const completedTaskIds = tasks
-    .filter((task) => plannedIds.has(task.id) && task.status === "completed")
-    .map((task) => task.id);
+  const completedPlannedTasks = tasks
+    .filter((task) => plannedIds.has(task.id) && task.status === "completed");
+  const completedTaskIds = completedPlannedTasks.map((task) => task.id);
   const summary: DailyCompletionSummary = {
     date,
     planned: plannedTaskIds.length,
@@ -61,6 +72,8 @@ export function summarizeDailyAccountability(data: DailyAccountabilityData) {
     trackedSeconds: timeReport.totalSeconds,
     plannedTaskIds,
     completedTaskIds,
+    overdueByTier: countByTier(overdue),
+    completedByTier: countByTier(completedPlannedTasks),
   };
   const recommendations = rankTaskRecommendations({
     tasks: unfinished,

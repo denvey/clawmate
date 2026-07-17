@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { CalendarCheck, Check, ChevronDown, ChevronRight, Compass, Pause, Play, Plus, RefreshCcw, ShieldCheck, Square } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CalendarCheck, Check, ChevronDown, ChevronRight, Compass, Pause, Play, Plus, RefreshCcw, ShieldCheck, Sparkles, Square } from "lucide-react";
 import {
   acceptDailyCandidates,
   convertLegacyTimeEntry,
@@ -7,6 +7,7 @@ import {
   dismissDailyCandidates,
   endFocusSession,
   endLegacyTimeEntry,
+  improveTaskDraft,
   openExternalUrl,
   refreshDailyCandidates,
   toggleTask,
@@ -20,7 +21,7 @@ import { LegacyTimeEntryBanner, isDuplicateLegacyTimer } from "../components/Leg
 import { TaskRow } from "../components/TaskRow";
 import { ProgressRing } from "../components/ProgressRing";
 import { ClassificationReview, DailyPlanEditor } from "../components/TaskEditor";
-import type { DashboardState, DesktopTask } from "../types";
+import type { DashboardState, DesktopTask, TaskDraftImprovement } from "../types";
 
 function DailyProgress({ dashboard, onEdit }: { dashboard: DashboardState; onEdit: () => void }) {
   const summary = dashboard.dailySummary;
@@ -66,12 +67,15 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
 }) {
   const confirm = useConfirmation();
   const [newTask, setNewTask] = useState("");
+  const [taskImprovement, setTaskImprovement] = useState<TaskDraftImprovement>();
+  const [improvingTask, setImprovingTask] = useState(false);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
   const [planEditorOpen, setPlanEditorOpen] = useState(false);
   const [classificationReviewOpen, setClassificationReviewOpen] = useState(false);
   const newTaskInputRef = useRef<HTMLInputElement>(null);
   const activeTasks = dashboard.tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const plannedIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
+  const candidateIdsKey = dashboard.dailyCandidates.map((candidate) => candidate.id).sort().join("\u0000");
   const todayTasks = plannedIds.map((id) => dashboard.tasks.find((task) => task.id === id)).filter((task): task is DesktopTask => Boolean(task));
   const activeTodayTasks = todayTasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const endedTasks = todayTasks.filter((task) => task.status === "completed" || task.status === "cancelled");
@@ -89,6 +93,18 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     ? dashboard.activitySummaries.find((summary) => summary.focusSessionId === focus.id)
     : undefined;
   const pendingClassificationCount = dashboard.tasks.filter((task) => ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus)).length;
+
+  useEffect(() => {
+    const availableIds = new Set(dashboard.dailyCandidates.map((candidate) => candidate.id));
+    setSelectedCandidateIds((current) => {
+      const next = new Set([...current].filter((id) => availableIds.has(id)));
+      if (dashboard.dailyCandidates.length === 1 && next.size === 0) {
+        next.add(dashboard.dailyCandidates[0].id);
+      }
+      if (next.size === current.size && [...next].every((id) => current.has(id))) return current;
+      return next;
+    });
+  }, [candidateIdsKey]);
 
   const openTaskExternal = (task: DesktopTask) => {
     const target = taskExternalTarget(task);
@@ -133,13 +149,55 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     event.preventDefault();
     const title = newTask.trim();
     if (!title) return;
-    const completed = await run("create-task", () => createTask(title), "任务已添加，目标路径将在后台归类");
-    if (completed) setNewTask("");
+    const completed = await run(
+      "create-task",
+      () => createTask(title, { addToToday: true }),
+      "任务已加入今日，目标路径将在后台归类",
+    );
+    if (completed) {
+      setNewTask("");
+      setTaskImprovement(undefined);
+    }
+  };
+
+  const improveTask = async () => {
+    const title = newTask.trim();
+    if (!title || improvingTask) return;
+    let improvement: TaskDraftImprovement | undefined;
+    setImprovingTask(true);
+    const completed = await run(
+      "improve-task-draft",
+      async () => { improvement = await improveTaskDraft(title); },
+      "任务草稿已由 AI 完善",
+    );
+    setImprovingTask(false);
+    if (!completed || !improvement) return;
+    setNewTask(improvement.title);
+    setTaskImprovement(improvement);
+    window.requestAnimationFrame(() => newTaskInputRef.current?.focus());
+  };
+
+  const adoptBreakdown = async () => {
+    const steps = taskImprovement?.suggestedSteps ?? [];
+    if (steps.length < 2) return;
+    const completed = await run(
+      "create-task-breakdown",
+      async () => {
+        for (const step of steps) await createTask(step, { addToToday: true });
+      },
+      `已拆成 ${steps.length} 项今日任务，目标路径将在后台归类`,
+    );
+    if (completed) {
+      setNewTask("");
+      setTaskImprovement(undefined);
+    }
   };
 
   const sessionProgress = focus.totalSeconds > 0
     ? Math.round((1 - focus.remainingSeconds / focus.totalSeconds) * 100)
     : 0;
+
+  const activeFrogCount = activeTodayTasks.filter((task) => task.tier === "frog").length;
 
   return (
     <>
@@ -216,12 +274,52 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       </section>
 
       <section className="card task-section" aria-labelledby="tasks-heading">
-        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{activeTodayTasks.length} 未完成</span></div>
+        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{activeFrogCount > 0 ? `${activeFrogCount} 只青蛙 · ` : ""}{activeTodayTasks.length} 未完成</span></div>
         <form className="quick-add" onSubmit={submitTask}>
           <Plus size={16} />
-          <input ref={newTaskInputRef} value={newTask} onChange={(event) => setNewTask(event.target.value)} placeholder="输入任务，保存后由 AI 归类" aria-label="任务标题" />
-          <button type="submit" disabled={busy || !newTask.trim()}>添加</button>
+          <input
+            ref={newTaskInputRef}
+            value={newTask}
+            onChange={(event) => {
+              setNewTask(event.target.value);
+              setTaskImprovement(undefined);
+            }}
+            placeholder="输入任务，可先让 AI 写清楚"
+            aria-label="任务标题"
+          />
+          <button
+            type="button"
+            className={`quick-add-ai ${improvingTask ? "is-loading" : ""}`}
+            onClick={() => void improveTask()}
+            disabled={busy || improvingTask || !newTask.trim()}
+            aria-label={improvingTask ? "AI 正在完善任务" : "AI 完善任务"}
+            title="润色任务；任务过大时给出拆解建议"
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{improvingTask ? "完善中" : "AI"}</span>
+          </button>
+          <button className="quick-add-submit" type="submit" disabled={busy || !newTask.trim()}>添加</button>
         </form>
+        {taskImprovement && taskImprovement.suggestedSteps.length > 1 && (
+          <div className="quick-add-assist" aria-live="polite">
+            <div className="quick-add-assist__intro">
+              <Sparkles size={14} aria-hidden="true" />
+              <span>
+                <strong>这项任务值得拆开</strong>
+                <small>{taskImprovement.reason ?? "拆成独立动作后，更容易开始和验收。"}</small>
+              </span>
+            </div>
+            <ol>
+              {taskImprovement.suggestedSteps.map((step) => <li key={step}>{step}</li>)}
+            </ol>
+            <div className="quick-add-assist__actions">
+              <button type="button" onClick={() => setTaskImprovement(undefined)} disabled={busy}>保留单项</button>
+              <button type="button" className="is-primary" onClick={() => void adoptBreakdown()} disabled={busy}>
+                拆成 {taskImprovement.suggestedSteps.length} 项
+              </button>
+            </div>
+          </div>
+        )}
         <div className="task-list">
           {activeTodayTasks.map((task) => (
             <TaskRow
@@ -267,19 +365,21 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
             {dashboard.dailyCandidates.map((candidate) => {
               const task = candidate.taskId ? dashboard.tasks.find((item) => item.id === candidate.taskId) : undefined;
               const title = task?.title ?? candidate.proposedTitle ?? "未命名行动";
+              const selected = selectedCandidateIds.has(candidate.id);
+              const alreadyPlanned = Boolean(candidate.taskId && plannedIds.includes(candidate.taskId));
               return (
-                <label className="candidate-row" key={candidate.id}>
-                  <input type="checkbox" checked={selectedCandidateIds.has(candidate.id)} onChange={(event) => setSelectedCandidateIds((current) => {
+                <label className={`candidate-row ${selected ? "is-selected" : ""}`} key={candidate.id}>
+                  <input type="checkbox" checked={selected} onChange={(event) => setSelectedCandidateIds((current) => {
                     const next = new Set(current); if (event.target.checked) next.add(candidate.id); else next.delete(candidate.id); return next;
                   })} />
-                  <span><strong>{title}</strong><small>{candidate.kind === "new_action" ? "AI 建议的新行动 · 确认后才创建" : "已有任务"} · {candidate.estimatedPomodoros ?? 1} 个番茄</small><p>{candidate.reason}</p></span>
+                  <span><strong>{title}</strong><small>{candidate.kind === "new_action" ? "AI 建议的新行动 · 确认后才创建" : alreadyPlanned ? "已在今日 · 确认后移除候选" : "已有任务"} · {candidate.estimatedPomodoros ?? 1} 个番茄</small><p>{candidate.reason}</p></span>
                   {task && <button type="button" className="candidate-open" onClick={(event) => { event.preventDefault(); onOpenTask(task.id); }} aria-label={`打开任务 ${title}`}><ChevronRight size={16} /></button>}
                 </label>
               );
             })}
             <div className="candidate-actions">
-              <button className="text-button is-secondary" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("dismiss-candidates", () => dismissDailyCandidates([...selectedCandidateIds]), "已移除所选候选").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}>暂不考虑</button>
-              <button className="save-task" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("accept-candidates", () => acceptDailyCandidates([...selectedCandidateIds]), "已加入今日任务").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}><Check size={16} />加入今日</button>
+              <button type="button" className="text-button is-secondary" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("dismiss-candidates", () => dismissDailyCandidates([...selectedCandidateIds]), "已移除所选候选").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}>暂不考虑</button>
+              <button type="button" className="save-task" disabled={busy || selectedCandidateIds.size === 0} onClick={() => void run("accept-candidates", () => acceptDailyCandidates([...selectedCandidateIds]), "已加入今日任务").then((ok) => { if (ok) setSelectedCandidateIds(new Set()); })}><Check size={16} />{selectedCandidateIds.size === 0 ? "先选择候选" : selectedCandidateIds.size > 1 ? `加入今日 ${selectedCandidateIds.size}` : "加入今日"}</button>
             </div>
           </div>
         </details>

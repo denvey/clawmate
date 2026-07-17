@@ -41,6 +41,15 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function localEntityId(value: string | undefined, prefix: "objective" | "kr"): string {
+  const candidate = value?.trim();
+  if (!candidate) return `${prefix}_${crypto.randomUUID()}`;
+  if (!new RegExp(`^${prefix}_[a-zA-Z0-9._-]{1,120}$`).test(candidate)) {
+    throw new ClawMateError("本地目标 ID 无效", { code: "XINMO_INVALID_ENTITY_ID" });
+  }
+  return candidate;
+}
+
 function assertRevision(entity: { revision: number }, expectedRevision?: number): void {
   if (expectedRevision !== undefined && entity.revision !== expectedRevision) {
     throw new ClawMateError("数据已被其他客户端更新，请刷新后重试", {
@@ -75,6 +84,7 @@ function sortTasks(tasks: Task[]): Task[] {
 function normalizedTask(task: Task): Task {
   return {
     ...task,
+    tier: task.tier ?? (task.keyResultId ? "frog" : "side"),
     classification: normalizedClassification(task.classification, task.keyResultId ? "classified" : "unclassified"),
     origin: task.origin ?? { type: "migration", createdAt: task.createdAt },
   };
@@ -138,6 +148,7 @@ export class LocalTaskProvider implements TaskProvider {
       parentTaskId: input.parentTaskId,
       status: "todo",
       priority: input.priority ?? 1,
+      tier: input.tier ?? (input.keyResultId ? "frog" : "side"),
       dueAt: input.dueAt,
       assigneeIds: [...(input.assigneeIds ?? [])],
       objectiveId: input.objectiveId,
@@ -176,6 +187,7 @@ export class LocalTaskProvider implements TaskProvider {
         ...input,
         origin: current.origin,
         title: input.title?.trim() || current.title,
+        tier: input.tier ?? current.tier,
         description: input.description === undefined
           ? current.description
           : input.description?.trim() || undefined,
@@ -255,7 +267,7 @@ export class LocalOkrProvider implements OkrProvider {
     }
     const timestamp = this.now().toISOString();
     const objective: Objective = {
-      id: `objective_${crypto.randomUUID()}`,
+      id: localEntityId(input.clientId, "objective"),
       revision: 1,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -267,7 +279,10 @@ export class LocalOkrProvider implements OkrProvider {
       providerRef: { provider: "local", externalId: "" },
     };
     objective.providerRef!.externalId = objective.id;
-    return this.objectives.transaction((items) => ({ items: [...items, objective], result: objective }));
+    return this.objectives.transaction((items) => {
+      const existing = items.find((item) => item.id === objective.id);
+      return existing ? { items, result: existing } : { items: [...items, objective], result: objective };
+    });
   }
 
   async createKeyResult(input: CreateKeyResultInput): Promise<KeyResult> {
@@ -283,7 +298,7 @@ export class LocalOkrProvider implements OkrProvider {
     }
     const timestamp = this.now().toISOString();
     const keyResult: KeyResult = {
-      id: `kr_${crypto.randomUUID()}`,
+      id: localEntityId(input.clientId, "kr"),
       revision: 1,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -298,7 +313,10 @@ export class LocalOkrProvider implements OkrProvider {
       providerRef: { provider: "local", externalId: "" },
     };
     keyResult.providerRef!.externalId = keyResult.id;
-    return this.keyResults.transaction((items) => ({ items: [...items, keyResult], result: keyResult }));
+    return this.keyResults.transaction((items) => {
+      const existing = items.find((item) => item.id === keyResult.id);
+      return existing ? { items, result: existing } : { items: [...items, keyResult], result: keyResult };
+    });
   }
 
   async updateKeyResultProgress(id: string, progress: number, expectedRevision?: number): Promise<KeyResult> {
@@ -313,6 +331,29 @@ export class LocalOkrProvider implements OkrProvider {
       };
       items[index] = next;
       return { items, result: next };
+    });
+  }
+
+  async deleteObjective(id: string, expectedRevision?: number): Promise<void> {
+    const objective = (await this.objectives.list()).find((item) => item.id === id);
+    if (!objective) throw new ClawMateError(`目标不存在: ${id}`, { code: "XINMO_ENTITY_NOT_FOUND" });
+    assertRevision(objective, expectedRevision);
+    await this.keyResults.transaction((items) => ({
+      items: items.filter((item) => item.objectiveId !== id),
+      result: undefined,
+    }));
+    await this.objectives.transaction((items) => ({
+      items: items.filter((item) => item.id !== id),
+      result: undefined,
+    }));
+  }
+
+  async deleteKeyResult(id: string, expectedRevision?: number): Promise<void> {
+    await this.keyResults.transaction((items) => {
+      const { entity, index } = requireEntity(items, id, "关键结果");
+      assertRevision(entity, expectedRevision);
+      items.splice(index, 1);
+      return { items, result: undefined };
     });
   }
 }

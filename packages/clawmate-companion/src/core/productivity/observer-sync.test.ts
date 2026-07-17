@@ -96,6 +96,34 @@ test("observer activity upload is append-only and idempotent", async () => {
   assert.equal(second.acknowledgements[0].status, "duplicate");
 });
 
+test("observer accepts stale task creates and adds Today captures to the requested plan", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-stale-create-"));
+  const runtime = createProductivityRuntime({ agentId: "stale-create-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "stale-create-agent", rootDir, runtime });
+  const stale = await service.getSnapshot(device);
+  await runtime.tasks.createTask({ title: "服务端后来创建的任务" });
+  assert.notEqual((await service.getSnapshot(device)).revision, stale.revision);
+
+  const date = "2026-07-17";
+  const response = await service.pushActions(device, [{
+    eventId: "stale-task-create",
+    deviceId: device.deviceId,
+    baseRevision: stale.revision,
+    createdAt: new Date().toISOString(),
+    action: {
+      type: "task.create",
+      clientTaskId: "desktop-stale-task",
+      title: "今日捕获任务",
+      addToDate: date,
+    },
+  }]);
+
+  assert.equal(response.acknowledgements[0].status, "applied");
+  const created = response.acknowledgements[0].task;
+  assert.ok(created);
+  assert.equal((await runtime.dailyPlans.getPlan(date))?.taskIds.includes(created.id), true);
+});
+
 test("observer resolves temporary desktop task ids within an offline batch", async () => {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-alias-"));
   const runtime = createProductivityRuntime({ agentId: "alias-agent", rootDir });
@@ -127,6 +155,33 @@ test("observer resolves temporary desktop task ids within an offline batch", asy
   assert.equal(replay.snapshot.tasks.length, 1);
 });
 
+test("observer task creates stay idempotent when conflict recovery uses a new event ID", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-create-retry-"));
+  const runtime = createProductivityRuntime({ agentId: "create-retry-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "create-retry-agent", rootDir, runtime });
+  const snapshot = await service.getSnapshot(device);
+  const action = { type: "task.create" as const, clientTaskId: "stable-desktop-id", title: "只创建一次" };
+
+  const first = await service.pushActions(device, [{
+    eventId: "create-attempt-1",
+    deviceId: device.deviceId,
+    baseRevision: snapshot.revision,
+    createdAt: new Date().toISOString(),
+    action,
+  }]);
+  const second = await service.pushActions(device, [{
+    eventId: "create-attempt-2",
+    deviceId: device.deviceId,
+    baseRevision: first.snapshot.revision,
+    createdAt: new Date().toISOString(),
+    action,
+  }]);
+
+  assert.equal(first.acknowledgements[0].status, "applied");
+  assert.equal(second.acknowledgements[0].status, "applied");
+  assert.equal(second.snapshot.tasks.filter((item) => item.title === "只创建一次").length, 1);
+});
+
 test("observer snapshots include authoritative objectives and key results", async () => {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-okr-snapshot-"));
   const runtime = createProductivityRuntime({ agentId: "okr-agent", rootDir });
@@ -145,6 +200,67 @@ test("observer snapshots include authoritative objectives and key results", asyn
   assert.equal(snapshot.keyResults.length, 1);
   assert.equal(snapshot.keyResults[0].progress, 35);
   assert.equal(snapshot.keyResults[0].objectiveId, objective.id);
+  assert.equal(snapshot.dataSources.okrMode, "local");
+});
+
+test("observer updates data-source settings and manages local goals", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-data-sources-"));
+  const runtime = createProductivityRuntime({ agentId: "data-source-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "data-source-agent", rootDir, runtime });
+  const initial = await service.getSnapshot(device);
+  const created = await service.pushActions(device, [
+    {
+      eventId: "data-sources-update",
+      deviceId: device.deviceId,
+      baseRevision: initial.revision,
+      createdAt: new Date().toISOString(),
+      action: {
+        type: "data_sources.update",
+        okrMode: "local",
+        taskMode: "local",
+        taskScope: "assigned",
+        expectedRevision: initial.dataSources.revision,
+      },
+    },
+    {
+      eventId: "objective-create",
+      deviceId: device.deviceId,
+      baseRevision: initial.revision,
+      createdAt: new Date().toISOString(),
+      action: { type: "objective.create", clientObjectiveId: "objective_desktop", title: "本地年度目标" },
+    },
+    {
+      eventId: "kr-create",
+      deviceId: device.deviceId,
+      baseRevision: initial.revision,
+      createdAt: new Date().toISOString(),
+      action: { type: "key_result.create", clientKeyResultId: "kr_desktop", objectiveId: "objective_desktop", title: "完成第一阶段" },
+    },
+  ]);
+  assert.deepEqual(created.acknowledgements.map((item) => item.status), ["applied", "applied", "applied"]);
+  assert.equal(created.snapshot.dataSources.taskScope, "assigned");
+  assert.equal(created.snapshot.objectives[0].id, "objective_desktop");
+  assert.equal(created.snapshot.keyResults[0].id, "kr_desktop");
+
+  const removed = await service.pushActions(device, [
+    {
+      eventId: "kr-delete",
+      deviceId: device.deviceId,
+      baseRevision: created.snapshot.revision,
+      createdAt: new Date().toISOString(),
+      action: { type: "key_result.delete", keyResultId: "kr_desktop", expectedRevision: 1 },
+    },
+    {
+      eventId: "objective-delete",
+      deviceId: device.deviceId,
+      baseRevision: created.snapshot.revision,
+      createdAt: new Date().toISOString(),
+      action: { type: "objective.delete", objectiveId: "objective_desktop", expectedRevision: 1 },
+    },
+  ]);
+  assert.deepEqual(removed.acknowledgements.map((item) => item.status), ["applied", "applied"]);
+  assert.equal(removed.snapshot.objectives.length, 0);
+  assert.equal(removed.snapshot.keyResults.length, 0);
 });
 
 test("observer updates task details, clears optional fields, and deletes idempotently", async () => {
@@ -400,4 +516,42 @@ test("observer accepts a one-minute screenshot supervision interval", async () =
 
   assert.equal(result.acknowledgements[0].status, "applied");
   assert.equal(result.snapshot.supervision.captureIntervalMinutes, 1);
+});
+
+test("observer snapshot carries a companion field when context is provided", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-observer-companion-"));
+  const runtime = createProductivityRuntime({ agentId: "companion-agent", rootDir });
+  const service = new ObserverSyncService({
+    agentId: "companion-agent",
+    rootDir,
+    runtime,
+    companionContext: () => ({
+      stage: "知己",
+      moodLine: "平静从容",
+      messages: [{
+        id: "presence-1",
+        source: "break",
+        text: "刚才那轮很扎实，休息一下。",
+        createdAt: "2026-07-16T10:00:00.000Z",
+      }],
+    }),
+  });
+
+  // 造一个逾期青蛙，push 态应生效。
+  const frog = await runtime.tasks.createTask({ title: "逾期青蛙", tier: "frog", dueAt: "2026-07-01T00:00:00.000Z" });
+  await runtime.dailyPlans.setPlan({ date: "2026-07-16", taskIds: [frog.id], expectedRevision: 0 });
+
+  const snapshot = await service.getSnapshot(device);
+  assert.ok(snapshot.companion, "companion 字段应存在");
+  assert.equal(snapshot.companion!.stage, "知己");
+  assert.equal(snapshot.companion!.willpowerLevel, snapshot.gamification?.level ?? snapshot.companion!.willpowerLevel);
+  assert.equal(snapshot.companion!.messages[0]?.source, "break");
+});
+
+test("observer snapshot omits companion when no context is provided", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-observer-nocompanion-"));
+  const runtime = createProductivityRuntime({ agentId: "plain-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "plain-agent", rootDir, runtime });
+  const snapshot = await service.getSnapshot(device);
+  assert.equal(snapshot.companion, undefined);
 });

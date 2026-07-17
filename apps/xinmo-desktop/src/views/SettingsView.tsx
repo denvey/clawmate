@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, BellRing, ChevronDown, Cloud, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import {
   discardSyncConflicts,
   getScreenCapturePermission,
   getSyncConfig,
   getVisionConfig,
+  getPetEnabled,
   isTauri,
   openScreenCaptureSettings,
   refreshSupervisionSchedule,
   requestScreenCapturePermission,
+  saveDataSources,
   saveSyncConfig,
   saveVisionConfig,
+  setPetEnabled,
   syncNow,
   testSupervisionCapture,
   updateSupervision,
@@ -19,9 +22,10 @@ import {
 } from "../lib/backend";
 import { cronForTime, cronTime, scheduleRunLabel, scheduleStatusLabel, supervisionSlotLabel } from "../lib/format";
 import { supervisionCopy } from "../lib/supervision-copy";
-import type { DashboardState, DesktopSupervisionSchedule, SyncConfig, VisionConfig } from "../types";
+import { useConfirmation } from "../components/Confirmation";
+import type { DashboardState, DesktopSupervisionSchedule, ProductivityDataSources, SyncConfig, VisionConfig } from "../types";
 
-export type SettingsGroup = "focus" | "schedule" | "sync";
+export type SettingsGroup = "focus" | "schedule" | "data" | "sync";
 
 export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus" }: {
   dashboard: DashboardState;
@@ -29,9 +33,12 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   onBack: () => void;
   initialGroup?: SettingsGroup;
 }) {
+  const confirm = useConfirmation();
   const [openGroup, setOpenGroup] = useState<SettingsGroup>(initialGroup);
   const [interval, setIntervalValue] = useState(dashboard.supervision.captureIntervalMinutes);
   const [syncConfig, setSyncConfig] = useState<SyncConfig>();
+  const [dataSources, setDataSources] = useState<ProductivityDataSources>(dashboard.dataSources);
+  const [dataSourcesDirty, setDataSourcesDirty] = useState(false);
   const [visionConfig, setVisionConfig] = useState<VisionConfig>();
   const [scheduleDraft, setScheduleDraft] = useState<DesktopSupervisionSchedule>(dashboard.supervisionSchedule);
   const [scheduleConfirmed, setScheduleConfirmed] = useState(false);
@@ -41,6 +48,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   const [syncMessage, setSyncMessage] = useState<string>();
   const [capturePermission, setCapturePermission] = useState<"checking" | "granted" | "missing">(isTauri ? "checking" : "granted");
   const [captureTestActive, setCaptureTestActive] = useState(false);
+  const [petEnabled, setPetEnabledState] = useState(false);
   const supervision = supervisionCopy(dashboard);
 
   const refreshCapturePermission = useCallback(async () => {
@@ -53,6 +61,20 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
 
   useEffect(() => setOpenGroup(initialGroup), [initialGroup]);
   useEffect(() => setIntervalValue(dashboard.supervision.captureIntervalMinutes), [dashboard.supervision.captureIntervalMinutes]);
+  useEffect(() => {
+    if (!dataSourcesDirty) setDataSources(dashboard.dataSources);
+  }, [dashboard.dataSources, dataSourcesDirty]);
+  useEffect(() => { void getPetEnabled().then(setPetEnabledState).catch(() => undefined); }, []);
+
+  const togglePet = async () => {
+    const next = !petEnabled;
+    setPetEnabledState(next);
+    try {
+      await setPetEnabled(next);
+    } catch {
+      setPetEnabledState(!next);
+    }
+  };
   useEffect(() => {
     if (!isTauri) return;
     const cleanup = Promise.all([
@@ -192,17 +214,45 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
       setSyncBusy(false);
     }
   };
-  const acceptServerState = async () => {
+  const saveDataSourceSettings = async () => {
     setSyncBusy(true);
     try {
-      await discardSyncConflicts();
+      const saved = await saveDataSources({
+        revision: dataSources.revision,
+        okrMode: dataSources.okrMode,
+        taskMode: dataSources.taskMode,
+        taskScope: dataSources.taskScope,
+      });
+      setDataSources(saved);
+      setDataSourcesDirty(false);
+      if (syncConfig?.enabled) await syncNow();
       await refresh();
-      setSyncMessage("已采用服务端状态");
+      setSyncMessage(syncConfig?.enabled ? "数据源设置已保存并同步" : "数据源设置已保存，将在连接 OpenClaw 后生效");
     } catch (reason) {
       setSyncMessage(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSyncBusy(false);
     }
+  };
+  const acceptServerState = () => {
+    confirm({
+      title: "采用服务端状态？",
+      message: `将放弃 ${dashboard.sync.conflictEvents} 条尚未同步成功的本地修改。创建类版本冲突会由应用自动重试，只有确认不再需要本地修改时才继续。`,
+      confirmLabel: "放弃本地修改",
+      destructive: true,
+      action: async () => {
+        setSyncBusy(true);
+        try {
+          await discardSyncConflicts();
+          await refresh();
+          setSyncMessage("已采用服务端状态");
+        } catch (reason) {
+          setSyncMessage(reason instanceof Error ? reason.message : String(reason));
+        } finally {
+          setSyncBusy(false);
+        }
+      },
+    });
   };
   const saveVision = async () => {
     if (!visionConfig) return;
@@ -239,6 +289,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
       setScheduleConfirmed(false);
       setScheduleDirty(false);
     } catch (reason) {
+      await refresh();
       setSyncMessage(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSyncBusy(false);
@@ -271,6 +322,10 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
             <ShieldCheck size={19} /><span><strong>专注与监督</strong><small>{supervision.title} · {dashboard.supervision.captureIntervalMinutes} 分钟检查</small></span><ChevronDown size={17} />
           </button>
           {openGroup === "focus" && <div className="settings-group__content">
+            <div className="setting-row">
+              <div><strong>桌宠常驻</strong><span>Codex 同规格精灵动画，随专注、暂停和监督结果切换动作</span></div>
+              <button className={`switch ${petEnabled ? "is-on" : ""}`} onClick={() => void togglePet()} aria-pressed={petEnabled}><span /></button>
+            </div>
             <div className="setting-row">
               <div><strong>截屏监督</strong><span>只在专注运行时工作，暂停和休息不会截屏</span></div>
               <button className={`switch ${dashboard.supervision.enabled ? "is-on" : ""}`} onClick={toggleSupervision} disabled={syncBusy} aria-pressed={dashboard.supervision.enabled}><span /></button>
@@ -422,6 +477,41 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
           {!syncConfig?.enabled && <span className="inline-hint">请先在“同步与数据”中启用连接</span>}
         </div>
         {scheduleDraft.lastError && <p className="sync-message is-error">{scheduleDraft.lastError}</p>}
+          </div>}
+        </section>
+
+        <section className={`settings-group ${openGroup === "data" ? "is-open" : ""}`}>
+          <button className="settings-group__trigger" onClick={() => setOpenGroup("data")} aria-expanded={openGroup === "data"}>
+            <Database size={19} /><span><strong>目标与任务数据</strong><small>OKR {dataSources.okrMode === "local" ? "仅本地" : dataSources.okrMode === "remote" ? "飞书覆盖" : "本地 + 飞书"} · 任务 {dataSources.taskMode === "local" ? "仅本地" : dataSources.taskMode === "remote" ? "飞书覆盖" : "合并"}</small></span><ChevronDown size={17} />
+          </button>
+          {openGroup === "data" && <div className="settings-group__content data-source-settings">
+            <div className="data-source-block">
+              <div><strong>目标与关键结果</strong><span>本地目标可新增和删除；飞书目标保持只读</span></div>
+              <div className="mode-segment three" role="group" aria-label="OKR 数据来源">
+                <button className={dataSources.okrMode === "local" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, okrMode: "local" }); setDataSourcesDirty(true); }}>仅本地</button>
+                <button className={dataSources.okrMode === "remote" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, okrMode: "remote" }); setDataSourcesDirty(true); }}>飞书覆盖</button>
+                <button className={dataSources.okrMode === "merge" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, okrMode: "merge" }); setDataSourcesDirty(true); }}>合并</button>
+              </div>
+              <small>{dataSources.okrMode === "local" ? "只显示本地目标，可离线维护。" : dataSources.okrMode === "remote" ? "只显示飞书目标；本地目标会保留但暂时隐藏。" : "同时显示本地与飞书目标；相同 ID 以飞书为准，新建内容写入本地。"}</small>
+            </div>
+            <div className="data-source-block">
+              <div><strong>任务</strong><span>决定任务快照由本地、飞书或两者共同组成</span></div>
+              <div className="mode-segment three" role="group" aria-label="任务数据来源">
+                <button className={dataSources.taskMode === "local" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, taskMode: "local" }); setDataSourcesDirty(true); }}>仅本地</button>
+                <button className={dataSources.taskMode === "remote" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, taskMode: "remote" }); setDataSourcesDirty(true); }}>飞书覆盖</button>
+                <button className={dataSources.taskMode === "merge" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, taskMode: "merge" }); setDataSourcesDirty(true); }}>合并</button>
+              </div>
+              <small>{dataSources.taskMode === "merge" ? "合并模式下，新任务写入本地；已有飞书任务仍回写飞书。" : dataSources.taskMode === "remote" ? "飞书任务成为当前真相源，本地任务保留但暂时隐藏。" : "只使用本地任务，可离线执行。"}</small>
+            </div>
+            {dataSources.taskMode !== "local" && <div className="setting-row">
+              <div><strong>飞书任务范围</strong><span>“与我相关”包含我创建、关注或参与的任务</span></div>
+              <div className="compact-choice" role="group" aria-label="飞书任务范围">
+                <button className={dataSources.taskScope === "assigned" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, taskScope: "assigned" }); setDataSourcesDirty(true); }}>分配给我</button>
+                <button className={dataSources.taskScope === "related" ? "is-active" : ""} onClick={() => { setDataSources({ ...dataSources, taskScope: "related" }); setDataSourcesDirty(true); }}>与我相关</button>
+              </div>
+            </div>}
+            <div className="data-source-note">切换不会删除另一侧数据。“飞书覆盖”只改变当前显示与写入目标，恢复为“合并”后本地内容会重新出现。</div>
+            <div className="gateway-actions"><button className="text-button" onClick={() => void saveDataSourceSettings()} disabled={syncBusy || !dataSourcesDirty}>保存数据源设置</button></div>
           </div>}
         </section>
 

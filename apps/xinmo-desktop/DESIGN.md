@@ -18,10 +18,12 @@
 ## Key Decisions
 
 - Rust owns SQLite, Pomodoro state, tray title, outbox, and system capture.
-- React renders a compact 440 x 760 work surface with Today, Goals, Records, and progressively disclosed Settings views.
+- React renders a compact 440 x 760 work surface with Today, Goals, Records, and progressively disclosed Settings views, including an explicit goal/task data-source policy.
 - Destructive and session-switch confirmations use an accessible in-app `alertdialog`; WebView-native `window.confirm` is not used because some Tauri/WebKit environments silently cancel it without presenting visible UI.
-- Today renders only confirmed daily tasks, a multi-select AI candidate set, and quick capture that never silently edits today's plan. Goals expands Objective → KR → Project → Task, with independent actions when no project is needed.
-- SQLite caches projects, classification metadata/jobs and daily candidates. It remains an optimistic offline cache; OpenClaw Providers remain authoritative.
+- Today renders only confirmed daily tasks, a multi-select AI candidate set, and quick capture that never silently edits today's plan. Quick capture can ask the planning Agent's OpenClaw model to rewrite the unsaved title; oversized drafts reveal bounded step suggestions, and only an explicit **拆成 N 项** action creates them. Goals expands Objective → KR → Project → Task, with independent actions when no project is needed.
+- SQLite caches projects, classification metadata/jobs, daily candidates, and the selected data-source policy. It remains an optimistic offline cache; OpenClaw Providers and the workspace policy remain authoritative.
+- Settings offers `local`, `Feishu replace`, and `merge` independently for OKRs and tasks. Replace hides but never deletes local data; merge displays both and lets Feishu win duplicate IDs. The Feishu task scope is explicitly selectable between assigned and related tasks.
+- Goals can create and delete local Objectives/KRs through ordered Observer actions. Deletion is guarded when a project or task still references the path; Feishu goals remain read-only to avoid bypassing their high-risk confirmation boundary.
 - Observer v2 sends the configured workspace ID and accepts authoritative workspace/project/candidate snapshots. Desktop cannot choose an arbitrary workspace.
 - The tray title shows `MM:SS` only while a Pomodoro is running.
 - A focus session is the user-facing unit. Starting it atomically starts a Pomodoro and a compatible `time.start` segment; pausing stops the segment and resuming opens another one.
@@ -35,6 +37,7 @@
 - The supervision scheduler polls every five seconds, keeping one-minute intervals within a small and predictable delay without continuously capturing or querying remote services. Capture state remains active until local/OpenClaw analysis completes, preventing another scheduler pass from launching duplicate screenshots while the previous result is still in flight.
 - Temporary screenshot directories use `0700`, images use `0600`, and startup removes stale capture files.
 - The Gateway token stays in the native OS Keychain. The full value is never returned to React. OpenClaw screenshot analysis reuses the same authenticated connection, so Desktop has no separate image endpoint or model credential.
+- Task-draft improvement reuses that authenticated Gateway connection and OpenClaw's configured planning Agent model. Desktop never stores a second text-model endpoint or credential, and the model response cannot create or update Provider tasks without a subsequent user action.
 - Rendering Settings and vision connection state uses saved token metadata only and never opens Keychain. Every real credential read—automatic sync and screenshot analysis alike—runs on a blocking worker with an eight-second timeout; a stale local-signature authorization therefore cannot occupy the shared async worker or freeze capture state, and screenshot analysis produces an explicit app-only fallback.
 - Gateway sync uses authenticated RPC, ordered outbox batches, `eventId` idempotency, revision conflicts, snapshot replacement, and bounded exponential retry.
 - Provider task-ID acknowledgements atomically remap every local reference, including focus sessions, segments, plans, summaries, activity records, queued events, and persisted Pomodoro state. Snapshot refresh also repairs an already-orphaned active session when exactly one authoritative task has the same title; ambiguous matches remain explicit instead of guessing.
@@ -52,7 +55,7 @@
 - Notification permission onboarding still needs a native integration pass.
 - Local ad-hoc development signatures change when the executable changes. Replacing a development build can therefore require refreshing the Screen Recording toggle and restarting Xinmo once; Developer ID-signed releases retain a stable code identity.
 - OpenClaw AI analysis requires an image-capable model in OpenClaw's media-understanding configuration. When unavailable, Desktop records an explicit app-only fallback rather than claiming visual understanding.
-- Feishu's Objective and key-result responses do not currently expose verified per-entity URLs, so those actions open the Feishu OKR home rather than the exact item.
+- Feishu's Objective and key-result responses do not consistently expose browser-safe entity URLs. Xinmo ignores cached client-only `applink.feishu.cn/client/okr` links, builds web links when a numeric owner or configured OKR web identity is available, and otherwise opens the Feishu web OKR home.
 
 ## Threat Model
 
@@ -65,6 +68,7 @@ Protected assets are Gateway credentials, task/activity data, and temporary scre
 - Task text from Desktop or Feishu is untrusted model input. Desktop never embeds it into system instructions, and the Gateway validates every Objective/KR/Project/Task ID before applying structured AI results.
 - Concurrent remote edits must not be overwritten silently: base revisions and entity revisions produce visible conflict states.
 - Interrupted capture must not leave durable raw images: cache permissions are restrictive, every handled path deletes the image, and startup removes stale capture directories.
+- The floating pet may render local companion imagery only through Tauri's asset protocol scope for `$HOME/.openclaw/media/clawmate-generated/**`; a synced `selfiePath` cannot grant arbitrary filesystem reads.
 - A stale standalone time entry from an older Desktop version must never silently activate screenshots. It is surfaced as a legacy record that can be ended or converted into a focus session.
 - If a stale standalone timer coexists with a paused focus session, resuming atomically saves the standalone timer before opening the new focus segment. The UI explains this recovery before the action instead of surfacing a time-entry invariant error.
 - A stale standalone timer for the same task as a paused focus is a duplicate, not a conflict. Dashboard self-healing stops that timer without adding its overlapping duration to the focus session, emits a short recovery notice, and suppresses the banner. Only a different-task timer requires an explicit choice.
@@ -72,6 +76,24 @@ Protected assets are Gateway credentials, task/activity data, and temporary scre
 The OpenClaw Gateway is the trusted service boundary. Possession of the Gateway bearer credential still grants broad operator authority in OpenClaw; Xinmo narrows its own HTTP route but cannot reduce the authority of a leaked Gateway secret. Native crash recovery can only delete stale images at the next launch, so a hard process or machine failure leaves a short accepted local-disk exposure window.
 
 ## Change History
+
+### 2026-07-17 - Confirmed AI quick capture
+
+Added an AI action beside quick task capture. It synchronously asks the configured OpenClaw planning Agent model for a bounded, intent-preserving Chinese title and optional 2–5 step breakdown. The rewritten title remains an unsaved draft; suggested steps are shown inline and become tasks only after the user explicitly chooses to create the breakdown.
+
+### 2026-07-16 - Four-slot supervision deployment compatibility
+
+Aligned the Desktop native schedule contract with the companion-presence protocol. Deployment now requires the complete `morning`, `checkin`, `evening`, and `companion` set; legacy three-slot SQLite payloads gain a disabled companion slot during load, preserving existing choices while allowing the next confirmed deployment to reconcile all four OpenClaw Cron jobs.
+
+### 2026-07-16 - Two-faced companion, task tiers, and floating pet
+
+Bound execution to the 心魔 relationship. Tasks now carry a tier (frog / habit / side); Today marks frogs and counts the day's three frogs, and a soft notice nudges when a day holds more than three. Added a resident companion card at the top of the work surface, rendered from a new Observer `companion` snapshot (relationship stage, willpower level, a deterministic companion sentence, and a push/care mode that recolors the card — restrained base tone A, so only the card shifts, not the whole window). The snapshot rides the same authoritative channel as gamification (`companion_state` SQLite cache, read-only). Added an optional always-on-top, transparent, draggable floating pet window (`pet` label, `?view=pet`) reusing the same companion state, toggled from Settings and restored on launch. A `?draft=1` static gallery drives visual-tone selection without touching native code.
+
+The floating pet is not a compact `CompanionCard`: it renders a Codex-compatible v2 sprite atlas first, using the standard 192×208 cell / 8-column / 11-row contract. Focus runs the working loop, pause and push states wait, supervision results review or fail, care waves, break boundaries jump, and idle pointer movement selects one of the 16 clockwise look directions. A complete transparent portrait and then a circular mode icon remain fallbacks. The companion sentence is revealed as a hover bubble. Its native window is a narrow portrait canvas positioned inside the active monitor work area's bottom-right corner, so the visible pet does not appear as a square card and does not sit behind the Dock.
+
+### 2026-07-17 - Configurable data sources and editable local goals
+
+Added a fourth Settings group for OKR/task sources with local-only, Feishu-replace, and merged modes plus assigned/related Feishu task scope. The policy is optimistically cached in SQLite and synchronized as an ordered Observer action, so the Gateway runtime switches Providers without restart. Goals now creates local Objectives/KRs and exposes guarded destructive actions only on local entities.
 
 ### 2026-07-16 - Compact transient action feedback
 

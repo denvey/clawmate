@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { ClawMateError } from "./errors";
 import { JsonCollectionStore } from "./productivity/store";
 import type { HolidayInfo, WeatherInfo, WorldState } from "./world-state";
@@ -44,6 +45,15 @@ export interface PresenceGateResult {
   reason?: PresenceDenyReason;
 }
 
+export type CompanionPresenceMessageSource = "random" | "break";
+
+export interface CompanionPresenceMessage {
+  id: string;
+  source: CompanionPresenceMessageSource;
+  text: string;
+  createdAt: string;
+}
+
 interface PresenceRecord {
   id: "companion-presence";
   revision: number;
@@ -53,7 +63,11 @@ interface PresenceRecord {
   triggerDate: string | null;
   triggersToday: number;
   cronRolledOn: string | null;
+  messages?: CompanionPresenceMessage[];
 }
+
+const MAX_PRESENCE_MESSAGES = 20;
+const MAX_PRESENCE_MESSAGE_LENGTH = 500;
 
 export interface CompanionPresenceServiceOptions {
   agentId?: string;
@@ -212,6 +226,45 @@ export class CompanionPresenceService {
     });
   }
 
+  /** Persist the exact proactive message sent by the isolated companion session. */
+  async recordMessage(input: {
+    id?: string;
+    source: CompanionPresenceMessageSource;
+    text: string;
+  }): Promise<CompanionPresenceMessage> {
+    const text = input.text.trim();
+    if (!text) {
+      throw new ClawMateError("陪伴消息不能为空", { code: "XINMO_PRESENCE_MESSAGE_EMPTY" });
+    }
+    if (text.length > MAX_PRESENCE_MESSAGE_LENGTH) {
+      throw new ClawMateError(`陪伴消息不能超过 ${MAX_PRESENCE_MESSAGE_LENGTH} 个字符`, {
+        code: "XINMO_PRESENCE_MESSAGE_TOO_LONG",
+      });
+    }
+    const timestamp = this.now().toISOString();
+    const id = input.id?.trim() || crypto.randomUUID();
+    return this.store.transaction((items) => {
+      const record = items[0] ?? this.emptyRecord(timestamp);
+      const messages = record.messages ?? [];
+      const existing = messages.find((message) => message.id === id);
+      if (existing) return { items, result: existing };
+      const message: CompanionPresenceMessage = { id, source: input.source, text, createdAt: timestamp };
+      const next: PresenceRecord = {
+        ...record,
+        messages: [...messages, message].slice(-MAX_PRESENCE_MESSAGES),
+        updatedAt: timestamp,
+        revision: record.revision + 1,
+      };
+      return { items: [next], result: message };
+    });
+  }
+
+  async listMessages(limit = 10): Promise<CompanionPresenceMessage[]> {
+    const record = (await this.store.list())[0];
+    const boundedLimit = Math.min(MAX_PRESENCE_MESSAGES, Math.max(0, Math.round(limit)));
+    return (record?.messages ?? []).slice(-boundedLimit);
+  }
+
   /** Draw a uniform five-field cron inside the configured daily window. */
   drawRandomCron(random: () => number = Math.random): string {
     const start = parseTimeOfDay(this.config.randomWindow.start, "随机窗口开始时间");
@@ -230,6 +283,7 @@ export class CompanionPresenceService {
       triggerDate: null,
       triggersToday: 0,
       cronRolledOn: null,
+      messages: [],
     };
   }
 }

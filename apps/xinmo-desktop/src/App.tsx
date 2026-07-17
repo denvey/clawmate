@@ -22,6 +22,9 @@ import {
 } from "./components/Confirmation";
 import { DeviationAlertBanner } from "./components/AppChrome";
 import { CaptureToast } from "./components/CaptureToast";
+import { CompanionCard } from "./components/CompanionCard";
+import { DraftGallery } from "./components/DraftGallery";
+import { PetWindow } from "./components/PetWindow";
 import { TaskEditor } from "./components/TaskEditor";
 import { TodayView } from "./views/TodayView";
 import { GoalsView } from "./views/GoalsView";
@@ -241,6 +244,7 @@ function MainApp() {
       )}
 
       <div className="app-content">
+        {view !== "settings" && dashboard.companion && <CompanionCard companion={dashboard.companion} />}
         {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
         {view === "goals" && <GoalsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} />}
         {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => setView("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
@@ -286,15 +290,28 @@ function MainApp() {
 
 export default function App() {
   const isCaptureWindow = isTauri && getCurrentWindow().label === "capture-toast";
+  const isPetWindow = isTauri
+    ? getCurrentWindow().label === "pet"
+    : new URLSearchParams(window.location.search).get("view") === "pet";
+  const isDraftGallery = !isTauri && new URLSearchParams(window.location.search).get("draft") === "1";
+  const isFloatingWindow = isCaptureWindow || isPetWindow;
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle("capture-window-root", isCaptureWindow);
-    document.body.classList.toggle("capture-window-root", isCaptureWindow);
-    document.getElementById("root")?.classList.toggle("capture-window-root", isCaptureWindow);
+    document.documentElement.classList.toggle("capture-window-root", isFloatingWindow);
+    document.body.classList.toggle("capture-window-root", isFloatingWindow);
+    document.getElementById("root")?.classList.toggle("capture-window-root", isFloatingWindow);
+    document.documentElement.classList.toggle("pet-window-root", isPetWindow);
+    document.body.classList.toggle("pet-window-root", isPetWindow);
+    document.getElementById("root")?.classList.toggle("pet-window-root", isPetWindow);
     return () => {
       document.documentElement.classList.remove("capture-window-root");
       document.body.classList.remove("capture-window-root");
       document.getElementById("root")?.classList.remove("capture-window-root");
+      document.documentElement.classList.remove("pet-window-root");
+      document.body.classList.remove("pet-window-root");
+      document.getElementById("root")?.classList.remove("pet-window-root");
     };
-  }, [isCaptureWindow]);
+  }, [isFloatingWindow, isPetWindow]);
+  if (isDraftGallery) return <DraftGallery />;
+  if (isPetWindow) return <PetWindow />;
   return isCaptureWindow ? <CaptureToast /> : <MainApp />;
 }

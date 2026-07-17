@@ -2,7 +2,7 @@
   "id": "clawmate-companion",
   "name": "心魔 Xinmo",
   "description": "兼容 ClawMate 的执行陪伴插件：角色、目标、任务、时间、语音与图片",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "activation": {
     "onStartup": true
   },
@@ -143,25 +143,47 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "enabled": { "type": "boolean" },
-              "breakChat": { "type": "boolean" },
-              "randomChat": { "type": "boolean" },
+              "enabled": {
+                "type": "boolean"
+              },
+              "breakChat": {
+                "type": "boolean"
+              },
+              "randomChat": {
+                "type": "boolean"
+              },
               "randomWindow": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "start": { "type": "string" },
-                  "end": { "type": "string" }
+                  "start": {
+                    "type": "string"
+                  },
+                  "end": {
+                    "type": "string"
+                  }
                 }
               },
-              "maxPerDay": { "type": "integer", "minimum": 1, "maximum": 10 },
-              "minGapMinutes": { "type": "integer", "minimum": 15, "maximum": 720 },
+              "maxPerDay": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              },
+              "minGapMinutes": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 720
+              },
               "quietHours": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "start": { "type": "string" },
-                  "end": { "type": "string" }
+                  "start": {
+                    "type": "string"
+                  },
+                  "end": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -186,7 +208,9 @@
           },
           "allowedWorkspaceIds": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "okrProvider": {
             "type": "string"
@@ -421,25 +445,47 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "enabled": { "type": "boolean" },
-                    "breakChat": { "type": "boolean" },
-                    "randomChat": { "type": "boolean" },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "breakChat": {
+                      "type": "boolean"
+                    },
+                    "randomChat": {
+                      "type": "boolean"
+                    },
                     "randomWindow": {
                       "type": "object",
                       "additionalProperties": false,
                       "properties": {
-                        "start": { "type": "string" },
-                        "end": { "type": "string" }
+                        "start": {
+                          "type": "string"
+                        },
+                        "end": {
+                          "type": "string"
+                        }
                       }
                     },
-                    "maxPerDay": { "type": "integer", "minimum": 1, "maximum": 10 },
-                    "minGapMinutes": { "type": "integer", "minimum": 15, "maximum": 720 },
+                    "maxPerDay": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "minGapMinutes": {
+                      "type": "integer",
+                      "minimum": 15,
+                      "maximum": 720
+                    },
                     "quietHours": {
                       "type": "object",
                       "additionalProperties": false,
                       "properties": {
-                        "start": { "type": "string" },
-                        "end": { "type": "string" }
+                        "start": {
+                          "type": "string"
+                        },
+                        "end": {
+                          "type": "string"
+                        }
                       }
                     }
                   }
@@ -464,7 +510,9 @@
                 },
                 "allowedWorkspaceIds": {
                   "type": "array",
-                  "items": { "type": "string" }
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "okrProvider": {
                   "type": "string"

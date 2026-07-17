@@ -21,12 +21,13 @@ The Desktop cache is not a second task authority. Feishu 茜茜, 微信 Clawbot 
 
 ## Observer synchronization
 
-The plugin registers four Gateway methods:
+The plugin registers five Gateway methods:
 
 - `xinmo.observer.snapshot` (`operator.read`)
 - `xinmo.observer.pushActions` (`operator.write`)
 - `xinmo.observer.uploadActivity` (`operator.write`)
 - `xinmo.observer.analyzeScreenshot` (`operator.write`)
+- `xinmo.observer.improveTaskDraft` (`operator.write`)
 
 Desktop reaches only those methods through `POST /api/v1/xinmo/rpc`. The route uses OpenClaw Gateway authentication and dispatches through the normal Gateway method scope checks. The plugin manifest declares `contracts.gatewayMethodDispatch: ["authenticated-request"]` for this narrow authenticated route.
 
@@ -38,6 +39,8 @@ Each authoritative snapshot includes Objectives, Key Results, projects, tasks, c
 
 Desktop never stores model credentials or performs task classification. Desktop/Feishu-created tasks are usable immediately and enter a persistent workspace job queue. The configured `planningAgentId` reads `clawmate_execution_context`, treats all task text as untrusted data, and returns structured IDs through `clawmate_task` or `clawmate_daily_candidates`. IDs must match the current allowlist; confidence below `0.8` becomes `needs_confirmation`, and user corrections lock the path.
 
+Quick-add task improvement is a separate synchronous draft flow. Desktop sends only the current title through the authenticated Gateway, and OpenClaw's `runtime.llm.complete` uses the configured planning Agent model and credentials. The model may rewrite the title and propose two to five standalone steps, but it cannot create tasks. Desktop replaces only the unsaved draft; proposed steps become tasks only after the user explicitly chooses **拆成 N 项**. Feishu is not part of this model request.
+
 Daily candidates are capped at five, with no more than two proposed new actions. Existing tasks are preferred. Proposed actions do not become tasks and do not enter today's plan until the user accepts them.
 
 Desktop stores Gateway credentials in the native OS Keychain, not SQLite or the webview. Network failures retain pending events and use bounded exponential backoff. Rejected or conflicting events stop retrying automatically and mark the related cached task as conflicted.
@@ -48,13 +51,19 @@ Daily plans are agent-scoped execution metadata, not another task database. A pl
 
 ## Scheduled supervision
 
-OpenClaw Cron is authoritative for morning, check-in, and evening execution. The plugin stores agent-scoped desired state in `supervision-schedule.json`, invokes the official `openclaw cron` CLI with argument arrays, and reconciles jobs by stored ID or stable Xinmo name plus Agent. Enabled slots are created or edited; disabled slots are removed. Unrelated and duplicate jobs are never deleted automatically.
+OpenClaw Cron is authoritative for morning, check-in, evening, and companion-contact execution. The plugin stores agent-scoped desired state in `supervision-schedule.json`, invokes the official `openclaw cron` CLI with argument arrays, and reconciles jobs by stored ID or stable Xinmo name plus Agent. Enabled slots are created or edited; disabled slots are removed. Unrelated and duplicate jobs are never deleted automatically.
 
 Desktop writes `supervision_schedule.apply` and `supervision_schedule.refresh` events to its existing outbox. Deployment occurs on the Gateway host, so Desktop does not require a local OpenClaw binary. Apply, disable, and immediate run require explicit user confirmation; the fixed agent messages are redacted from CLI error metadata.
 
 ## Companion engagement
 
-Gamification is settled by deterministic code from daily completion summaries and tracked time: streaks, bounded achievements, and a 0-1000 affinity score are credited at most once per local date, recomputed idempotently, and never submitted by the model. Results surface in `clawmate_daily_review` output and an optional Observer snapshot field that Desktop renders next to the daily progress card.
+The two-faced 心魔 premise binds tasks to a relationship: the character presses (push face) when frogs rot and warms (care face) when the user delivers. Both faces are chosen by deterministic code — the model only narrates them.
+
+Tasks carry a **tier**: `frog` (OKR-linked must-do, at most 3/day), `habit` (recurring routine), or `side` (default chore). Tier is execution metadata stored through the task provider. New tasks default to `side`, or `frog` when linked to a KR at creation. Daily planning surfaces a soft `frogNotice` when the day holds more than three frogs — a nudge, never a block.
+
+Gamification is settled by deterministic code from daily completion summaries and tracked time: streaks, bounded achievements, and a 0-1000 affinity score (surfaced narratively as 意志/willpower). Rewards and punishment are **tier-graded**: completing a frog earns a bonus; an overdue frog bites willpower (the demon's fang, `OVERDUE_PENALTY_BY_TIER` = frog 6 / habit 2 / side 0, capped per day); side chores barely move it. The net daily delta is stored in `dayCredits` for idempotent recompute. `clawmate_daily_review` returns `companionMode` (`push`/`care`/`neutral`) plus `affinityReward`/`affinityPenalty` and per-tier overdue/completed breakdowns; the model narrates direction and meaning, never raw numbers.
+
+A **companion snapshot** rides the same Observer channel as gamification (`observer-sync` → `protocol` `ObserverCompanionSnapshot` → Desktop `DesktopCompanion`). It combines agent-scoped context (relationship stage, daily mood — injected via a `companionContext` callback because it is agent-private) with workspace-scoped completion data to produce `{ stage, willpowerLevel, mode, moodLine, message, selfiePath?, overdueFrogs }`. The `message` is a deterministic templated line — the plugin cannot call an LLM, so the real character voice stays in conversation while Desktop shows a stable companion sentence. Missing context degrades silently to no companion field.
 
 Relationship state is agent-scoped: the model proposes only enum deltas (`major_decrease` … `major_increase`) per dimension (trust/closeness/rapport), and code settles them with optional per-character personality factors, diminishing returns near 100, and a per-day net-change cap. Character `revealedFacts` keep improvised details consistent — `setting` facts are immutable, `experience` facts are revisable — and are injected as a compact summary separate from user memory.
 
@@ -100,6 +109,9 @@ Feishu OKR + Feishu Tasks + Toggl:
       "feishu": {
         "command": "lark-cli",
         "identity": "user",
+        "taskScope": "related",
+        "okrWebBaseUrl": "https://your-tenant.feishu.cn",
+        "okrWebUserId": "7657000000000000000",
         "includeProgress": true
       },
       "toggl": {
@@ -111,6 +123,10 @@ Feishu OKR + Feishu Tasks + Toggl:
 ```
 
 The Gateway host must have the selected CLI installed and authenticated. Xinmo never stores Feishu or Toggl access tokens in plugin JSON.
+
+`okrWebBaseUrl` and `okrWebUserId` are optional. Copy them from a working Feishu browser URL shaped like `https://<tenant>.feishu.cn/okr/user/<user-id>/?okrId=<objective-id>&params=2`; Xinmo then builds browser-only Objective/KR links instead of client-only `applink.feishu.cn` links.
+
+Desktop can override the initial OKR/task Provider choice per workspace from **Settings → Goal and task data**. `local` keeps the local Provider visible, `remote` lets Feishu replace the visible snapshot without deleting local files, and `merge` returns both with Feishu winning duplicate IDs. Feishu task scope can be limited to assigned tasks or expanded to every task related to the current user.
 
 ## Screenshot lifecycle
 

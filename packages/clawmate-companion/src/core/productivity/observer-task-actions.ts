@@ -43,6 +43,7 @@ function taskMatchesUpdate(
   return task.title === action.title.trim()
     && task.description === normalizedOptionalText(action.description)
     && task.priority === action.priority
+    && (action.tier === undefined || task.tier === action.tier)
     && task.dueAt === (action.dueAt ?? undefined)
     && task.objectiveId === (action.objectiveId ?? undefined)
     && task.keyResultId === (action.keyResultId ?? undefined)
@@ -53,17 +54,20 @@ function taskMatchesUpdate(
 export async function applyObserverTaskAction(
   provider: TaskProvider,
   action: ObserverAction,
-  eventId: string,
 ): Promise<ObserverTaskActionResult | null> {
   switch (action.type) {
     case "task.create": {
       const task = await provider.createTask({
         title: action.title,
-        idempotencyKey: eventId,
+        // Conflict recovery must use a new event ID because rejected IDs are
+        // remembered by the Gateway. The desktop task ID remains stable, so
+        // use it to prevent a recovered create from producing a duplicate.
+        idempotencyKey: `observer:${action.clientTaskId}`,
         description: action.description,
         listId: action.listId,
         parentTaskId: action.parentTaskId,
         priority: action.priority,
+        tier: action.tier,
         dueAt: action.dueAt,
         assigneeIds: action.assigneeIds,
         objectiveId: action.objectiveId,
@@ -83,6 +87,7 @@ export async function applyObserverTaskAction(
         title: action.title,
         description: action.description,
         priority: action.priority,
+        tier: action.tier,
         dueAt: action.dueAt,
         objectiveId: action.objectiveId,
         keyResultId: action.keyResultId,

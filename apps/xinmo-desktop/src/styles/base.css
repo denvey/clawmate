@@ -15,6 +15,14 @@ html.capture-window-root,
 body.capture-window-root,
 #root.capture-window-root { background: transparent !important; overflow: hidden; }
 
+html.pet-window-root,
+body.pet-window-root,
+#root.pet-window-root {
+  background-color: rgb(0 0 0 / 0) !important;
+  background-image: none !important;
+  overflow: hidden;
+}
+
 button, input, textarea, select { font: inherit; letter-spacing: 0; }
 button { color: inherit; }
 

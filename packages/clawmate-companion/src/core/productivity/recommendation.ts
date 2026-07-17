@@ -47,15 +47,20 @@ export function rankTaskRecommendations(options: RankTaskRecommendationsOptions)
       const continuity = task.id === options.currentTaskId ? 1 : task.status === "in_progress" ? 0.85 : task.completedPomodoros > 0 ? 0.62 : 0.25;
       const fit = timeFit(task, availableMinutes);
       const contextFit = clamp01(0.3 + task.priority * 0.2);
-      const total =
+      // 分层权重：青蛙是当日主线要务，优先推；支线最轻。
+      const tierBoost = task.tier === "frog" ? 0.1 : task.tier === "habit" ? 0.03 : 0;
+      const total = clamp01(
         krImpact * 0.3 +
         urgency * 0.25 +
         progressRisk * 0.15 +
         continuity * 0.15 +
         fit * 0.1 +
-        contextFit * 0.05;
+        contextFit * 0.05 +
+        tierBoost,
+      );
 
       const reasons: string[] = [];
+      if (task.tier === "frog") reasons.push("今日青蛙（主线要务），越早吃掉越好");
       if (keyResult) reasons.push(`关联关键结果“${keyResult.title}”（当前 ${Math.round(keyResult.progress)}%）`);
       if (urgency >= 0.9) reasons.push(task.dueAt && Date.parse(task.dueAt) < now.getTime() ? "已经逾期" : "截止时间临近");
       if (task.status === "in_progress") reasons.push("已经开始，继续完成的切换成本较低");

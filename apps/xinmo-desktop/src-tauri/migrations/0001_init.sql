@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   description TEXT,
   status TEXT NOT NULL DEFAULT 'todo',
   priority INTEGER NOT NULL DEFAULT 1,
+  tier TEXT NOT NULL DEFAULT 'side',
   due_at TEXT,
   estimated_pomodoros INTEGER,
   completed_pomodoros INTEGER NOT NULL DEFAULT 0,
@@ -167,6 +168,12 @@ CREATE TABLE IF NOT EXISTS supervision_schedules (
 );
 
 CREATE TABLE IF NOT EXISTS gamification_state (
+  id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS companion_state (
   id TEXT PRIMARY KEY,
   payload TEXT NOT NULL,
   updated_at TEXT NOT NULL

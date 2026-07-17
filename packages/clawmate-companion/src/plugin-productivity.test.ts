@@ -55,6 +55,7 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
     "xinmo.observer.pushActions",
     "xinmo.observer.uploadActivity",
     "xinmo.observer.analyzeScreenshot",
+    "xinmo.observer.improveTaskDraft",
   ]);
   assert.deepEqual(httpRoutes, ["/api/v1/xinmo/rpc"]);
 

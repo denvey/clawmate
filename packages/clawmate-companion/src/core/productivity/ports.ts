@@ -25,6 +25,8 @@ export interface OkrProvider extends ProviderIdentity {
   createObjective(input: CreateObjectiveInput): Promise<Objective>;
   createKeyResult(input: CreateKeyResultInput): Promise<KeyResult>;
   updateKeyResultProgress(id: string, progress: number, expectedRevision?: number): Promise<KeyResult>;
+  deleteObjective(id: string, expectedRevision?: number): Promise<void>;
+  deleteKeyResult(id: string, expectedRevision?: number): Promise<void>;
 }
 
 export interface TaskProvider extends ProviderIdentity {

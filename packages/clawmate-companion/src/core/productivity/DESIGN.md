@@ -17,12 +17,15 @@
 
 ## Key Decisions
 
-- Each domain selects one authoritative Provider at runtime.
+- OKR and task domains resolve a workspace-scoped data-source policy at runtime: `local` uses the local Provider, `remote` lets Feishu replace the visible snapshot, and `merge` unions both with Feishu winning duplicate IDs. Switching modes never deletes hidden data.
+- Merge-mode creates default to local storage. Existing entities route updates back to the Provider that owns their ID. Desktop Objective/KR creation and deletion are deliberately local-only; Feishu destructive OKR operations remain outside the automatic Observer path.
+- Feishu task reads can target tasks assigned to the current user or all tasks related to the current user. The Desktop default is `related`, avoiding an empty snapshot when the user created or follows tasks without being an assignee.
 - Objective, KR, projects, tasks, plans, candidates, time and Observer state live under `~/.openclaw/xinmo/workspaces/<workspaceId>/`; memory, mood and delivery state remain under `agents/<agentId>/`. Existing `main` execution files are copied into `workspaces/personal` on first read.
 - Each Agent resolves one configured workspace and cannot select another workspace through a tool or Gateway request parameter. Multiple personal Agents can share `personal`; an external Agent must use a separate workspace.
 - Projects have one primary KR, optional supporting KRs, and an optional managed Feishu task-list binding.
 - Task classification carries confidence, reason, status, source and a user lock. Results below `0.8` require confirmation; locked paths cannot be overwritten by AI.
 - Desktop/Feishu tasks enter a persistent classification queue. A silent one-minute OpenClaw cron assigned to the workspace planning Agent consumes the queue, reads only allowlisted execution-context IDs, and submits structured results; task text is always untrusted data. Failed or offline runs leave jobs pending for the next run.
+- Quick-add AI improvement calls the planning Agent's configured model through OpenClaw's trusted runtime and returns only a bounded draft title plus optional step suggestions. It never creates tasks itself; Desktop requires a second explicit action before materializing a suggested breakdown.
 - Daily candidates are limited to five, including at most two uncreated actions. New actions are created only when the user accepts the candidate.
 - Feishu and Toggl adapters execute CLI commands with argument arrays, never through a shell.
 - Feishu task-only Xinmo metadata uses schema v2 in `extra`, with schema v1 read compatibility. Managed list changes preserve unrelated Feishu list memberships.
@@ -41,6 +44,7 @@
 
 - Local JSON locking is process-local; multiple OpenClaw processes must not write the same Agent files concurrently.
 - Feishu revision checks are optimistic and cannot make the remote read-update sequence atomic.
+- Merge mode degrades to the local snapshot when a remote read fails; the current version does not yet expose per-provider health alongside the snapshot.
 - Fetching latest Feishu KR progress can require one CLI request per KR.
 - Toggl task linkage uses an internal tag and assumes the account permits that tag value.
 - Process-local JSON serialization cannot provide a distributed transaction with external Feishu or Toggl writes; action-specific reconciliation limits retry duplication.
@@ -87,3 +91,7 @@ Added the authenticated `xinmo.observer.analyzeScreenshot` method, strict image 
 ### 2026-07-14 - Companion engagement
 
 Added execution-grounded gamification (streaks, achievements, affinity) settled from daily summaries, agent-scoped relationship dimensions with enum-delta settlement and revealed character facts, opt-in weather/holiday world context, an opt-in sticker channel, late-night care injection, and the emotion-adaptive supervision plus crisis-boundary skill guidance. Observer snapshots gained an optional `gamification` field.
+
+### 2026-07-17 - Runtime data-source policy and local goal editing
+
+Added workspace-persisted local/Feishu/merge policies for OKRs and tasks, selectable Feishu assigned/related task scope, dynamic Provider composition without a Gateway restart, and Observer actions for creating and safely deleting local Objectives and key results. Local deletion is rejected while projects or tasks still reference the target path.

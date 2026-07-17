@@ -27,6 +27,8 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
       <button className="task-main" onClick={() => onOpen(task.id)} disabled={busy} aria-label={`打开任务 ${task.title}`}>
         <span className="task-title">{task.title}</span>
         <span className="task-meta">
+          {task.tier === "frog" && <span className="tier-label tier-frog" title="今日青蛙：当日主线要务">🐸 青蛙</span>}
+          {task.tier === "habit" && <span className="tier-label tier-habit" title="习惯：需要养成的作息">🔁 习惯</span>}
           <span className={`priority priority-${task.priority}`}>{priorityLabel(task.priority)}</span>
           {cancelled && <span className="ended-label">已取消</span>}
           {planned && <span className="planned-label">今日</span>}

@@ -40,6 +40,8 @@
       "feishu": {
         "command": "lark-cli",
         "identity": "user",
+        "taskScope": "related",
+        "okrWebBaseUrl": "https://www.feishu.cn",
         "includeProgress": true,
         "timeoutMs": 30000,
         "maxPages": 10

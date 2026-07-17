@@ -19,6 +19,7 @@ const task: DesktopTask = {
   title: "完成交互重设计",
   status: "todo",
   priority: 2,
+  tier: "frog",
   estimatedPomodoros: 1,
   completedPomodoros: 0,
   classificationStatus: "classified",
@@ -346,6 +347,20 @@ describe("desktop interaction model", () => {
     expect(screen.getByRole("button", { name: /专注与监督/ }).getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("configures local, Feishu replacement, and merged data sources in Settings", async () => {
+    const user = userEvent.setup();
+    const save = vi.spyOn(backend, "saveDataSources");
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
+
+    const okrModes = screen.getByRole("group", { name: "OKR 数据来源" });
+    expect(within(okrModes).getByRole("button", { name: "合并" }).classList.contains("is-active")).toBe(true);
+    await user.click(within(okrModes).getByRole("button", { name: "仅本地" }));
+    await user.click(screen.getByRole("button", { name: "保存数据源设置" }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ okrMode: "local" })));
+  });
+
   it("shows recovery actions instead of starting a countdown when screen capture permission is missing", async () => {
     const user = userEvent.setup();
     vi.spyOn(backend, "getScreenCapturePermission").mockResolvedValue(false);
@@ -419,11 +434,7 @@ describe("desktop interaction model", () => {
     await user.click(objective!);
 
     await user.click(screen.getByRole("button", { name: "在飞书中打开目标 发布心魔 Desktop MVP" }));
-    expect(open).toHaveBeenCalledWith(
-      "https://applink.feishu.cn/client/okr/objective?objective_id=objective-xinmo",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    expect(open).toHaveBeenCalledWith(FEISHU_OKR_HOME_URL, "_blank", "noopener,noreferrer");
 
     await user.click(screen.getByRole("button", { name: "打开任务 完成菜单栏番茄钟" }));
     expect(await screen.findByRole("heading", { name: "编辑任务" })).toBeTruthy();
@@ -466,6 +477,56 @@ describe("desktop interaction model", () => {
     expect(open).toHaveBeenLastCalledWith(FEISHU_OKR_HOME_URL, "_blank", "noopener,noreferrer");
   });
 
+  it("opens browser-safe Feishu OKR links directly", async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const dashboard = await getDashboardState();
+    const directUrl = "https://workspace.feishu.cn/okr/user/7657000000000000000/?from=app_center_landing&okrId=objective-xinmo&params=2";
+    const withWebUrl = {
+      ...dashboard,
+      goals: dashboard.goals.map((objective, index) => index === 0
+        ? { ...objective, externalUrl: directUrl }
+        : objective),
+    };
+    render(
+      <GoalsView
+        dashboard={withWebUrl}
+        busy={false}
+        onOpenTask={vi.fn()}
+        onStartTask={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        run={async (_key, action) => { await action(); return true; }}
+      />,
+    );
+
+    const objective = withWebUrl.goals[0];
+    await user.click(screen.getByRole("button", { name: `在飞书中打开目标 ${objective.title}` }));
+    expect(open).toHaveBeenLastCalledWith(directUrl, "_blank", "noopener,noreferrer");
+  });
+
+  it("creates local objectives from the Goals view", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const create = vi.spyOn(backend, "createObjective");
+    render(
+      <GoalsView
+        dashboard={{ ...dashboard, dataSources: { ...dashboard.dataSources, okrMode: "merge" } }}
+        busy={false}
+        onOpenTask={vi.fn()}
+        onStartTask={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        run={async (_key, action) => { await action(); return true; }}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "新建目标" }));
+    await user.type(screen.getByPlaceholderText("目标名称"), "推进本地目标闭环");
+    await user.click(screen.getByRole("button", { name: "创建" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("推进本地目标闭环"));
+  });
+
   it("does not recommend ended tasks and directs an empty day to task creation", async () => {
     const user = userEvent.setup();
     const before = await getDashboardState();
@@ -488,10 +549,14 @@ describe("desktop interaction model", () => {
     }
   });
 
-  it("describes quick-add classification as background work", async () => {
+  it("adds Today quick captures to the plan while classification runs in the background", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
-    const run = vi.fn().mockResolvedValue(true);
+    const create = vi.spyOn(backend, "createTask").mockResolvedValue(task);
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
     render(
       <TodayView dashboard={dashboard} busy={false} run={run}
         onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
@@ -504,11 +569,52 @@ describe("desktop interaction model", () => {
     expect(run).toHaveBeenCalledWith(
       "create-task",
       expect.any(Function),
-      "任务已添加，目标路径将在后台归类",
+      "任务已加入今日，目标路径将在后台归类",
     );
+    expect(create).toHaveBeenCalledWith("整理发布说明", { addToToday: true });
   });
 
-  it("lets users multi-select AI candidates before adding them to today", async () => {
+  it("uses AI to polish the draft and waits for confirmation before creating a breakdown", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const improve = vi.spyOn(backend, "improveTaskDraft").mockResolvedValue({
+      title: "完成桌面端 AI 任务优化并通过验证",
+      suggestedSteps: [
+        "定义任务优化 Gateway 协议",
+        "接入快速录入 AI 按钮",
+        "补齐任务优化自动化测试",
+      ],
+      reason: "原任务包含多个可独立验收的交付物。",
+      analyzedBy: "openclaw",
+    });
+    const create = vi.spyOn(backend, "createTask").mockResolvedValue(task);
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" }) as HTMLInputElement;
+    await user.type(input, "做一下 AI 功能");
+    await user.click(screen.getByRole("button", { name: "AI 完善任务" }));
+
+    await waitFor(() => expect(input.value).toBe("完成桌面端 AI 任务优化并通过验证"));
+    expect(improve).toHaveBeenCalledWith("做一下 AI 功能");
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByText("这项任务值得拆开")).toBeTruthy();
+    expect(screen.getByText("定义任务优化 Gateway 协议")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "拆成 3 项" }));
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(create).toHaveBeenNthCalledWith(1, "定义任务优化 Gateway 协议", { addToToday: true });
+    expect(create).toHaveBeenNthCalledWith(3, "补齐任务优化自动化测试", { addToToday: true });
+  });
+
+  it("preselects a single AI candidate before adding it to today", async () => {
     const user = userEvent.setup();
     const accept = vi.spyOn(backend, "acceptDailyCandidates").mockResolvedValue();
     render(<App />);
@@ -516,9 +622,19 @@ describe("desktop interaction model", () => {
     const candidate = await screen.findByText(/同步闭环仍有缺口/);
     const row = candidate.closest("label");
     expect(row).toBeTruthy();
-    await user.click(within(row!).getByRole("checkbox"));
+    expect((within(row!).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
     await user.click(screen.getByRole("button", { name: "加入今日" }));
     expect(accept).toHaveBeenCalledWith(["candidate-provider"]);
+  });
+
+  it("explains that a candidate must be selected after the default is cleared", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const candidate = await screen.findByText(/同步闭环仍有缺口/);
+    const row = candidate.closest("label");
+    expect(row).toBeTruthy();
+    await user.click(within(row!).getByRole("checkbox"));
+    expect((screen.getByRole("button", { name: "先选择候选" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("creates projects from a KR and inherits context when adding an action", async () => {

@@ -2,17 +2,24 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  acceptDailyCandidates,
+  createKeyResult,
+  createObjective,
   createTask,
   deleteTask,
+  deleteKeyResult,
+  deleteObjective,
   getDashboardState,
   getSyncConfig,
   getVisionConfig,
+  improveTaskDraft,
   openExternalUrl,
   endFocusSession,
   pauseFocusSession,
   resumeFocusSession,
   startFocusSession,
   saveSyncConfig,
+  saveDataSources,
   saveVisionConfig,
   syncNow,
   toggleTask,
@@ -22,6 +29,13 @@ import {
 } from "./backend";
 
 describe("browser fallback state", () => {
+  it("keeps AI task improvement behind the backend facade", async () => {
+    const result = await improveTaskDraft("  完成 AI 任务优化  ");
+    expect(result.title).toBe("完成 AI 任务优化");
+    expect(result.suggestedSteps).toEqual([]);
+    expect(result.analyzedBy).toBe("openclaw");
+  });
+
   it("opens only allowlisted Feishu HTTPS links", async () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     await openExternalUrl("https://applink.feishu.cn/client/todo/detail?guid=task-1");
@@ -86,6 +100,46 @@ describe("browser fallback state", () => {
     await deleteTask(disposable.id);
     dashboard = await getDashboardState();
     expect(dashboard.tasks.some((task) => task.id === disposable.id)).toBe(false);
+  });
+
+  it("adds a Today quick capture to the daily plan immediately", async () => {
+    const created = await createTask("Today quick capture", { addToToday: true });
+    const dashboard = await getDashboardState();
+    expect(dashboard.dailyPlan?.taskIds).toContain(created.id);
+    expect(dashboard.dailySummary.plannedTaskIds).toContain(created.id);
+  });
+
+  it("removes an accepted candidate from the visible dashboard immediately", async () => {
+    const before = await getDashboardState();
+    expect(before.dailyCandidates.map((candidate) => candidate.id)).toContain("candidate-provider");
+
+    await acceptDailyCandidates(["candidate-provider"]);
+
+    const after = await getDashboardState();
+    expect(after.dailyCandidates).toHaveLength(0);
+    expect(after.dailyPlan?.taskIds).toContain("task-provider");
+  });
+
+  it("configures data sources and manages unlinked local goals", async () => {
+    const before = await getDashboardState();
+    const dataSources = await saveDataSources({
+      revision: before.dataSources.revision,
+      okrMode: "merge",
+      taskMode: "merge",
+      taskScope: "related",
+    });
+    expect(dataSources.okrMode).toBe("merge");
+    expect(dataSources.taskScope).toBe("related");
+
+    const objective = await createObjective("本地测试目标");
+    const keyResult = await createKeyResult(objective.id, "本地测试关键结果");
+    let dashboard = await getDashboardState();
+    expect(dashboard.goals.find((item) => item.id === objective.id)?.keyResults[0]?.id).toBe(keyResult.id);
+
+    await deleteKeyResult(keyResult.id);
+    await deleteObjective(objective.id);
+    dashboard = await getDashboardState();
+    expect(dashboard.goals.some((item) => item.id === objective.id)).toBe(false);
   });
 
   it("keeps Gateway and screenshot-upload consent explicit", async () => {

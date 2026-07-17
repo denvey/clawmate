@@ -3,12 +3,13 @@ import { ClawMateError } from "../errors";
 import { asRecord, asRecords, runJsonCommand } from "./cli";
 import type { JsonCommandRunner } from "./cli";
 import type { TaskProvider } from "./ports";
-import type { CreateTaskInput, Task, TaskPriority, TaskQuery, TaskStatus, UpdateTaskInput } from "./types";
+import type { CreateTaskInput, Task, TaskPriority, TaskQuery, TaskStatus, TaskTier, UpdateTaskInput } from "./types";
 
 interface XinmoTaskMetadata {
   schemaVersion: 1 | 2;
   status?: TaskStatus;
   priority?: TaskPriority;
+  tier?: TaskTier;
   objectiveId?: string;
   keyResultId?: string;
   projectId?: string;
@@ -23,6 +24,7 @@ interface XinmoTaskMetadata {
 export interface FeishuTaskProviderOptions {
   command?: string;
   identity?: "user" | "bot";
+  scope?: "assigned" | "related";
   timeoutMs?: number;
   maxPages?: number;
   runner?: JsonCommandRunner;
@@ -117,6 +119,7 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     parentTaskId: typeof raw.parent_task_guid === "string" && raw.parent_task_guid ? raw.parent_task_guid : undefined,
     status,
     priority: metadata.priority ?? 1,
+    tier: metadata.tier ?? (metadata.keyResultId ? "frog" : "side"),
     dueAt: due.timestamp ? parseTimestamp(due.timestamp) : undefined,
     completedAt,
     assigneeIds: members
@@ -148,6 +151,7 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     schemaVersion: 2,
     status: "status" in input ? input.status ?? current?.status : current?.status,
     priority: input.priority ?? current?.priority ?? 1,
+    tier: input.tier ?? current?.tier ?? (keyResultId ? "frog" : "side"),
     objectiveId,
     keyResultId,
     projectId,
@@ -194,6 +198,7 @@ export class FeishuTaskProvider implements TaskProvider {
   readonly capabilities = FEISHU_TASK_CAPABILITIES;
   private readonly command: string;
   private readonly identity: "user" | "bot";
+  private readonly scope: "assigned" | "related";
   private readonly timeoutMs: number;
   private readonly maxPages: number;
   private readonly runner: JsonCommandRunner;
@@ -201,6 +206,7 @@ export class FeishuTaskProvider implements TaskProvider {
   constructor(options: FeishuTaskProviderOptions = {}) {
     this.command = options.command ?? "lark-cli";
     this.identity = options.identity ?? "user";
+    this.scope = options.scope ?? "assigned";
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.maxPages = options.maxPages ?? 10;
     this.runner = options.runner ?? runJsonCommand;
@@ -218,6 +224,32 @@ export class FeishuTaskProvider implements TaskProvider {
   }
 
   async listTasks(query: TaskQuery = {}): Promise<Task[]> {
+    if (this.scope === "related") {
+      const args = ["task", "+get-related-tasks"];
+      const statuses = query.statuses ?? [];
+      if (statuses.length > 0 && statuses.every((status) => status !== "completed")) {
+        args.push("--include-complete=false");
+      }
+      args.push("--page-limit", String(this.maxPages), "--as", this.identity, "--json");
+      const pageResult = taskItemsFromPayload(await this.run(args, 2));
+      let tasks = pageResult.items.map(mapFeishuTask).filter((task) => task.id);
+      if (query.statuses?.length) tasks = tasks.filter((task) => query.statuses!.includes(task.status));
+      if (query.objectiveId) tasks = tasks.filter((task) => task.objectiveId === query.objectiveId);
+      if (query.keyResultId) tasks = tasks.filter((task) => task.keyResultId === query.keyResultId);
+      if (query.projectId) tasks = tasks.filter((task) => task.projectId === query.projectId);
+      if (query.classificationStatuses?.length) tasks = tasks.filter((task) => query.classificationStatuses!.includes(task.classification.status));
+      if (query.assigneeId) tasks = tasks.filter((task) => task.assigneeIds.includes(query.assigneeId!));
+      if (query.dueBefore) {
+        const cutoff = Date.parse(query.dueBefore);
+        tasks = tasks.filter((task) => task.dueAt && Date.parse(task.dueAt) <= cutoff);
+      }
+      if (query.dueAfter) {
+        const cutoff = Date.parse(query.dueAfter);
+        tasks = tasks.filter((task) => task.dueAt && Date.parse(task.dueAt) >= cutoff);
+      }
+      tasks.sort((a, b) => b.priority - a.priority || (a.dueAt ?? "9999").localeCompare(b.dueAt ?? "9999"));
+      return query.limit ? tasks.slice(0, query.limit) : tasks;
+    }
     const params: Record<string, unknown> = { page_size: 100, type: "my_tasks", user_id_type: "open_id" };
     const statuses = query.statuses ?? [];
     if (statuses.length > 0 && statuses.every((status) => status === "completed")) params.completed = true;

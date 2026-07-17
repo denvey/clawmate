@@ -56,6 +56,10 @@ export interface GamificationSnapshot {
 export interface DailyOutcomeResult {
   creditedDate: string;
   affinityDelta: number;
+  /** 当日正向奖励意志（含青蛙加成），供角色叙事「盼头」。 */
+  affinityReward: number;
+  /** 当日逾期惩罚意志（分层，青蛙重罚），供角色 push 态施压叙事。 */
+  affinityPenalty: number;
   streakCredited: boolean;
   newlyUnlocked: AchievementInfo[];
   snapshot: GamificationSnapshot;
@@ -77,6 +81,12 @@ interface AchievementContext {
 // 阈值与上限都是确定性规则：模型只叙述结果，不参与计算。
 const STREAK_COMPLETION_THRESHOLD = 0.6;
 const DAILY_AFFINITY_CAP = 40;
+// 逾期惩罚的每日下限：一天最多回落这么多意志，克制而非摧毁性（心魔文档也警告过双倍惩罚会让人摆烂）。
+const DAILY_PENALTY_CAP = 24;
+// 分层奖励加成：完成青蛙额外多得，支线不额外加。
+const FROG_REWARD_BONUS = 3;
+// 分层逾期惩罚：青蛙逾期重罚、习惯次之、支线不罚。
+const OVERDUE_PENALTY_BY_TIER = { frog: 6, habit: 2, side: 0 } as const;
 const AFFINITY_MAX = 1000;
 const DAY_CREDIT_HISTORY_LIMIT = 60;
 const FOCUS_CREDIT_SECONDS = 1500;
@@ -259,13 +269,26 @@ export class GamificationService {
       }
 
       const streakBonus = streakCredited ? Math.min(record.currentStreak, 10) : 0;
-      const affinityEarned = Math.min(
+      // 正向奖励：完成度 + 连续 + 专注 + 连续加成，青蛙完成额外加成（分层奖励梯度）。
+      const frogReward = (summary.completedByTier?.frog ?? 0) * FROG_REWARD_BONUS;
+      const affinityReward = Math.min(
         Math.min(summary.completed * 5, 15)
           + (streakCredited ? 10 : 0)
           + (focusSeconds >= FOCUS_CREDIT_SECONDS ? 5 : 0)
-          + streakBonus,
+          + streakBonus
+          + frogReward,
         DAILY_AFFINITY_CAP,
       );
+      // 惩罚獠牙：逾期任务按分层扣意志（青蛙重罚、习惯次之、支线不罚），有每日下限，克制不摧毁。
+      const overdueByTier = summary.overdueByTier ?? { frog: 0, habit: 0, side: 0 };
+      const affinityPenalty = Math.min(
+        overdueByTier.frog * OVERDUE_PENALTY_BY_TIER.frog
+          + overdueByTier.habit * OVERDUE_PENALTY_BY_TIER.habit
+          + overdueByTier.side * OVERDUE_PENALTY_BY_TIER.side,
+        DAILY_PENALTY_CAP,
+      );
+      // 当日净意志变化：奖励减惩罚，可为负。存入 dayCredits 以保持重算幂等。
+      const affinityEarned = affinityReward - affinityPenalty;
 
       record.totalCompletedTasks = Math.max(
         0,
@@ -314,6 +337,8 @@ export class GamificationService {
         result: {
           creditedDate: summary.date,
           affinityDelta: record.affinity - previousAffinity,
+          affinityReward,
+          affinityPenalty,
           streakCredited,
           newlyUnlocked,
           snapshot: toSnapshot(record),

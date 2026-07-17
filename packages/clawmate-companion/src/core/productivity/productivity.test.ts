@@ -200,6 +200,18 @@ test("agents share execution workspaces while private memory remains isolated", 
   assert.equal((await taoran.memory.listMemories()).length, 0);
 });
 
+test("merge mode keeps local goal writes available when Feishu is unavailable", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "merge-local", workspaceId: "merge-local" });
+  await runtime.dataSources.update({ okrMode: "merge", taskMode: "merge", taskScope: "related" });
+  const objective = await runtime.localOkr.createObjective({ clientId: "objective_merge", title: "本地合并目标" });
+  const keyResult = await runtime.okr.createKeyResult({ clientId: "kr_merge", objectiveId: objective.id, title: "本地关键结果" });
+  assert.equal(keyResult.providerRef?.provider, "local");
+  await runtime.okr.deleteKeyResult(keyResult.id, keyResult.revision);
+  await runtime.okr.deleteObjective(objective.id, objective.revision);
+  assert.equal((await runtime.localOkr.listObjectives()).length, 0);
+});
+
 test("projects, classification and daily candidates validate real execution context", async () => {
   const rootDir = await tempRoot();
   const runtime = createProductivityRuntime({ rootDir, agentId: "xixi", workspaceId: "personal", planningAgentId: "xixi" });
@@ -264,4 +276,68 @@ test("projects, classification and daily candidates validate real execution cont
       score: 70 - index,
     })),
   }, new Set([task.id]), new Set([objective.id]), new Set([kr.id]), new Set([project.id])), /每日最多建议 2 个新行动/);
+});
+
+test("task tier defaults from KR link and daily plan warns beyond three frogs", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "frog-agent", planningAgentId: "frog-agent" });
+  const tools = createProductivityTools({ getRuntime: () => runtime });
+  const taskTool = tools.find((tool) => tool.name === "clawmate_task")!;
+  const dailyPlanTool = tools.find((tool) => tool.name === "clawmate_daily_plan")!;
+
+  // 无 KR 的任务默认 side；关联 KR 默认 frog。
+  const objective = await runtime.okr.createObjective({ title: "季度目标" });
+  const kr = await runtime.okr.createKeyResult({ objectiveId: objective.id, title: "关键成果" });
+  const plainTask = await runtime.tasks.createTask({ title: "随手记的杂事" });
+  assert.equal(plainTask.tier, "side");
+  const krTask = await runtime.tasks.createTask({ title: "推进关键成果", keyResultId: kr.id });
+  assert.equal(krTask.tier, "frog");
+
+  // 通过工具创建四只青蛙加入今天，第四只应带 frogNotice 提示。
+  const frogIds: string[] = [];
+  let lastPayload: Record<string, unknown> = {};
+  for (let i = 0; i < 4; i += 1) {
+    const created = await taskTool.execute(`frog-${i}`, {
+      action: "create",
+      title: `青蛙 ${i + 1}`,
+      tier: "frog",
+      addToToday: true,
+    });
+    lastPayload = JSON.parse(created.content[0].text);
+    assert.equal(lastPayload.ok, true);
+    frogIds.push((lastPayload.task as { id: string }).id);
+  }
+  assert.ok(typeof lastPayload.frogNotice === "string" && (lastPayload.frogNotice as string).includes("青蛙"));
+
+  // 直接设置计划含四只青蛙，同样返回提示但不阻断。
+  const planResult = await dailyPlanTool.execute("plan-frogs", {
+    action: "set",
+    date: "2026-07-15",
+    taskIds: frogIds,
+    expectedRevision: 0,
+  });
+  const planPayload = JSON.parse(planResult.content[0].text);
+  assert.equal(planPayload.ok, true);
+  assert.deepEqual(planPayload.plan.taskIds, frogIds);
+  assert.ok(typeof planPayload.frogNotice === "string");
+});
+
+test("daily review breaks completed and overdue tasks down by tier", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "tier-agent", planningAgentId: "tier-agent" });
+  const frog = await runtime.tasks.createTask({ title: "青蛙要务", tier: "frog", dueAt: "2026-07-10T09:00:00.000Z" });
+  const side = await runtime.tasks.createTask({ title: "支线杂事", tier: "side", dueAt: "2026-07-10T09:00:00.000Z" });
+  // 完成青蛙，支线留到逾期。
+  await runtime.tasks.updateTask(frog.id, { status: "completed" });
+  await runtime.dailyPlans.setPlan({ date: "2026-07-11", taskIds: [frog.id, side.id], expectedRevision: 0 });
+
+  const { buildDailyAccountability } = await import("./daily-review");
+  const review = await buildDailyAccountability(runtime, {
+    date: "2026-07-11",
+    since: "2026-07-11T00:00:00.000Z",
+    until: "2026-07-12T00:00:00.000Z",
+  });
+  assert.equal(review.summary.completedByTier.frog, 1);
+  assert.equal(review.summary.overdueByTier.side, 1);
+  assert.equal(review.summary.overdueByTier.frog, 0);
 });

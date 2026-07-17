@@ -10,9 +10,16 @@ export interface FeishuOkrProviderOptions {
   timeoutMs?: number;
   userId?: string;
   cycleId?: string;
+  okrWebBaseUrl?: string;
+  okrWebUserId?: string;
   includeProgress?: boolean;
   runner?: JsonCommandRunner;
   now?: () => Date;
+}
+
+export interface FeishuOkrWebLinkOptions {
+  baseUrl?: string;
+  userId?: string;
 }
 
 const FEISHU_OKR_CAPABILITIES = {
@@ -43,12 +50,58 @@ function revisionFrom(value: unknown): number {
   return Number.isFinite(timestamp) ? Math.max(1, Math.floor(timestamp / 1000)) : 1;
 }
 
-function externalUrl(raw: Record<string, unknown>): string | undefined {
+function isFeishuOkrClientUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.hostname === "applink.feishu.cn" && url.pathname.startsWith("/client/okr");
+  } catch {
+    return false;
+  }
+}
+
+function rawWebUrl(raw: Record<string, unknown>): string | undefined {
   for (const key of ["url", "app_link", "appLink", "web_url", "webUrl"]) {
     const value = raw[key];
-    if (typeof value === "string" && value.startsWith("https://")) return value;
+    if (typeof value === "string" && value.startsWith("https://") && !isFeishuOkrClientUrl(value)) return value;
   }
   return undefined;
+}
+
+function feishuWebOrigin(value?: string): string {
+  const fallback = "https://www.feishu.cn";
+  if (!value) return fallback;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const allowed = ["feishu.cn", "larksuite.com", "larkoffice.com"]
+      .some((domain) => host === domain || host.endsWith(`.${domain}`));
+    return url.protocol === "https:" && allowed ? url.origin : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function rawOwnerUserId(raw: Record<string, unknown>): string | undefined {
+  const owner = asRecord(raw.owner);
+  const value = owner.user_id ?? owner.userId;
+  const userId = typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+  return /^\d+$/.test(userId) ? userId : undefined;
+}
+
+function okrWebUrl(
+  raw: Record<string, unknown>,
+  objectiveId: string,
+  options: FeishuOkrWebLinkOptions = {},
+): string | undefined {
+  const explicitUrl = rawWebUrl(raw);
+  if (explicitUrl) return explicitUrl;
+  const userId = options.userId?.trim() || rawOwnerUserId(raw);
+  if (!userId || !objectiveId) return undefined;
+  const url = new URL(`/okr/user/${encodeURIComponent(userId)}/`, feishuWebOrigin(options.baseUrl));
+  url.searchParams.set("from", "app_center_landing");
+  url.searchParams.set("okrId", objectiveId);
+  url.searchParams.set("params", "2");
+  return url.toString();
 }
 
 function parseContentBlock(value: unknown): Record<string, unknown> {
@@ -100,7 +153,7 @@ function keyResultRecord(payload: unknown): Record<string, unknown> {
   return asRecord(root.key_result ?? data.key_result ?? root);
 }
 
-export function mapFeishuObjective(raw: Record<string, unknown>): Objective {
+export function mapFeishuObjective(raw: Record<string, unknown>, webLinkOptions: FeishuOkrWebLinkOptions = {}): Objective {
   const createdAt = parseTimestamp(raw.create_time);
   const updatedAt = parseTimestamp(raw.update_time, createdAt);
   const score = typeof raw.score === "number" ? raw.score : 0;
@@ -115,11 +168,15 @@ export function mapFeishuObjective(raw: Record<string, unknown>): Objective {
     description: contentText(raw.notes) || undefined,
     status: score >= 1 ? "completed" : "active",
     weight: typeof raw.weight === "number" ? clamp(raw.weight * 100, 0, 100) : 1,
-    providerRef: { provider: "feishu", externalId: id, externalUrl: externalUrl(raw) },
+    providerRef: { provider: "feishu", externalId: id, externalUrl: okrWebUrl(raw, id, webLinkOptions) },
   };
 }
 
-export function mapFeishuKeyResult(raw: Record<string, unknown>, progressOverride?: number): KeyResult {
+export function mapFeishuKeyResult(
+  raw: Record<string, unknown>,
+  progressOverride?: number,
+  webLinkOptions: FeishuOkrWebLinkOptions = {},
+): KeyResult {
   const createdAt = parseTimestamp(raw.create_time);
   const updatedAt = parseTimestamp(raw.update_time, createdAt);
   const progress = progressOverride ?? (typeof raw.score === "number" ? clamp(raw.score * 100, 0, 100) : 0);
@@ -135,7 +192,11 @@ export function mapFeishuKeyResult(raw: Record<string, unknown>, progressOverrid
     weight: typeof raw.weight === "number" ? clamp(raw.weight * 100, 0, 100) : 1,
     progress,
     dueAt: raw.deadline ? parseTimestamp(raw.deadline) : undefined,
-    providerRef: { provider: "feishu", externalId: id, externalUrl: externalUrl(raw) },
+    providerRef: {
+      provider: "feishu",
+      externalId: id,
+      externalUrl: okrWebUrl(raw, String(raw.objective_id ?? ""), webLinkOptions),
+    },
   };
 }
 
@@ -165,6 +226,8 @@ export class FeishuOkrProvider implements OkrProvider {
   private readonly timeoutMs: number;
   private readonly configuredUserId?: string;
   private readonly configuredCycleId?: string;
+  private readonly okrWebBaseUrl?: string;
+  private readonly okrWebUserId?: string;
   private readonly includeProgress: boolean;
   private readonly runner: JsonCommandRunner;
   private readonly now: () => Date;
@@ -177,6 +240,8 @@ export class FeishuOkrProvider implements OkrProvider {
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.configuredUserId = options.userId;
     this.configuredCycleId = options.cycleId;
+    this.okrWebBaseUrl = options.okrWebBaseUrl;
+    this.okrWebUserId = options.okrWebUserId ?? (/^\d+$/.test(options.userId ?? "") ? options.userId : undefined);
     this.includeProgress = options.includeProgress !== false;
     this.runner = options.runner ?? runJsonCommand;
     this.now = options.now ?? (() => new Date());
@@ -197,6 +262,10 @@ export class FeishuOkrProvider implements OkrProvider {
         LARKSUITE_CLI_NO_SKILLS_NOTIFIER: "1",
       },
     });
+  }
+
+  private webLinkOptions(): FeishuOkrWebLinkOptions {
+    return { baseUrl: this.okrWebBaseUrl, userId: this.okrWebUserId };
   }
 
   private async userId(): Promise<string> {
@@ -272,7 +341,9 @@ export class FeishuOkrProvider implements OkrProvider {
   }
 
   async listObjectives(cycleId?: string): Promise<Objective[]> {
-    return (await this.cycleDetail(cycleId)).map(mapFeishuObjective).filter((objective) => objective.id);
+    return (await this.cycleDetail(cycleId))
+      .map((raw) => mapFeishuObjective(raw, this.webLinkOptions()))
+      .filter((objective) => objective.id);
   }
 
   async listKeyResults(objectiveId?: string): Promise<KeyResult[]> {
@@ -290,7 +361,7 @@ export class FeishuOkrProvider implements OkrProvider {
 
     return Promise.all(rawKeyResults.map(async (raw) => {
       const id = String(raw.id ?? raw.key_result_id ?? "");
-      return mapFeishuKeyResult(raw, id ? await this.latestProgress(id) : undefined);
+      return mapFeishuKeyResult(raw, id ? await this.latestProgress(id) : undefined, this.webLinkOptions());
     }));
   }
 
@@ -314,7 +385,7 @@ export class FeishuOkrProvider implements OkrProvider {
       "okr", "objectives", "get", "--as", this.identity,
       "--params", JSON.stringify({ objective_id: id, user_id_type: "open_id" }), "--format", "json",
     ]));
-    return mapFeishuObjective(fetched);
+    return mapFeishuObjective(fetched, this.webLinkOptions());
   }
 
   async createKeyResult(input: CreateKeyResultInput): Promise<KeyResult> {
@@ -341,7 +412,7 @@ export class FeishuOkrProvider implements OkrProvider {
       "okr", "key_results", "get", "--as", this.identity,
       "--params", JSON.stringify({ key_result_id: id, user_id_type: "open_id" }), "--format", "json",
     ]));
-    return mapFeishuKeyResult(fetched, input.progress);
+    return mapFeishuKeyResult(fetched, input.progress, this.webLinkOptions());
   }
 
   async updateKeyResultProgress(id: string, progress: number, expectedRevision?: number): Promise<KeyResult> {
@@ -349,7 +420,7 @@ export class FeishuOkrProvider implements OkrProvider {
       "okr", "key_results", "get", "--as", this.identity,
       "--params", JSON.stringify({ key_result_id: id, user_id_type: "open_id" }), "--format", "json",
     ]));
-    const current = mapFeishuKeyResult(currentRaw);
+    const current = mapFeishuKeyResult(currentRaw, undefined, this.webLinkOptions());
     if (expectedRevision !== undefined && current.revision !== expectedRevision) {
       throw new ClawMateError("飞书关键结果已更新，请刷新后重试", {
         code: "XINMO_REVISION_CONFLICT",
@@ -365,7 +436,19 @@ export class FeishuOkrProvider implements OkrProvider {
       "--progress-status", normalized >= 100 ? "done" : "normal",
       "--source-title", "心魔 Xinmo", "--as", this.identity, "--json",
     ]);
-    const refreshed = mapFeishuKeyResult(currentRaw, normalized);
+    const refreshed = mapFeishuKeyResult(currentRaw, normalized, this.webLinkOptions());
     return { ...refreshed, revision: current.revision + 1, updatedAt: this.now().toISOString() };
+  }
+
+  async deleteObjective(): Promise<void> {
+    throw new ClawMateError("飞书目标删除需要独立高风险确认，当前 Provider 不执行删除", {
+      code: "XINMO_PROVIDER_OPERATION_UNSUPPORTED",
+    });
+  }
+
+  async deleteKeyResult(): Promise<void> {
+    throw new ClawMateError("飞书关键结果删除需要独立高风险确认，当前 Provider 不执行删除", {
+      code: "XINMO_PROVIDER_OPERATION_UNSUPPORTED",
+    });
   }
 }

@@ -2,6 +2,24 @@ export type IsoDateTime = string;
 
 export type EntityProvider = "local" | "feishu" | "toggl" | (string & {});
 
+export type ProductivityDataSourceMode = "local" | "remote" | "merge";
+export type FeishuTaskScope = "assigned" | "related";
+
+export interface ProductivityDataSources {
+  revision: number;
+  updatedAt: IsoDateTime;
+  okrMode: ProductivityDataSourceMode;
+  taskMode: ProductivityDataSourceMode;
+  taskScope: FeishuTaskScope;
+}
+
+export interface UpdateProductivityDataSourcesInput {
+  okrMode: ProductivityDataSourceMode;
+  taskMode: ProductivityDataSourceMode;
+  taskScope: FeishuTaskScope;
+  expectedRevision?: number;
+}
+
 export interface ProviderRef {
   provider: EntityProvider;
   externalId: string;
@@ -20,6 +38,17 @@ export type ObjectiveStatus = "draft" | "active" | "completed" | "paused" | "can
 export type KeyResultStatus = "active" | "completed" | "paused" | "cancelled";
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskPriority = 0 | 1 | 2 | 3;
+/**
+ * 任务分层（借鉴心魔任务体系的「三青蛙」结构）：
+ * - `frog` 青蛙：与 OKR/KR 关联的当日主线要务，每天最多 3 只，越早完成越好；
+ * - `habit` 蝌蚪/副本：需要养成的作息或习惯类可重复任务；
+ * - `side` 支线：日常杂事、不影响目标的轻量待办（新任务默认值）。
+ * tier 影响奖惩梯度（青蛙逾期重罚、达成重奖；支线轻放）与角色 push/care 力度。
+ */
+export type TaskTier = "frog" | "habit" | "side";
+export const TASK_TIERS: readonly TaskTier[] = ["frog", "habit", "side"];
+/** 每日计划中「青蛙」类任务的软上限（超出仅提示，不阻断）。 */
+export const MAX_DAILY_FROGS = 3;
 export type ProjectStatus = "active" | "completed" | "paused" | "cancelled";
 export type TaskClassificationStatus = "unclassified" | "classifying" | "classified" | "needs_confirmation" | "failed";
 export type TaskSourceType = "desktop" | "feishu" | "agent" | "migration" | "unknown";
@@ -91,6 +120,7 @@ export interface Task extends VersionedEntity {
   description?: string;
   status: TaskStatus;
   priority: TaskPriority;
+  tier: TaskTier;
   dueAt?: IsoDateTime;
   completedAt?: IsoDateTime;
   assigneeIds: string[];
@@ -178,6 +208,10 @@ export interface DailyCompletionSummary {
   trackedSeconds: number;
   plannedTaskIds: string[];
   completedTaskIds: string[];
+  /** 逾期任务按分层拆分，用于分级惩罚（青蛙逾期重罚、支线轻放）。 */
+  overdueByTier: Record<TaskTier, number>;
+  /** 已完成计划任务按分层拆分，用于分级奖励（完成青蛙重奖）。 */
+  completedByTier: Record<TaskTier, number>;
 }
 
 export type SupervisionScheduleSlotId = "morning" | "checkin" | "evening" | "companion";
@@ -267,6 +301,7 @@ export interface CreateTaskInput {
   listId?: string;
   parentTaskId?: string;
   priority?: TaskPriority;
+  tier?: TaskTier;
   dueAt?: IsoDateTime;
   assigneeIds?: string[];
   objectiveId?: string;
@@ -317,6 +352,7 @@ export interface UpdateProjectInput {
 }
 
 export interface CreateObjectiveInput {
+  clientId?: string;
   cycleId?: string;
   title: string;
   description?: string;
@@ -324,6 +360,7 @@ export interface CreateObjectiveInput {
 }
 
 export interface CreateKeyResultInput {
+  clientId?: string;
   objectiveId: string;
   title: string;
   description?: string;

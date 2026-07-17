@@ -59,6 +59,7 @@ struct DesktopTask {
     description: Option<String>,
     status: String,
     priority: i64,
+    tier: String,
     due_at: Option<String>,
     estimated_pomodoros: Option<i64>,
     completed_pomodoros: i64,
@@ -423,6 +424,31 @@ struct DesktopGamification {
     achievements: Vec<DesktopGamificationAchievement>,
 }
 
+/// 心魔角色在桌面的露面状态（沿 gamification 快照通道下发，只读缓存）。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopCompanionMessage {
+    id: String,
+    source: String,
+    text: String,
+    created_at: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopCompanion {
+    stage: String,
+    willpower_level: String,
+    mode: String,
+    mood_line: String,
+    message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    messages: Vec<DesktopCompanionMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selfie_path: Option<String>,
+    overdue_frogs: i64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SupervisionScheduleSlotInput {
@@ -451,11 +477,22 @@ struct SyncState {
     last_synced_at: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProductivityDataSources {
+    revision: i64,
+    updated_at: String,
+    okr_mode: String,
+    task_mode: String,
+    task_scope: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DashboardState {
     workspace_id: String,
     planning_agent_id: String,
+    data_sources: ProductivityDataSources,
     tasks: Vec<DesktopTask>,
     projects: Vec<DesktopProject>,
     daily_candidates: Vec<DesktopDailyCandidate>,
@@ -471,6 +508,8 @@ struct DashboardState {
     supervision: SupervisionState,
     supervision_schedule: DesktopSupervisionSchedule,
     gamification: Option<DesktopGamification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    companion: Option<DesktopCompanion>,
     sync: SyncState,
 }
 
@@ -526,6 +565,7 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     ensure_outbox_column(connection, "base_revision", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_outbox_column(connection, "status", "TEXT NOT NULL DEFAULT 'pending'")?;
     ensure_table_column(connection, "tasks", "description", "TEXT")?;
+    ensure_table_column(connection, "tasks", "tier", "TEXT NOT NULL DEFAULT 'side'")?;
     ensure_table_column(connection, "tasks", "objective_id", "TEXT")?;
     ensure_table_column(connection, "tasks", "key_result_id", "TEXT")?;
     ensure_table_column(connection, "tasks", "project_id", "TEXT")?;
@@ -597,6 +637,15 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     set_setting_default(connection, "supervision.enabled", "true")?;
     set_setting_default(connection, "supervision.capture_interval_minutes", "20")?;
     set_setting_default(connection, "sync.provider", "Local")?;
+    set_setting_default(connection, "data_sources.revision", "1")?;
+    set_setting_default(
+        connection,
+        "data_sources.updated_at",
+        "1970-01-01T00:00:00.000Z",
+    )?;
+    set_setting_default(connection, "data_sources.okr_mode", "local")?;
+    set_setting_default(connection, "data_sources.task_mode", "local")?;
+    set_setting_default(connection, "data_sources.task_scope", "related")?;
     set_setting_default(connection, "sync.enabled", "false")?;
     set_setting_default(connection, "sync.gateway_url", "http://127.0.0.1:18789")?;
     set_setting_default(connection, "sync.agent_id", "main")?;
@@ -676,14 +725,100 @@ pub(crate) fn write_setting(connection: &Connection, key: &str, value: &str) -> 
     Ok(())
 }
 
+fn normalized_data_source_mode(value: &str) -> Option<&str> {
+    matches!(value, "local" | "remote" | "merge").then_some(value)
+}
+
+fn normalized_task_scope(value: &str) -> Option<&str> {
+    matches!(value, "assigned" | "related").then_some(value)
+}
+
+fn load_data_sources(connection: &Connection) -> Result<ProductivityDataSources, String> {
+    Ok(ProductivityDataSources {
+        revision: setting(connection, "data_sources.revision")?
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1),
+        updated_at: setting(connection, "data_sources.updated_at")?
+            .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".into()),
+        okr_mode: setting(connection, "data_sources.okr_mode")?
+            .filter(|value| normalized_data_source_mode(value).is_some())
+            .unwrap_or_else(|| "local".into()),
+        task_mode: setting(connection, "data_sources.task_mode")?
+            .filter(|value| normalized_data_source_mode(value).is_some())
+            .unwrap_or_else(|| "local".into()),
+        task_scope: setting(connection, "data_sources.task_scope")?
+            .filter(|value| normalized_task_scope(value).is_some())
+            .unwrap_or_else(|| "related".into()),
+    })
+}
+
+#[tauri::command]
+fn save_data_sources(
+    okr_mode: String,
+    task_mode: String,
+    task_scope: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<ProductivityDataSources, String> {
+    let okr_mode = normalized_data_source_mode(okr_mode.trim())
+        .ok_or_else(|| "OKR 数据源设置无效".to_string())?;
+    let task_mode = normalized_data_source_mode(task_mode.trim())
+        .ok_or_else(|| "任务数据源设置无效".to_string())?;
+    let task_scope = normalized_task_scope(task_scope.trim())
+        .ok_or_else(|| "飞书任务范围设置无效".to_string())?;
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let current = load_data_sources(&connection)?;
+    if current.revision != expected_revision {
+        return Err("数据源设置已更新，请刷新后重试".into());
+    }
+    let next = ProductivityDataSources {
+        revision: current.revision + 1,
+        updated_at: now_iso(),
+        okr_mode: okr_mode.into(),
+        task_mode: task_mode.into(),
+        task_scope: task_scope.into(),
+    };
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    write_setting(
+        &transaction,
+        "data_sources.revision",
+        &next.revision.to_string(),
+    )?;
+    write_setting(&transaction, "data_sources.updated_at", &next.updated_at)?;
+    write_setting(&transaction, "data_sources.okr_mode", &next.okr_mode)?;
+    write_setting(&transaction, "data_sources.task_mode", &next.task_mode)?;
+    write_setting(&transaction, "data_sources.task_scope", &next.task_scope)?;
+    enqueue(
+        &transaction,
+        "data_sources.update",
+        json!({
+            "okrMode": next.okr_mode,
+            "taskMode": next.task_mode,
+            "taskScope": next.task_scope,
+            "expectedRevision": current.revision,
+        }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(next)
+}
+
 fn enqueue(
     connection: &Connection,
     event_type: &str,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    let base_revision = setting(connection, "sync.base_revision")?
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(0);
+    // Schedule deployment carries its own expectedRevision. Using the global
+    // Observer revision as well would reject a valid schedule edit whenever an
+    // unrelated task, companion, or summary update advances the snapshot.
+    let base_revision = if event_type == "supervision_schedule.apply" {
+        0
+    } else {
+        setting(connection, "sync.base_revision")?
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
     connection
         .execute(
             "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')",
@@ -1231,6 +1366,16 @@ fn default_supervision_schedule(
                 last_run_at: None,
                 last_error: None,
             },
+            DesktopSupervisionScheduleSlot {
+                id: "companion".into(),
+                enabled: false,
+                cron: "3 15 * * *".into(),
+                job_id: None,
+                status: "not_deployed".into(),
+                next_run_at: None,
+                last_run_at: None,
+                last_error: None,
+            },
         ],
         scheduler: DesktopSupervisionScheduler {
             available: false,
@@ -1260,6 +1405,19 @@ fn load_supervision_schedule(
     };
     let mut schedule = serde_json::from_str::<DesktopSupervisionSchedule>(&payload)
         .map_err(|error| format!("监督日程缓存格式无效: {error}"))?;
+    // 旧版本只存三条监督时段；升级后补齐默认关闭的陪伴问候，避免旧缓存无法重新部署。
+    if !schedule.slots.iter().any(|slot| slot.id == "companion") {
+        schedule.slots.push(DesktopSupervisionScheduleSlot {
+            id: "companion".into(),
+            enabled: false,
+            cron: "3 15 * * *".into(),
+            job_id: None,
+            status: "not_deployed".into(),
+            next_run_at: None,
+            last_run_at: None,
+            last_error: None,
+        });
+    }
     schedule.revision = revision;
     schedule.sync_state = sync_state;
     Ok(schedule)
@@ -1280,6 +1438,23 @@ fn load_gamification(connection: &Connection) -> Result<Option<DesktopGamificati
     serde_json::from_str::<DesktopGamification>(&payload)
         .map(Some)
         .map_err(|error| format!("激励状态缓存格式无效: {error}"))
+}
+
+fn load_companion(connection: &Connection) -> Result<Option<DesktopCompanion>, String> {
+    let payload = connection
+        .query_row(
+            "SELECT payload FROM companion_state WHERE id = 'default'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    serde_json::from_str::<DesktopCompanion>(&payload)
+        .map(Some)
+        .map_err(|error| format!("角色露面缓存格式无效: {error}"))
 }
 
 fn valid_schedule_cron(value: &str) -> bool {
@@ -1327,30 +1502,31 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
         description: row.get(2)?,
         status: row.get(3)?,
         priority: row.get(4)?,
-        due_at: row.get(5)?,
-        estimated_pomodoros: row.get(6)?,
-        completed_pomodoros: row.get(7)?,
-        objective_id: row.get(8)?,
-        key_result_id: row.get(9)?,
-        project_id: row.get(10)?,
-        classification_status: row.get(11)?,
-        classification_confidence: row.get(12)?,
-        classification_reason: row.get(13)?,
-        classification_locked: row.get(14)?,
-        origin_type: row.get(15)?,
-        origin_agent_id: row.get(16)?,
-        origin_channel: row.get(17)?,
-        provider: row.get(18)?,
-        external_url: row.get(19)?,
-        revision: row.get(20)?,
-        sync_state: row.get(21)?,
+        tier: row.get(5)?,
+        due_at: row.get(6)?,
+        estimated_pomodoros: row.get(7)?,
+        completed_pomodoros: row.get(8)?,
+        objective_id: row.get(9)?,
+        key_result_id: row.get(10)?,
+        project_id: row.get(11)?,
+        classification_status: row.get(12)?,
+        classification_confidence: row.get(13)?,
+        classification_reason: row.get(14)?,
+        classification_locked: row.get(15)?,
+        origin_type: row.get(16)?,
+        origin_agent_id: row.get(17)?,
+        origin_channel: row.get(18)?,
+        provider: row.get(19)?,
+        external_url: row.get(20)?,
+        revision: row.get(21)?,
+        sync_state: row.get(22)?,
     })
 }
 
 fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTask>, String> {
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
              FROM tasks WHERE id = ?1",
             params![task_id],
             desktop_task_from_row,
@@ -1362,7 +1538,7 @@ fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTas
 fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, title, description, status, priority, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
              FROM tasks ORDER BY CASE status WHEN 'completed' THEN 1 ELSE 0 END, priority DESC, due_at IS NULL, due_at, updated_at",
         )
         .map_err(|error| error.to_string())?;
@@ -2186,7 +2362,10 @@ fn load_trend_stats(connection: &Connection, days: i64) -> Result<Vec<DesktopTre
 }
 
 #[tauri::command]
-fn get_trend_stats(state: State<'_, AppState>, days: i64) -> Result<Vec<DesktopTrendPoint>, String> {
+fn get_trend_stats(
+    state: State<'_, AppState>,
+    days: i64,
+) -> Result<Vec<DesktopTrendPoint>, String> {
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     load_trend_stats(&connection, days)
 }
@@ -2211,6 +2390,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let recent_focus_sessions = load_recent_focus_sessions(&connection, &activity_summaries)?;
     let supervision_schedule = load_supervision_schedule(&connection)?;
     let gamification = load_gamification(&connection)?;
+    let companion = load_companion(&connection)?;
     let legacy_time_entry =
         active_time_entry(&connection)?.filter(|entry| entry.focus_session_id.is_none());
     let enabled = setting(&connection, "supervision.enabled")?.as_deref() != Some("false");
@@ -2242,6 +2422,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
         )
         .map_err(|error| error.to_string())?;
     let provider = setting(&connection, "sync.provider")?.unwrap_or_else(|| "Local".into());
+    let data_sources = load_data_sources(&connection)?;
     let last_synced_at = setting(&connection, "sync.last_synced_at")?;
     let workspace_id =
         setting(&connection, "sync.workspace_id")?.unwrap_or_else(|| "personal".into());
@@ -2314,6 +2495,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     Ok(DashboardState {
         workspace_id,
         planning_agent_id,
+        data_sources,
         recommendations: if synced_recommendations.is_empty() {
             recommendations(&tasks)
         } else {
@@ -2355,6 +2537,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
         },
         supervision_schedule,
         gamification,
+        companion,
         sync: SyncState {
             provider,
             pending_events,
@@ -2369,13 +2552,14 @@ fn create_task(
     title: String,
     project_id: Option<String>,
     key_result_id: Option<String>,
+    add_to_today: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<DesktopTask, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("任务标题不能为空".into());
     }
-    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     let project_id = normalized_optional_text(project_id);
     let mut key_result_id = normalized_optional_text(key_result_id);
     if let Some(project_id) = &project_id {
@@ -2407,12 +2591,14 @@ fn create_task(
         None
     };
     let has_context = key_result_id.is_some();
+    let add_to_date = add_to_today.unwrap_or(false).then(today_key);
     let task = DesktopTask {
         id: Uuid::new_v4().to_string(),
         title: title.into(),
         description: None,
         status: "todo".into(),
         priority: 1,
+        tier: if has_context { "frog" } else { "side" }.into(),
         due_at: None,
         estimated_pomodoros: None,
         completed_pomodoros: 0,
@@ -2437,41 +2623,79 @@ fn create_task(
         classification_locked: has_context,
         origin_type: "desktop".into(),
         origin_agent_id: None,
-        origin_channel: Some("quick_add".into()),
+        origin_channel: Some(
+            if add_to_date.is_some() {
+                "today_quick_add"
+            } else if has_context {
+                "goal_action"
+            } else {
+                "quick_add"
+            }
+            .into(),
+        ),
         provider: "local".into(),
         external_url: None,
         revision: 1,
         sync_state: "pending".into(),
     };
-    connection
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
         .execute(
-            "INSERT INTO tasks (id, title, status, priority, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_channel, origin_created_at, provider, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
-            params![task.id, task.title, task.status, task.priority, task.completed_pomodoros,
+            "INSERT INTO tasks (id, title, status, priority, tier, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_channel, origin_created_at, provider, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            params![task.id, task.title, task.status, task.priority, task.tier, task.completed_pomodoros,
                 task.objective_id, task.key_result_id, task.project_id, task.classification_status,
                 task.classification_confidence, task.classification_reason, task.classification_locked,
                 task.origin_type, task.origin_channel, now_iso(), task.provider, task.revision, now_iso(), task.sync_state],
         )
         .map_err(|error| error.to_string())?;
     enqueue(
-        &connection,
+        &transaction,
         "task.create",
         json!({
             "taskId": task.id,
             "title": task.title,
             "priority": task.priority,
+            "tier": task.tier,
             "estimatedPomodoros": task.estimated_pomodoros,
             "objectiveId": task.objective_id,
             "keyResultId": task.key_result_id,
             "projectId": task.project_id,
+            "addToDate": add_to_date.clone(),
         }),
     )?;
     if !has_context {
-        connection.execute(
-        "INSERT OR REPLACE INTO classification_jobs (id, task_id, status, attempts, revision, updated_at) VALUES (?1, ?2, 'pending', 0, 1, ?3)",
-        params![format!("classification:{}", task.id), task.id, now_iso()],
-    ).map_err(|error| error.to_string())?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO classification_jobs (id, task_id, status, attempts, revision, updated_at) VALUES (?1, ?2, 'pending', 0, 1, ?3)",
+            params![format!("classification:{}", task.id), task.id, now_iso()],
+        ).map_err(|error| error.to_string())?;
     }
+    if let Some(date) = &add_to_date {
+        let current = load_daily_plan(&transaction)?;
+        let mut task_ids = current
+            .as_ref()
+            .map(|plan| plan.task_ids.clone())
+            .unwrap_or_default();
+        if !task_ids.contains(&task.id) {
+            task_ids.push(task.id.clone());
+        }
+        transaction.execute(
+            "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'pending')
+             ON CONFLICT(date) DO UPDATE SET task_ids = excluded.task_ids,
+               revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'pending'",
+            params![
+                date,
+                serde_json::to_string(&task_ids).map_err(|error| error.to_string())?,
+                current.as_ref().and_then(|plan| plan.note.as_deref()),
+                current.as_ref().map(|plan| plan.revision).unwrap_or(0) + 1,
+                now_iso(),
+            ],
+        ).map_err(|error| error.to_string())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
     Ok(task)
 }
 
@@ -2640,6 +2864,205 @@ fn refresh_daily_candidates(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn create_objective(title: String, state: State<'_, AppState>) -> Result<DesktopObjective, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("目标标题不能为空".into());
+    }
+    if title.chars().count() > 500 {
+        return Err("目标标题不能超过 500 个字符".into());
+    }
+    let objective = DesktopObjective {
+        id: format!("objective_{}", Uuid::new_v4()),
+        title: title.into(),
+        description: None,
+        status: "active".into(),
+        weight: 100.0,
+        provider: "local".into(),
+        external_url: None,
+        revision: 1,
+        key_results: Vec::new(),
+    };
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "INSERT INTO objectives (id, title, status, weight, provider, revision, updated_at)
+         VALUES (?1, ?2, 'active', 100, 'local', 1, ?3)",
+            params![objective.id, objective.title, now_iso()],
+        )
+        .map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        "objective.create",
+        json!({ "clientObjectiveId": objective.id, "title": objective.title, "weight": objective.weight }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(objective)
+}
+
+#[tauri::command]
+fn create_key_result(
+    objective_id: String,
+    title: String,
+    state: State<'_, AppState>,
+) -> Result<DesktopKeyResult, String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("关键结果标题不能为空".into());
+    }
+    if title.chars().count() > 500 {
+        return Err("关键结果标题不能超过 500 个字符".into());
+    }
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let provider = connection
+        .query_row(
+            "SELECT provider FROM objectives WHERE id = ?1",
+            params![objective_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "目标不存在".to_string())?;
+    if provider != "local" {
+        return Err("飞书目标保持只读，请在飞书中维护关键结果".into());
+    }
+    let key_result = DesktopKeyResult {
+        id: format!("kr_{}", Uuid::new_v4()),
+        objective_id,
+        title: title.into(),
+        status: "active".into(),
+        progress: 0.0,
+        weight: 100.0,
+        due_at: None,
+        provider: "local".into(),
+        external_url: None,
+        revision: 1,
+    };
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    transaction.execute(
+        "INSERT INTO key_results (id, objective_id, title, status, progress, weight, provider, revision, updated_at)
+         VALUES (?1, ?2, ?3, 'active', 0, 100, 'local', 1, ?4)",
+        params![key_result.id, key_result.objective_id, key_result.title, now_iso()],
+    ).map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        "key_result.create",
+        json!({
+            "clientKeyResultId": key_result.id,
+            "objectiveId": key_result.objective_id,
+            "title": key_result.title,
+            "weight": key_result.weight,
+            "progress": key_result.progress,
+        }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(key_result)
+}
+
+#[tauri::command]
+fn delete_objective(objective_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let objective = load_goals(&connection)?
+        .into_iter()
+        .find(|item| item.id == objective_id)
+        .ok_or_else(|| "目标不存在".to_string())?;
+    if objective.provider != "local" {
+        return Err("飞书目标保持只读，请在飞书中删除".into());
+    }
+    let key_result_ids = objective
+        .key_results
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect::<HashSet<_>>();
+    let tasks = load_tasks(&connection)?;
+    let projects = load_projects(&connection)?;
+    if tasks.iter().any(|item| {
+        item.objective_id.as_deref() == Some(objective.id.as_str())
+            || item
+                .key_result_id
+                .as_deref()
+                .is_some_and(|id| key_result_ids.contains(id))
+    }) || projects.iter().any(|item| {
+        key_result_ids.contains(item.primary_key_result_id.as_str())
+            || item
+                .supporting_key_result_ids
+                .iter()
+                .any(|id| key_result_ids.contains(id.as_str()))
+    }) {
+        return Err("目标仍关联项目或任务，请先解除关联后再删除".into());
+    }
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "DELETE FROM key_results WHERE objective_id = ?1",
+            params![objective.id],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "DELETE FROM objectives WHERE id = ?1",
+            params![objective.id],
+        )
+        .map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        "objective.delete",
+        json!({ "objectiveId": objective.id, "expectedRevision": objective.revision }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_key_result(key_result_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let key_result = load_goals(&connection)?
+        .into_iter()
+        .flat_map(|item| item.key_results)
+        .find(|item| item.id == key_result_id)
+        .ok_or_else(|| "关键结果不存在".to_string())?;
+    if key_result.provider != "local" {
+        return Err("飞书关键结果保持只读，请在飞书中删除".into());
+    }
+    let tasks = load_tasks(&connection)?;
+    let projects = load_projects(&connection)?;
+    if tasks
+        .iter()
+        .any(|item| item.key_result_id.as_deref() == Some(key_result.id.as_str()))
+        || projects.iter().any(|item| {
+            item.primary_key_result_id == key_result.id
+                || item
+                    .supporting_key_result_ids
+                    .iter()
+                    .any(|id| id == &key_result.id)
+        })
+    {
+        return Err("关键结果仍关联项目或任务，请先解除关联后再删除".into());
+    }
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "DELETE FROM key_results WHERE id = ?1",
+            params![key_result.id],
+        )
+        .map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        "key_result.delete",
+        json!({ "keyResultId": key_result.id, "expectedRevision": key_result.revision }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn create_project(
     title: String,
     primary_key_result_id: String,
@@ -2778,10 +3201,21 @@ fn update_task_record(
             return Err("目标不存在".into());
         }
     }
+    let tier = if existing.key_result_id != key_result_id {
+        if key_result_id.is_some() {
+            "frog"
+        } else {
+            "side"
+        }
+        .to_string()
+    } else {
+        existing.tier.clone()
+    };
 
     if existing.title == title
         && existing.description == description
         && existing.priority == input.priority
+        && existing.tier == tier
         && existing.due_at == due_at
         && existing.estimated_pomodoros == input.estimated_pomodoros
         && existing.objective_id == objective_id
@@ -2796,15 +3230,16 @@ fn update_task_record(
         .map_err(|error| error.to_string())?;
     transaction
         .execute(
-            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, due_at = ?4,
-               estimated_pomodoros = ?5, objective_id = ?6, key_result_id = ?7, project_id = ?8,
-               classification_status = ?9, classification_confidence = ?10,
+            "UPDATE tasks SET title = ?1, description = ?2, priority = ?3, tier = ?4, due_at = ?5,
+               estimated_pomodoros = ?6, objective_id = ?7, key_result_id = ?8, project_id = ?9,
+               classification_status = ?10, classification_confidence = ?11,
                classification_reason = '用户已人工确认目标路径', classification_locked = 1,
-               revision = revision + 1, updated_at = ?11, sync_state = 'pending' WHERE id = ?12",
+               revision = revision + 1, updated_at = ?12, sync_state = 'pending' WHERE id = ?13",
             params![
                 title,
                 description,
                 input.priority,
+                tier,
                 due_at,
                 input.estimated_pomodoros,
                 objective_id,
@@ -2833,6 +3268,7 @@ fn update_task_record(
             "title": title,
             "description": description,
             "priority": input.priority,
+            "tier": tier,
             "dueAt": due_at,
             "estimatedPomodoros": input.estimated_pomodoros,
             "objectiveId": objective_id,
@@ -3315,6 +3751,82 @@ fn update_supervision(
     )
 }
 
+/// 应用桌宠窗的显隐（据 pet.enabled 设置）。窗口缺失时静默跳过。
+fn pet_window_position(
+    work_position: PhysicalPosition<i32>,
+    work_size: PhysicalSize<u32>,
+    window_size: PhysicalSize<u32>,
+    scale_factor: f64,
+) -> PhysicalPosition<i32> {
+    let margin = (24.0 * scale_factor).round() as i32;
+    let min_x = work_position.x + margin;
+    let min_y = work_position.y + margin;
+    let max_x = work_position.x + work_size.width as i32 - window_size.width as i32 - margin;
+    let max_y = work_position.y + work_size.height as i32 - window_size.height as i32 - margin;
+    PhysicalPosition::new(max_x.max(min_x), max_y.max(min_y))
+}
+
+fn position_pet_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("pet") else {
+        return;
+    };
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let (Some(monitor), Ok(window_size)) = (monitor, window.outer_size()) else {
+        return;
+    };
+    let work_area = monitor.work_area();
+    let position = pet_window_position(
+        work_area.position,
+        work_area.size,
+        window_size,
+        window.scale_factor().unwrap_or(1.0),
+    );
+    let _ = window.set_position(position);
+}
+
+fn apply_pet_visibility(app: &AppHandle, enabled: bool) {
+    if let Some(window) = app.get_webview_window("pet") {
+        // macOS 的 always-on-top 只作用于当前 Space；桌宠还需要加入所有工作区，
+        // 并在每次重新显示时主动恢复该属性，才能跟随用户切换虚拟桌面。
+        #[cfg(target_os = "macos")]
+        let _ = window.set_visible_on_all_workspaces(true);
+        let _ = if enabled {
+            position_pet_window(app);
+            window.show()
+        } else {
+            window.hide()
+        };
+    }
+}
+
+#[tauri::command]
+fn get_pet_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    Ok(setting(&connection, "pet.enabled")?.as_deref() == Some("true"))
+}
+
+#[tauri::command]
+fn set_pet_enabled(
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    {
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        write_setting(
+            &connection,
+            "pet.enabled",
+            if enabled { "true" } else { "false" },
+        )?;
+    }
+    apply_pet_visibility(&app, enabled);
+    Ok(())
+}
+
 fn update_supervision_schedule_record(
     connection: &mut Connection,
     input: SupervisionScheduleUpdate,
@@ -3348,14 +3860,16 @@ fn update_supervision_schedule_record(
         return Err("监督日程投递目标或账户无效".into());
     }
     let mut seen = HashSet::new();
-    if input.slots.len() != 3
+    if input.slots.len() != 4
         || input.slots.iter().any(|slot| {
-            !matches!(slot.id.as_str(), "morning" | "checkin" | "evening")
-                || !seen.insert(slot.id.clone())
+            !matches!(
+                slot.id.as_str(),
+                "morning" | "checkin" | "evening" | "companion"
+            ) || !seen.insert(slot.id.clone())
                 || !valid_schedule_cron(slot.cron.trim())
         })
     {
-        return Err("监督日程必须包含三个有效且不重复的时段".into());
+        return Err("监督日程必须包含四个有效且不重复的时段".into());
     }
 
     let current = load_supervision_schedule(connection)?;
@@ -4210,16 +4724,17 @@ mod task_tests {
 
     #[test]
     fn companion_break_chat_requires_deployed_enabled_slot() {
-        let slot = |enabled: bool, job_id: Option<&str>, status: &str| DesktopSupervisionScheduleSlot {
-            id: "companion".into(),
-            enabled,
-            cron: "3 15 * * *".into(),
-            job_id: job_id.map(|value| value.to_string()),
-            status: status.into(),
-            next_run_at: None,
-            last_run_at: None,
-            last_error: None,
-        };
+        let slot =
+            |enabled: bool, job_id: Option<&str>, status: &str| DesktopSupervisionScheduleSlot {
+                id: "companion".into(),
+                enabled,
+                cron: "3 15 * * *".into(),
+                job_id: job_id.map(|value| value.to_string()),
+                status: status.into(),
+                next_run_at: None,
+                last_run_at: None,
+                last_error: None,
+            };
         let schedule = |slots: Vec<DesktopSupervisionScheduleSlot>| DesktopSupervisionSchedule {
             revision: 1,
             timezone: "Asia/Shanghai".into(),
@@ -4239,10 +4754,26 @@ mod task_tests {
             sync_state: "synced".into(),
         };
 
-        assert!(companion_break_chat_ready(&schedule(vec![slot(true, Some("cron-1"), "idle")])));
-        assert!(!companion_break_chat_ready(&schedule(vec![slot(false, Some("cron-1"), "idle")])));
-        assert!(!companion_break_chat_ready(&schedule(vec![slot(true, None, "not_deployed")])));
-        assert!(!companion_break_chat_ready(&schedule(vec![slot(true, Some("cron-1"), "disabled")])));
+        assert!(companion_break_chat_ready(&schedule(vec![slot(
+            true,
+            Some("cron-1"),
+            "idle"
+        )])));
+        assert!(!companion_break_chat_ready(&schedule(vec![slot(
+            false,
+            Some("cron-1"),
+            "idle"
+        )])));
+        assert!(!companion_break_chat_ready(&schedule(vec![slot(
+            true,
+            None,
+            "not_deployed"
+        )])));
+        assert!(!companion_break_chat_ready(&schedule(vec![slot(
+            true,
+            Some("cron-1"),
+            "disabled"
+        )])));
         assert!(!companion_break_chat_ready(&schedule(vec![])));
     }
 
@@ -4261,14 +4792,22 @@ mod task_tests {
             )
             .expect("create legacy tasks");
         init_database(&connection).expect("migrate legacy database");
-        let column_exists: i64 = connection
+        let project_column_exists: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name = 'project_id'",
                 [],
                 |row| row.get(0),
             )
             .expect("query migrated column");
-        assert_eq!(column_exists, 1);
+        assert_eq!(project_column_exists, 1);
+        let tier_column_exists: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name = 'tier'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query migrated tier column");
+        assert_eq!(tier_column_exists, 1);
         let index_exists: i64 = connection.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_project'", [], |row| row.get(0),
         ).expect("query index");
@@ -4356,6 +4895,28 @@ mod task_tests {
             1.0,
         );
         assert_eq!(position, PhysicalPosition::new(-1188, 112));
+    }
+
+    #[test]
+    fn pet_window_uses_work_area_bottom_right_on_retina_displays() {
+        let position = pet_window_position(
+            PhysicalPosition::new(0, 48),
+            PhysicalSize::new(3024, 1840),
+            PhysicalSize::new(352, 440),
+            2.0,
+        );
+        assert_eq!(position, PhysicalPosition::new(2624, 1400));
+    }
+
+    #[test]
+    fn pet_window_stays_inside_small_work_areas() {
+        let position = pet_window_position(
+            PhysicalPosition::new(-1200, 100),
+            PhysicalSize::new(240, 200),
+            PhysicalSize::new(352, 440),
+            1.0,
+        );
+        assert_eq!(position, PhysicalPosition::new(-1176, 124));
     }
 
     #[test]
@@ -4854,6 +5415,8 @@ mod task_tests {
     fn supervision_schedule_requires_confirmation_and_queues_a_complete_deployment() {
         let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.base_revision", "42")
+            .expect("seed unrelated observer revision");
         let input = || SupervisionScheduleUpdate {
             timezone: "Asia/Shanghai".into(),
             agent_id: "main".into(),
@@ -4876,6 +5439,11 @@ mod task_tests {
                     enabled: false,
                     cron: "30 21 * * *".into(),
                 },
+                SupervisionScheduleSlotInput {
+                    id: "companion".into(),
+                    enabled: true,
+                    cron: "3 15 * * *".into(),
+                },
             ],
         };
 
@@ -4886,17 +5454,46 @@ mod task_tests {
         assert_eq!(schedule.sync_state, "pending");
         assert_eq!(schedule.to.as_deref(), Some("chat-42"));
 
-        let event: String = connection
+        let (event, base_revision): (String, i64) = connection
             .query_row(
-                "SELECT payload FROM outbox WHERE event_type = 'supervision_schedule.apply'",
+                "SELECT payload, base_revision FROM outbox WHERE event_type = 'supervision_schedule.apply'",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("load schedule event");
         let event: serde_json::Value = serde_json::from_str(&event).expect("parse schedule event");
+        assert_eq!(base_revision, 0);
         assert_eq!(event["confirmed"], true);
         assert_eq!(event["expectedRevision"], 0);
-        assert_eq!(event["slots"].as_array().map(Vec::len), Some(3));
+        assert_eq!(event["slots"].as_array().map(Vec::len), Some(4));
+        assert_eq!(event["slots"][3]["id"], "companion");
+    }
+
+    #[test]
+    fn legacy_three_slot_schedule_gains_a_disabled_companion_slot() {
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let mut legacy = default_supervision_schedule(&connection).expect("default schedule");
+        legacy.slots.retain(|slot| slot.id != "companion");
+        let payload = serde_json::to_string(&legacy).expect("serialize legacy schedule");
+        connection
+            .execute(
+                "INSERT INTO supervision_schedules (id, payload, revision, updated_at, sync_state)
+                 VALUES ('default', ?1, 7, ?2, 'synced')",
+                params![payload, now_iso()],
+            )
+            .expect("insert legacy schedule");
+
+        let upgraded = load_supervision_schedule(&connection).expect("load upgraded schedule");
+        assert_eq!(upgraded.slots.len(), 4);
+        let companion = upgraded
+            .slots
+            .iter()
+            .find(|slot| slot.id == "companion")
+            .expect("companion slot");
+        assert!(!companion.enabled);
+        assert_eq!(companion.cron, "3 15 * * *");
+        assert_eq!(upgraded.revision, 7);
     }
 }
 
@@ -4931,6 +5528,17 @@ pub fn run() {
             spawn_pomodoro_ticker(app.handle().clone());
             spawn_supervision_scheduler(app.handle().clone());
             sync::spawn_sync_scheduler(app.handle().clone());
+            // 桌宠窗默认隐藏；仅当用户在设置里开启过才在启动时显示。
+            let pet_enabled = {
+                let state = app.state::<AppState>();
+                let value = state
+                    .db
+                    .lock()
+                    .ok()
+                    .and_then(|connection| setting(&connection, "pet.enabled").ok().flatten());
+                value.as_deref() == Some("true")
+            };
+            apply_pet_visibility(app.handle(), pet_enabled);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -4944,6 +5552,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_dashboard_state,
             get_trend_stats,
+            save_data_sources,
+            create_objective,
+            create_key_result,
+            delete_objective,
+            delete_key_result,
             create_task,
             accept_daily_candidates,
             dismiss_daily_candidates,
@@ -4960,6 +5573,8 @@ pub fn run() {
             end_legacy_time_entry,
             convert_legacy_time_entry,
             update_supervision,
+            get_pet_enabled,
+            set_pet_enabled,
             update_supervision_schedule,
             refresh_supervision_schedule,
             schedule_supervision_capture,
@@ -4973,6 +5588,7 @@ pub fn run() {
             sync::save_sync_config,
             sync::sync_now,
             sync::discard_sync_conflicts,
+            sync::improve_task_draft,
             vision::get_vision_config,
             vision::save_vision_config,
         ])

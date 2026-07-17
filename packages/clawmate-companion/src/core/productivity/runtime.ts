@@ -1,11 +1,13 @@
 import path from "node:path";
 import { ClawMateError } from "../errors";
 import { LocalDailyPlanService } from "./daily-plan";
+import { dataSourceModeFromProvider, ProductivityDataSourcePolicyService } from "./data-source-policy";
 import { FeishuOkrProvider } from "./feishu-okr-provider";
 import { FeishuTaskProvider } from "./feishu-task-provider";
 import { GamificationService } from "./gamification";
 import { LocalOkrProvider, LocalTaskProvider, LocalTimeProvider } from "./local-providers";
 import { LocalMemoryService } from "./memory";
+import { PolicyOkrProvider, PolicyTaskProvider } from "./policy-providers";
 import { LocalClassificationQueue, LocalDailyCandidateService, LocalProjectService } from "./execution-services";
 import type { OkrProvider, TaskProvider, TimeProvider } from "./ports";
 import { SupervisionScheduleService } from "./supervision-schedule";
@@ -14,6 +16,9 @@ import { TogglTimeProvider } from "./toggl-time-provider";
 export interface ProductivityRuntime {
   okr: OkrProvider;
   tasks: TaskProvider;
+  localOkr: LocalOkrProvider;
+  localTasks: LocalTaskProvider;
+  dataSources: ProductivityDataSourcePolicyService;
   time: TimeProvider;
   memory: LocalMemoryService;
   dailyPlans: LocalDailyPlanService;
@@ -66,31 +71,45 @@ export function createProductivityRuntime(options: CreateProductivityRuntimeOpti
   const okrProvider = options.okrProvider ?? "local";
   const taskProvider = options.taskProvider ?? "local";
   const timeProvider = options.timeProvider ?? "local";
+  if (!['local', 'feishu', 'merge'].includes(okrProvider)) unavailableProvider("OKR", okrProvider);
+  if (!['local', 'feishu', 'merge'].includes(taskProvider)) unavailableProvider("任务", taskProvider);
+  const localOkr = new LocalOkrProvider(localOptions);
+  const localTasks = new LocalTaskProvider(localOptions);
+  const dataSources = new ProductivityDataSourcePolicyService({
+    ...localOptions,
+    defaultOkrMode: dataSourceModeFromProvider(okrProvider),
+    defaultTaskMode: dataSourceModeFromProvider(taskProvider),
+    defaultTaskScope: feishu.taskScope === "assigned" ? "assigned" : "related",
+  });
+  const remoteOkr = new FeishuOkrProvider({
+    command: text(feishu.command),
+    identity: feishu.identity === "bot" ? "bot" : "user",
+    timeoutMs: number(feishu.timeoutMs),
+    userId: text(feishu.userId),
+    cycleId: text(feishu.cycleId),
+    okrWebBaseUrl: text(feishu.okrWebBaseUrl),
+    okrWebUserId: text(feishu.okrWebUserId),
+    includeProgress: feishu.includeProgress !== false,
+  });
+  const remoteTaskOptions = {
+    command: text(feishu.command),
+    identity: feishu.identity === "bot" ? "bot" as const : "user" as const,
+    timeoutMs: number(feishu.timeoutMs),
+    maxPages: number(feishu.maxPages),
+  };
   return {
     workspaceId,
     planningAgentId,
-    okr: okrProvider === "local"
-      ? new LocalOkrProvider(localOptions)
-      : okrProvider === "feishu"
-        ? new FeishuOkrProvider({
-            command: text(feishu.command),
-            identity: feishu.identity === "bot" ? "bot" : "user",
-            timeoutMs: number(feishu.timeoutMs),
-            userId: text(feishu.userId),
-            cycleId: text(feishu.cycleId),
-            includeProgress: feishu.includeProgress !== false,
-          })
-        : unavailableProvider("OKR", okrProvider),
-    tasks: taskProvider === "local"
-      ? new LocalTaskProvider(localOptions)
-      : taskProvider === "feishu"
-        ? new FeishuTaskProvider({
-            command: text(feishu.command),
-            identity: feishu.identity === "bot" ? "bot" : "user",
-            timeoutMs: number(feishu.timeoutMs),
-            maxPages: number(feishu.maxPages),
-          })
-        : unavailableProvider("任务", taskProvider),
+    okr: new PolicyOkrProvider(dataSources, localOkr, remoteOkr),
+    tasks: new PolicyTaskProvider(
+      dataSources,
+      localTasks,
+      new FeishuTaskProvider({ ...remoteTaskOptions, scope: "assigned" }),
+      new FeishuTaskProvider({ ...remoteTaskOptions, scope: "related" }),
+    ),
+    localOkr,
+    localTasks,
+    dataSources,
     time: timeProvider === "local"
       ? new LocalTimeProvider(localOptions)
       : timeProvider === "toggl"

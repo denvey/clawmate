@@ -7,12 +7,16 @@ import type {
   KeyResult,
   Objective,
   Project,
+  ProductivityDataSources,
+  ProductivityDataSourceMode,
   DailyCandidate,
   ClassificationJob,
+  FeishuTaskScope,
   SupervisionScheduleSlotId,
   SupervisionScheduleSlotInput,
   SupervisionScheduleState,
   TaskPriority,
+  TaskTier,
   Task,
   TaskRecommendation,
   TimeEntry,
@@ -39,6 +43,32 @@ export interface ObserverGamificationSnapshot {
   achievements: Array<{ id: string; title: string; unlockedAt: string }>;
 }
 
+export type ObserverCompanionMode = "push" | "care" | "neutral";
+
+export interface ObserverCompanionMessage {
+  id: string;
+  source: "random" | "break";
+  text: string;
+  createdAt: string;
+}
+
+/**
+ * 心魔角色在桌面的露面快照：关系阶段 + 意志等级 + 双面态 + 确定性心里话。
+ * 数值由插件端结算，桌面只读渲染。message 是确定性模板（插件无法调 LLM），
+ * 真实角色语气发生在对话里；桌面卡片用它做常驻的一句话陪伴。
+ */
+export interface ObserverCompanionSnapshot {
+  stage: string;
+  willpowerLevel: string;
+  mode: ObserverCompanionMode;
+  moodLine: string;
+  message: string;
+  /** 最近真正发送过的主动陪伴消息，供桌宠气泡展示。 */
+  messages: ObserverCompanionMessage[];
+  selfiePath?: string;
+  overdueFrogs: number;
+}
+
 export interface ObserverStateSnapshot {
   protocolVersion: string;
   agentId: string;
@@ -59,6 +89,8 @@ export interface ObserverStateSnapshot {
   activitySummaries: ActivitySummary[];
   supervisionSchedule: SupervisionScheduleState;
   gamification?: ObserverGamificationSnapshot;
+  companion?: ObserverCompanionSnapshot;
+  dataSources: ProductivityDataSources;
   supervision: {
     enabled: boolean;
     captureIntervalMinutes: number;
@@ -78,13 +110,14 @@ export interface ObserverActivityEvent {
 }
 
 export type ObserverAction =
-  | ({ type: "task.create"; clientTaskId: string } & CreateTaskInput)
+  | ({ type: "task.create"; clientTaskId: string; addToDate?: string } & CreateTaskInput)
   | {
     type: "task.update";
     taskId: string;
     title: string;
     description: string | null;
     priority: TaskPriority;
+    tier?: TaskTier;
     dueAt: IsoDateTime | null;
     objectiveId: string | null;
     keyResultId: string | null;
@@ -120,6 +153,11 @@ export type ObserverAction =
   | { type: "supervision_schedule.refresh" }
   | { type: "supervision_schedule.run"; slot: SupervisionScheduleSlotId; confirmed: boolean }
   | { type: "recommendation.dismiss"; taskId: string; reason?: string }
+  | { type: "data_sources.update"; okrMode: ProductivityDataSourceMode; taskMode: ProductivityDataSourceMode; taskScope: FeishuTaskScope; expectedRevision?: number }
+  | { type: "objective.create"; clientObjectiveId: string; title: string; description?: string; weight?: number }
+  | { type: "key_result.create"; clientKeyResultId: string; objectiveId: string; title: string; description?: string; weight?: number; progress?: number; dueAt?: string }
+  | { type: "objective.delete"; objectiveId: string; expectedRevision?: number }
+  | { type: "key_result.delete"; keyResultId: string; expectedRevision?: number }
   | { type: "project.create"; clientProjectId: string; title: string; description?: string; primaryKeyResultId: string; supportingKeyResultIds?: string[]; dueAt?: string; feishuTaskListId?: string }
   | { type: "project.update"; projectId: string; title?: string; description?: string | null; status?: "active" | "completed" | "paused" | "cancelled"; primaryKeyResultId?: string; supportingKeyResultIds?: string[]; dueAt?: string | null; feishuTaskListId?: string | null; expectedRevision?: number }
   | { type: "project.delete"; projectId: string; expectedRevision?: number }
@@ -159,6 +197,17 @@ export interface ObserverAnalyzeScreenshotRequest extends ObserverSnapshotReques
   taskTitle: string;
   application: string;
   fallbackCategory: string;
+}
+
+export interface ObserverImproveTaskDraftRequest extends ObserverSnapshotRequest {
+  title: string;
+}
+
+export interface ObserverTaskDraftImprovement {
+  title: string;
+  suggestedSteps: string[];
+  reason?: string;
+  analyzedBy: "openclaw";
 }
 
 export interface ObserverScreenshotAnalysis {

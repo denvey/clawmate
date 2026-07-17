@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ChevronDown, Compass, ExternalLink, Save, Trash2,
 import { deleteTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputValue, priorityLabel } from "../lib/format";
 import { useConfirmation } from "./Confirmation";
+import { DatePickerField, NumberStepperField, SelectField } from "./FormControls";
 import type { DashboardState, DesktopTask } from "../types";
 
 export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
@@ -19,7 +20,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
@@ -109,7 +110,7 @@ export function ClassificationReview({ dashboard, onClose, onSaved }: {
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
@@ -231,7 +232,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
   const [error, setError] = useState<string>();
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
@@ -312,55 +313,63 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
             <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={500} autoFocus />
           </label>
           <div className="editor-field-pair">
-            <label className="editor-field">
-              <span>截止日期</span>
-              <input type="date" value={dueAt} onChange={(event) => setDueAt(event.target.value)} />
-            </label>
-            <label className="editor-field">
-              <span>预计番茄</span>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={estimatedPomodoros}
-                onChange={(event) => setEstimatedPomodoros(event.target.value)}
-              />
-            </label>
+            <DatePickerField label="截止日期" value={dueAt} onValueChange={setDueAt} disabled={busy} />
+            <NumberStepperField
+              label="预计番茄"
+              value={estimatedPomodoros}
+              onValueChange={setEstimatedPomodoros}
+              min={1}
+              max={100}
+              placeholder="未估算"
+              disabled={busy}
+            />
           </div>
           <div className="editor-field-pair">
-            <label className="editor-field">
-              <span>项目</span>
-              <select
-                value={projectId}
-                onChange={(event) => {
-                  const nextProjectId = event.target.value;
-                  setProjectId(nextProjectId);
-                  const project = dashboard.projects.find((item) => item.id === nextProjectId);
-                  if (!project) return;
-                  setKeyResultId(project.primaryKeyResultId);
-                  const keyResult = dashboard.goals
-                    .flatMap((objective) => objective.keyResults)
-                    .find((item) => item.id === project.primaryKeyResultId);
-                  if (keyResult) setObjectiveId(keyResult.objectiveId);
-                }}
-              >
-                <option value="">不属于项目</option>
-                {dashboard.projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
-              </select>
-            </label>
-            <label className="editor-field">
-              <span>目标路径</span>
-              <select value={keyResultId} onChange={(event) => {
-                const nextKeyResultId = event.target.value; setKeyResultId(nextKeyResultId); setProjectId("");
-                const keyResult = dashboard.goals.flatMap((objective) => objective.keyResults).find((item) => item.id === nextKeyResultId);
+            <SelectField
+              label="项目"
+              value={projectId}
+              disabled={busy}
+              groups={[{
+                options: [
+                  { value: "", label: "不属于项目" },
+                  ...dashboard.projects.map((project) => ({ value: project.id, label: project.title })),
+                ],
+              }]}
+              onValueChange={(nextProjectId) => {
+                setProjectId(nextProjectId);
+                const project = dashboard.projects.find((item) => item.id === nextProjectId);
+                if (!project) return;
+                setKeyResultId(project.primaryKeyResultId);
+                const keyResult = dashboard.goals
+                  .flatMap((objective) => objective.keyResults)
+                  .find((item) => item.id === project.primaryKeyResultId);
+                if (keyResult) setObjectiveId(keyResult.objectiveId);
+              }}
+            />
+            <SelectField
+              label="目标路径"
+              value={keyResultId}
+              disabled={busy}
+              groups={[
+                { options: [{ value: "", label: "待确认" }] },
+                ...dashboard.goals.map((objective) => ({
+                  label: objective.title,
+                  options: objective.keyResults.map((keyResult) => ({
+                    value: keyResult.id,
+                    label: keyResult.title,
+                    displayLabel: `${objective.title} / ${keyResult.title}`,
+                  })),
+                })),
+              ]}
+              onValueChange={(nextKeyResultId) => {
+                setKeyResultId(nextKeyResultId);
+                setProjectId("");
+                const keyResult = dashboard.goals
+                  .flatMap((objective) => objective.keyResults)
+                  .find((item) => item.id === nextKeyResultId);
                 setObjectiveId(keyResult?.objectiveId ?? "");
-              }}>
-                <option value="">待确认</option>
-                {dashboard.goals.flatMap((objective) => objective.keyResults.map((keyResult) => (
-                  <option key={keyResult.id} value={keyResult.id}>{objective.title} / {keyResult.title}</option>
-                )))}
-              </select>
-            </label>
+              }}
+            />
           </div>
           <div className={`classification-note status-${task.classificationStatus}`}>
             <Compass size={15} /><span>{task.classificationStatus === "classified" ? "目标路径已确认" : task.classificationStatus === "classifying" ? "AI 正在归类" : task.classificationStatus === "failed" ? "AI 归类暂时失败，可手动选择" : "请选择对应的 KR 或项目"}{task.classificationReason ? ` · ${task.classificationReason}` : ""}</span>

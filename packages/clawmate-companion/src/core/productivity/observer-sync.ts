@@ -4,6 +4,7 @@ import { localDateKey, localDayRange } from "./daily-plan";
 import { applyObserverDailyPlanAction, buildObserverDailyState } from "./observer-daily";
 import { applyObserverRuntimeAction } from "./observer-runtime-actions";
 import { applyObserverExecutionAction, prepareObserverTaskCreate } from "./observer-execution-actions";
+import { applyObserverOkrAction } from "./observer-okr-actions";
 import type { ProductivityRuntime } from "./runtime";
 import { rankTaskRecommendations } from "./recommendation";
 import { applyObserverTaskAction, resolveObserverProjectAliases, resolveObserverTaskAliases } from "./observer-task-actions";
@@ -15,6 +16,7 @@ import {
 } from "./observer-validation";
 import { JsonCollectionStore } from "./store";
 import { taskNeedsClassification } from "./execution-services";
+import { buildCompanionSnapshot } from "./companion-snapshot";
 import {
   type ObserverAction,
   type ObserverActionAck,
@@ -71,6 +73,19 @@ export interface ObserverSyncServiceOptions {
   rootDir?: string;
   runtime: ProductivityRuntime;
   now?: () => Date;
+  /**
+   * 可选的角色露面上下文提供者（Agent 私有：关系阶段、当日心情、最近 selfie）。
+   * 由 plugin.ts 注入，因为关系/心情是 Agent-scoped、且需要角色资产；
+   * observer-sync 只把它与工作区侧的完成度/游戏化数据合成为 companion 快照。
+   */
+  companionContext?: () => Promise<CompanionContext | null> | CompanionContext | null;
+}
+
+export interface CompanionContext {
+  stage: string;
+  moodLine: string;
+  selfiePath?: string;
+  messages?: Array<{ id: string; source: "random" | "break"; text: string; createdAt: string }>;
 }
 
 function defaultDeviceState(device: ObserverDeviceInfo, now: string): ObserverDeviceState {
@@ -103,11 +118,13 @@ export class ObserverSyncService {
   private readonly now: () => Date;
   private readonly stateStore: JsonCollectionStore<ObserverSyncRecord>;
   private readonly activityStore: JsonCollectionStore<ActivitySummary>;
+  private readonly companionContext?: ObserverSyncServiceOptions["companionContext"];
 
   constructor(options: ObserverSyncServiceOptions) {
     this.runtime = options.runtime;
     this.agentId = options.agentId?.trim() || "default";
     this.now = options.now ?? (() => new Date());
+    this.companionContext = options.companionContext;
     const storeOptions = {
       workspaceId: this.runtime.workspaceId,
       legacyAgentId: this.agentId,
@@ -177,6 +194,7 @@ export class ObserverSyncService {
       storedActivities,
       supervisionSchedule,
       gamification,
+      dataSources,
     ] = await Promise.all([
       this.runtime.okr.listObjectives(),
       this.runtime.okr.listKeyResults(),
@@ -190,6 +208,7 @@ export class ObserverSyncService {
       this.activityStore.list(),
       this.runtime.supervisionSchedules.getState(),
       this.runtime.gamification.getSnapshot(),
+      this.runtime.dataSources.get(),
     ]);
     const tasksNeedingQueue = tasks.filter(taskNeedsClassification);
     if (tasksNeedingQueue.length > 0) {
@@ -221,6 +240,24 @@ export class ObserverSyncService {
       visionProvider: deviceState.supervision.visionProvider,
       uploadScreenshots: deviceState.supervision.uploadScreenshots,
     };
+    // 角色露面快照：合成 Agent 私有上下文（关系/心情/selfie）与工作区完成度/游戏化。
+    // 上下文缺失或出错时静默降级为无 companion 字段，桌面照常工作。
+    let companion: ObserverStateSnapshot["companion"];
+    try {
+      const context = this.companionContext ? await this.companionContext() : null;
+      if (context) {
+        companion = buildCompanionSnapshot({
+          stage: context.stage,
+          willpowerLevel: gamification.level,
+          moodLine: context.moodLine,
+          summary: daily.summary,
+          selfiePath: context.selfiePath,
+          messages: context.messages,
+        });
+      }
+    } catch {
+      companion = undefined;
+    }
     const stateFingerprint = observerFingerprint({
       objectives,
       keyResults,
@@ -235,6 +272,8 @@ export class ObserverSyncService {
       supervisionSchedule,
       supervision,
       gamification,
+      companion,
+      dataSources,
     });
     const state = await this.updateState((current) => ({
       ...current,
@@ -264,6 +303,8 @@ export class ObserverSyncService {
       activitySummaries: daily.activitySummaries,
       supervisionSchedule,
       gamification,
+      companion,
+      dataSources,
       supervision,
     };
   }
@@ -310,8 +351,22 @@ export class ObserverSyncService {
     timeEntry?: TimeEntry | null;
   }> {
     const preparedAction = action.type === "task.create" ? await prepareObserverTaskCreate(this.runtime, action) : action;
-    const taskResult = await applyObserverTaskAction(this.runtime.tasks, preparedAction, eventId);
+    if (preparedAction.type === "task.create" && preparedAction.addToDate && !isValidObserverDate(preparedAction.addToDate)) {
+      throw new ClawMateError("今日计划日期无效", { code: "XINMO_OBSERVER_INVALID_DATE" });
+    }
+    const taskResult = await applyObserverTaskAction(this.runtime.tasks, preparedAction);
     if (taskResult) {
+      if (preparedAction.type === "task.create" && preparedAction.addToDate && taskResult.task) {
+        const plan = await this.runtime.dailyPlans.getPlan(preparedAction.addToDate);
+        if (!plan?.taskIds.includes(taskResult.task.id)) {
+          await this.runtime.dailyPlans.setPlan({
+            date: preparedAction.addToDate,
+            taskIds: [...new Set([...(plan?.taskIds ?? []), taskResult.task.id])],
+            note: plan?.note,
+            expectedRevision: plan?.revision ?? 0,
+          });
+        }
+      }
       if (preparedAction.type === "task.create" && taskResult.task?.classification.status === "unclassified") {
         await this.runtime.classificationQueue.enqueue(taskResult.task.id);
       }
@@ -319,6 +374,7 @@ export class ObserverSyncService {
     }
     const executionResult = await applyObserverExecutionAction(this.runtime, preparedAction);
     if (executionResult) return executionResult;
+    if (await applyObserverOkrAction(this.runtime, preparedAction)) return {};
     if (await applyObserverDailyPlanAction(this.runtime, preparedAction)) return {};
     const runtimeResult = await applyObserverRuntimeAction(this.runtime, preparedAction);
     if (runtimeResult) return runtimeResult;
@@ -401,7 +457,10 @@ export class ObserverSyncService {
         });
         continue;
       }
+      // Creates are append-only and idempotent by event ID. A newer global
+      // snapshot must not strand a locally captured task in a conflict state.
       const revisionAccepted =
+        event.action.type === "task.create" ||
         event.baseRevision === 0 ||
         event.baseRevision === initialRevision ||
         event.baseRevision === snapshot.revision;

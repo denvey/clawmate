@@ -22,6 +22,8 @@ function summary(overrides: Partial<DailyCompletionSummary> & { date: string }):
     trackedSeconds: overrides.trackedSeconds ?? 0,
     plannedTaskIds: overrides.plannedTaskIds ?? [],
     completedTaskIds: overrides.completedTaskIds ?? [],
+    overdueByTier: overrides.overdueByTier ?? { frog: 0, habit: 0, side: 0 },
+    completedByTier: overrides.completedByTier ?? { frog: 0, habit: 0, side: 0 },
     ...overrides,
   };
 }
@@ -85,4 +87,60 @@ test("gamification ignores low-completion days for streaks but still counts tota
   assert.equal(result.snapshot.currentStreak, 0);
   assert.equal(result.snapshot.totalCompletedTasks, 1);
   assert.ok(result.snapshot.affinity > 0);
+});
+
+test("completing frogs earns more affinity than side tasks alone", async () => {
+  const rootDir = await tempRoot();
+  const service = new GamificationService({ rootDir, workspaceId: "personal", now: () => new Date("2026-07-01T21:30:00.000Z") });
+
+  const frogDay = await service.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 3, completed: 3,
+    completedByTier: { frog: 3, habit: 0, side: 0 },
+  }));
+  const sideService = new GamificationService({ rootDir: await tempRoot(), workspaceId: "personal", now: () => new Date("2026-07-01T21:30:00.000Z") });
+  const sideDay = await sideService.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 3, completed: 3,
+    completedByTier: { frog: 0, habit: 0, side: 3 },
+  }));
+  assert.ok(frogDay.affinityReward > sideDay.affinityReward, "青蛙完成应比支线奖励更高");
+});
+
+test("overdue frogs bite affinity while overdue side tasks do not", async () => {
+  const rootDir = await tempRoot();
+  const service = new GamificationService({ rootDir, workspaceId: "personal", now: () => new Date("2026-07-01T21:30:00.000Z") });
+
+  // 支线逾期：不扣意志。
+  const sideOverdue = await service.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 2, completed: 2,
+    overdue: 2, overdueByTier: { frog: 0, habit: 0, side: 2 },
+  }));
+  assert.equal(sideOverdue.affinityPenalty, 0);
+
+  // 青蛙逾期：扣意志（獠牙），净变化因此下降。
+  const frogService = new GamificationService({ rootDir: await tempRoot(), workspaceId: "personal", now: () => new Date("2026-07-01T21:30:00.000Z") });
+  const frogOverdue = await frogService.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 2, completed: 2,
+    overdue: 2, overdueByTier: { frog: 2, habit: 0, side: 0 },
+  }));
+  assert.ok(frogOverdue.affinityPenalty > 0, "青蛙逾期应扣意志");
+  assert.ok(frogOverdue.affinityDelta < sideOverdue.affinityDelta, "青蛙逾期日的净意志应低于支线逾期日");
+});
+
+test("penalty is idempotent on recompute and bounded by the daily cap", async () => {
+  const rootDir = await tempRoot();
+  const service = new GamificationService({ rootDir, workspaceId: "personal", now: () => new Date("2026-07-01T21:30:00.000Z") });
+
+  const first = await service.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 5, completed: 1,
+    overdue: 10, overdueByTier: { frog: 10, habit: 0, side: 0 },
+  }));
+  const repeat = await service.recordDailyOutcome(summary({
+    date: "2026-07-01", planned: 5, completed: 1,
+    overdue: 10, overdueByTier: { frog: 10, habit: 0, side: 0 },
+  }));
+  // 重算不叠加惩罚。
+  assert.equal(repeat.snapshot.affinity, first.snapshot.affinity);
+  assert.equal(repeat.affinityPenalty, first.affinityPenalty);
+  // 惩罚有每日下限，不会无限扣。
+  assert.ok(first.affinityPenalty <= 24);
 });

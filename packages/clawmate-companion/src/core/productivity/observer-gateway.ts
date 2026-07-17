@@ -3,9 +3,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ClawMateError } from "../errors";
 import type {
   ObserverAnalyzeScreenshotRequest,
+  ObserverImproveTaskDraftRequest,
   ObserverPushActionsRequest,
   ObserverScreenshotAnalysis,
   ObserverSnapshotRequest,
+  ObserverTaskDraftImprovement,
   ObserverUploadActivityRequest,
 } from "./protocol";
 import type { ObserverSyncService } from "./observer-sync";
@@ -15,6 +17,7 @@ export const XINMO_OBSERVER_GATEWAY_METHODS = {
   pushActions: "xinmo.observer.pushActions",
   uploadActivity: "xinmo.observer.uploadActivity",
   analyzeScreenshot: "xinmo.observer.analyzeScreenshot",
+  improveTaskDraft: "xinmo.observer.improveTaskDraft",
 } as const;
 
 type GatewayRespond = (
@@ -45,6 +48,7 @@ export interface RegisterObserverGatewayOptions {
   api: ObserverGatewayApi;
   getService: (agentId: string) => ObserverSyncService;
   analyzeScreenshot?: (request: ObserverAnalyzeScreenshotRequest) => Promise<ObserverScreenshotAnalysis>;
+  improveTaskDraft?: (request: ObserverImproveTaskDraftRequest) => Promise<ObserverTaskDraftImprovement>;
 }
 
 function gatewayError(error: unknown): { code: string; message: string; details?: unknown; retryable?: boolean } {
@@ -105,7 +109,7 @@ async function readJson(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promi
 }
 
 export function registerObserverGateway(options: RegisterObserverGatewayOptions): void {
-  const { api, getService, analyzeScreenshot } = options;
+  const { api, getService, analyzeScreenshot, improveTaskDraft } = options;
   api.registerGatewayMethod?.(
     XINMO_OBSERVER_GATEWAY_METHODS.snapshot,
     async ({ params, respond }) => {
@@ -153,6 +157,23 @@ export function registerObserverGateway(options: RegisterObserverGatewayOptions)
         }
         serviceFor(getService, params);
         respond(true, await analyzeScreenshot(params as unknown as ObserverAnalyzeScreenshotRequest));
+      } catch (error) {
+        respond(false, undefined, gatewayError(error));
+      }
+    },
+    { scope: "operator.write" },
+  );
+  api.registerGatewayMethod?.(
+    XINMO_OBSERVER_GATEWAY_METHODS.improveTaskDraft,
+    async ({ params, respond }) => {
+      try {
+        if (!improveTaskDraft) {
+          throw new ClawMateError("当前 ClawMate 版本未启用 OpenClaw 任务优化", {
+            code: "XINMO_OPENCLAW_TEXT_UNAVAILABLE",
+          });
+        }
+        serviceFor(getService, params);
+        respond(true, await improveTaskDraft(params as unknown as ObserverImproveTaskDraftRequest));
       } catch (error) {
         respond(false, undefined, gatewayError(error));
       }

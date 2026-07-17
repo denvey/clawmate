@@ -61,6 +61,7 @@
 .candidate-list { display: grid; gap: var(--sp-2); }
 .candidate-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 40px; align-items: center; min-height: 56px; padding: 8px 0 8px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); cursor: pointer; transition: border-color 140ms ease-out; }
 .candidate-row:hover { border-color: color-mix(in oklch, var(--accent) 40%, var(--line)); }
+.candidate-row.is-selected { border-color: color-mix(in oklch, var(--accent) 58%, var(--line)); background: color-mix(in oklch, var(--accent) 7%, var(--surface-2)); }
 .candidate-row > input { width: 15px; height: 15px; margin: 0 auto; accent-color: var(--accent); }
 .candidate-row > span { min-width: 0; display: grid; gap: 2px; }
 .candidate-row strong { font-size: 12px; font-weight: 600; }
@@ -185,6 +186,7 @@
 /* ===== Goals ===== */
 .goals-view { display: grid; gap: var(--sp-3); }
 .goals-view > .section-heading { margin: var(--sp-2) var(--sp-1) 0; }
+.goal-create { align-self: end; }
 .objective-list { display: grid; gap: var(--sp-3); }
 .objective-block { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
 .objective-row-shell { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -200,6 +202,8 @@
 .objective-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .objective-row small { color: var(--faint); font-size: var(--fs-caption); }
 .objective-row span, .kr-row span, .linked-task-list small { color: var(--muted); font-size: var(--fs-footnote); }
+.objective-local-actions { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3) var(--sp-2); }
+.objective-local-actions .is-destructive { margin-left: auto; }
 .objective-detail { padding: 0 var(--sp-3) var(--sp-3); }
 .goals-empty { padding: var(--sp-6) 0; }
 
@@ -212,7 +216,8 @@
 .kr-tree-item > summary span, .project-tree-item small { color: var(--faint); font-size: var(--fs-footnote); }
 .kr-tree-item > summary strong, .project-tree-item strong { font-size: 13px; font-weight: 600; }
 .kr-tree-item > .progress-track { margin: 0 10px 9px; }
-.kr-tree-actions, .project-actions { display: flex; gap: 6px; padding: 0 10px 9px; }
+.kr-tree-actions, .project-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 9px; }
+.kr-tree-actions .is-destructive { margin-left: auto; }
 .kr-actions { display: flex; align-items: center; gap: 4px; }
 .kr-actions .entity-external { width: 52px; height: 36px; }
 .kr-actions > svg { color: var(--faint); }
@@ -253,6 +258,16 @@
 .setting-row > div { display: grid; gap: 3px; }
 .setting-row strong { font-size: 13px; font-weight: 600; }
 .setting-row span { color: var(--faint); font-size: var(--fs-footnote); }
+.data-source-settings { display: grid; gap: var(--sp-3); }
+.data-source-block { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+.data-source-block:first-child { border-top: 0; }
+.data-source-block > div:first-child { display: grid; gap: 3px; }
+.data-source-block strong { font-size: 13px; }
+.data-source-block span, .data-source-block > small { color: var(--faint); font-size: var(--fs-footnote); line-height: 1.45; }
+.compact-choice { display: inline-grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 8px; background: var(--fill); }
+.compact-choice button { min-height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: var(--fs-footnote); cursor: pointer; }
+.compact-choice button.is-active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px oklch(0 0 0 / 0.12); }
+.data-source-note { padding: 10px 12px; border-radius: var(--r-sm); background: var(--fill); color: var(--muted); font-size: var(--fs-footnote); line-height: 1.5; }
 .setting-stack { align-items: stretch; flex-direction: column; justify-content: center; gap: 10px; padding: 12px 0; }
 .setting-stack > div { display: flex; justify-content: space-between; }
 .settings-subheading { margin-top: var(--sp-5); padding-top: 4px; }

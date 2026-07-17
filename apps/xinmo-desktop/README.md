@@ -2,7 +2,7 @@
 
 ## Positioning
 
-Xinmo Desktop is a low-overhead Tauri 2 menu-bar execution client. Its primary workflow is: choose a task, start one focus session, receive controllable supervision, and review the retained result. Pomodoro timing, time tracking, and supervision are one user-facing session while the existing time event protocol remains compatible with OpenClaw providers.
+Xinmo Desktop is a low-overhead Tauri 2 menu-bar client where the 心魔 companion shows up alongside execution. Its primary workflow is: choose the day's frogs, start one focus session, receive controllable supervision, and review the retained result — with the two-faced character (push when frogs rot, care when you deliver) present on a resident companion card and an optional floating pet. Pomodoro timing, time tracking, and supervision are one user-facing session while the existing time event protocol remains compatible with OpenClaw providers.
 
 ## Why It Exists
 
@@ -10,8 +10,9 @@ OpenClaw can run remotely and does not need to be installed on the user's Mac. A
 
 ## Responsibilities
 
-- Show confirmed today tasks, selectable AI candidates, quick task capture, Objective/KR/Project hierarchy, execution paths, and sync state.
-- Configure, explicitly confirm, deploy, and inspect morning, check-in, and evening supervision jobs on the OpenClaw Gateway host.
+- Show confirmed today tasks tiered as frogs/habits/side chores (at most three frogs a day), selectable AI candidates, quick task capture, editable local Objective/KR paths, merged Feishu goal snapshots, execution paths, and sync state.
+- Render the 心魔 companion card (relationship stage, willpower level, a companion sentence, and a push/care two-faced tone that shifts the card's color) from the Observer companion snapshot; offer an optional draggable, always-on-top floating pet with a Codex-compatible v2 sprite atlas (8 columns × 11 rows, 192 × 208 cells), task-state animations, pointer gaze, and portrait/icon fallback.
+- Configure, explicitly confirm, deploy, and inspect morning, check-in, evening, and companion-contact jobs on the OpenClaw Gateway host.
 - Start, pause, resume, persist, and review unified focus sessions while keeping the menu-bar timer visible.
 - Cache Objective/KR/Project snapshots, classification metadata, daily candidates/jobs, task links, and queued actions in SQLite.
 - Synchronize snapshots, ordered actions, and activity summaries through the authenticated Xinmo Gateway endpoint.
@@ -44,7 +45,7 @@ Normal use does not require configuring Gateway sync:
 2. Use the trailing play button to start focus. This also starts time tracking and, when enabled, supervision.
 3. Pause or resume from the focus panel, task row, Records view, or tray menu. Paused and break time is never supervised.
 4. Open **Records** to review session duration, segments, and activity summaries. Sessions that cross midnight remain visible on the day they end.
-5. Open Settings only for supervision/privacy, daily contact, or advanced sync configuration.
+5. Open Settings for supervision/privacy, daily contact, goal/task data-source policy, or advanced sync configuration.
 
 The screenshot supervision interval can be adjusted from 1 to 60 minutes. One-minute checks are intended for short debugging or high-intensity supervision and will use more model calls when OpenClaw AI analysis is enabled.
 
@@ -54,7 +55,7 @@ System capture and image compression run outside the shared async worker. The co
 
 When a paused focus session and a stale standalone timer belong to the same task, Desktop automatically stops the duplicate timer and keeps the focus session's duration unchanged, avoiding overlapping double-counting. The blocking recovery banner appears only when the stale timer belongs to a genuinely different task.
 
-Tasks created without a target path display **AI classifying** and remain immediately executable. A low-confidence result displays **Confirm path**; choosing a KR or project locks the correction against later automatic overwrite. The Goals view is read-only for Objective/KR but can create projects and actions inside their real context.
+Tasks created without a target path display **AI classifying** and remain immediately executable. A low-confidence result displays **Confirm path**; choosing a KR or project locks the correction against later automatic overwrite. The Goals view can create local Objectives and key results and delete them after their project/task links are removed. Feishu Objectives and key results remain read-only and keep their dedicated external action.
 
 An `aligned` or `uncertain` analysis is recorded without interruption. A `misaligned` result shows a macOS notification and an in-app warning; dismissing it does not pause or end the focus session. Repeated deviation warnings are limited to once every 30 active-focus minutes per session.
 

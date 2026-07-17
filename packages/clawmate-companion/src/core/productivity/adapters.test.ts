@@ -54,6 +54,30 @@ test("Feishu task provider maps Xinmo metadata without leaking Feishu fields", a
   assert.equal(tasks[0].providerRef?.externalUrl, "https://applink.feishu.cn/client/todo/detail?guid=task-guid");
 });
 
+test("Feishu task provider can list tasks related to the current user", async () => {
+  const runner: JsonCommandRunner = async (_command, args) => {
+    assert.deepEqual(args.slice(0, 2), ["task", "+get-related-tasks"]);
+    assert.ok(args.includes("--include-complete=false"));
+    return {
+      data: {
+        items: [{
+          guid: "related-task",
+          summary: "由我创建但未分配给我的任务",
+          status: "todo",
+          created_at: "1783654800000",
+          updated_at: "1783658400000",
+          members: [],
+        }],
+        has_more: false,
+      },
+    };
+  };
+  const provider = new FeishuTaskProvider({ runner, scope: "related" });
+  const tasks = await provider.listTasks({ statuses: ["todo"] });
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].id, "related-task");
+});
+
 test("Feishu task provider clears optional task fields explicitly", async () => {
   const initialMetadata = Buffer.from(JSON.stringify({
     schemaVersion: 1,
@@ -150,13 +174,24 @@ test("Feishu OKR provider resolves the current cycle and latest KR progress", as
     }
     throw new Error(`Unexpected command: ${args.join(" ")}`);
   };
-  const provider = new FeishuOkrProvider({ runner, now: () => new Date("2026-07-10T09:00:00+08:00") });
+  const provider = new FeishuOkrProvider({
+    runner,
+    now: () => new Date("2026-07-10T09:00:00+08:00"),
+    okrWebBaseUrl: "https://workspace.feishu.cn",
+    okrWebUserId: "7657000000000000000",
+  });
   const objectives = await provider.listObjectives();
   const keyResults = await provider.listKeyResults();
   assert.equal(objectives[0].title, "Launch Xinmo");
-  assert.equal(objectives[0].providerRef?.externalUrl, "https://applink.feishu.cn/client/okr/objective?objective_id=objective-1");
+  assert.equal(
+    objectives[0].providerRef?.externalUrl,
+    "https://workspace.feishu.cn/okr/user/7657000000000000000/?from=app_center_landing&okrId=objective-1&params=2",
+  );
   assert.equal(keyResults[0].progress, 55);
-  assert.equal(keyResults[0].providerRef?.externalUrl, "https://applink.feishu.cn/client/okr/key-result?key_result_id=kr-1");
+  assert.equal(
+    keyResults[0].providerRef?.externalUrl,
+    "https://workspace.feishu.cn/okr/user/7657000000000000000/?from=app_center_landing&okrId=objective-1&params=2",
+  );
   assert.ok(calls.some((args) => args.includes("+cycle-list")));
 });
 

@@ -37,6 +37,12 @@ let mockSchedule: DesktopSupervisionSchedule = {
       status: "idle",
       nextRunAt: new Date(Date.now() + 12 * 60 * 60_000).toISOString(),
     },
+    {
+      id: "companion",
+      enabled: false,
+      cron: "3 15 * * *",
+      status: "not_deployed",
+    },
   ],
   scheduler: { available: true, enabled: true },
   lastAppliedAt: new Date(Date.now() - 86_400_000).toISOString(),

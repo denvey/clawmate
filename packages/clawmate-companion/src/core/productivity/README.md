@@ -2,7 +2,7 @@
 
 ## Positioning
 
-This module is the provider-neutral execution core used by the Xinmo OpenClaw plugin. It connects read-only OKRs with workspace-scoped projects, tasks, daily AI candidates, time tracking, daily reviews, Agent-private memory, and mood journaling without making the plugin depend on Feishu or Toggl data shapes.
+This module is the provider-neutral execution core used by the Xinmo OpenClaw plugin. It connects editable local goals and read-only remote OKRs with workspace-scoped projects, tasks, daily AI candidates, time tracking, daily reviews, Agent-private memory, and mood journaling without making the plugin depend on Feishu or Toggl data shapes.
 
 ## Why It Exists
 
@@ -13,12 +13,14 @@ Xinmo must remain replaceable at the integration boundary. Feishu can be the cur
 - Define normalized domain entities and Provider ports.
 - Store execution data atomically per workspace while keeping memory, mood, chat, and delivery state Agent-scoped.
 - Adapt `lark-cli` and `toggl` JSON into normalized entities.
+- Persist a workspace data-source policy that can use local data, let Feishu replace the visible snapshot, or merge both without deleting either side.
 - Register project, execution-context, task, daily-candidate, time, daily review, memory, and mood tools.
 - Reconcile a silent one-minute OpenClaw worker for queued task classification under the configured planning Agent.
 - Rank tasks deterministically and expose human-readable reasons.
 - Derive streaks, achievements, and an affinity score from recorded daily outcomes; the model narrates but never sets these numbers.
 - Define the versioned Observer protocol.
 - Serve authenticated Observer snapshots, action batches, activity uploads, and consented OpenClaw screenshot analysis through plugin-owned Gateway methods.
+- Improve an unsaved Desktop task draft through the planning Agent's configured OpenClaw text model without exposing model credentials or creating tasks before confirmation.
 - Validate screenshot size, MIME/signature and workspace access, return a bounded activity judgment, and delete Gateway temporary files on every handled path.
 - Deduplicate Observer events and surface revision conflicts without making Desktop authoritative.
 
@@ -43,6 +45,12 @@ const runtime = createProductivityRuntime({
   taskProvider: "local",
   okrProvider: "local",
   timeProvider: "local",
+});
+
+await runtime.dataSources.update({
+  okrMode: "merge",
+  taskMode: "merge",
+  taskScope: "related",
 });
 
 const tools = createProductivityTools({ agentId: "xixi", getRuntime: () => runtime });

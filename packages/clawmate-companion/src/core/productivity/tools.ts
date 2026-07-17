@@ -10,8 +10,10 @@ import type {
   StartTimeEntryInput,
   TaskClassification,
   TaskQuery,
+  TaskTier,
   UpdateTaskInput,
 } from "./types";
+import { MAX_DAILY_FROGS } from "./types";
 
 interface ToolContent {
   type: string;
@@ -69,6 +71,24 @@ function stringArrayParam(params: Params, name: string): string[] | undefined {
   return value.filter((item): item is string => typeof item === "string" && Boolean(item.trim())).map((item) => item.trim());
 }
 
+function tierParam(params: Params, name = "tier"): TaskTier | undefined {
+  const value = params[name];
+  return value === "frog" || value === "habit" || value === "side" ? value : undefined;
+}
+
+/**
+ * 三青蛙软约束：统计计划中未完成的青蛙数量，超过上限只返回提示不阻断。
+ * 借鉴心魔任务体系「每天最多 3 只青蛙、超出先完成再加」的克制版。
+ */
+function frogWarning(plannedTasks: Array<{ tier: TaskTier; status: string } | null | undefined>): string | undefined {
+  const activeFrogs = plannedTasks.filter(
+    (task): task is { tier: TaskTier; status: string } =>
+      Boolean(task) && task!.tier === "frog" && task!.status !== "completed" && task!.status !== "cancelled",
+  ).length;
+  if (activeFrogs <= MAX_DAILY_FROGS) return undefined;
+  return `今天已经有 ${activeFrogs} 只青蛙（超过建议的 ${MAX_DAILY_FROGS} 只）。青蛙是当日最重要的要务，越多越容易顾此失彼——建议先完成手上的，再添加新的青蛙。`;
+}
+
 function withErrors(
   toolName: string,
   logger: CreateProductivityToolsOptions["logger"],
@@ -101,6 +121,7 @@ const TASK_PARAMETERS = {
     status: { type: "string", enum: ["todo", "in_progress", "completed", "cancelled"] },
     statuses: { type: "array", items: { type: "string", enum: ["todo", "in_progress", "completed", "cancelled"] } },
     priority: { type: "integer", minimum: 0, maximum: 3 },
+    tier: { type: "string", enum: ["frog", "habit", "side"], description: "任务分层：frog 青蛙(当日OKR主线要务,每天最多3只)、habit 习惯(可重复作息)、side 支线(日常杂事,默认)" },
     dueAt: { anyOf: [{ type: "string", description: "ISO 8601 时间" }, { type: "null" }] },
     dueBefore: { type: "string", description: "ISO 8601 时间" },
     dueAfter: { type: "string", description: "ISO 8601 时间" },
@@ -219,6 +240,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           listId: textParam(params, "listId"),
           parentTaskId: textParam(params, "parentTaskId"),
           priority: numberParam(params, "priority") as CreateTaskInput["priority"],
+          tier: tierParam(params),
           dueAt: textParam(params, "dueAt"),
           assigneeIds: stringArrayParam(params, "assigneeIds"),
           objectiveId: textParam(params, "objectiveId"),
@@ -260,17 +282,26 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           input.classification.status = "needs_confirmation";
         }
         const task = await provider.createTask(input);
+        let frogNotice: string | undefined;
         if (params.addToToday === true) {
           const date = localDateKey();
           const current = await runtime.dailyPlans.getPlan(date);
+          const nextTaskIds = [...new Set([...(current?.taskIds ?? []), task.id])];
           await runtime.dailyPlans.setPlan({
             date,
-            taskIds: [...new Set([...(current?.taskIds ?? []), task.id])],
+            taskIds: nextTaskIds,
             note: current?.note,
             expectedRevision: current?.revision ?? 0,
           });
+          const planned = await Promise.all(nextTaskIds.map((taskId) => provider.getTask(taskId)));
+          frogNotice = frogWarning(planned);
+        } else if (task.tier === "frog") {
+          const date = localDateKey();
+          const current = await runtime.dailyPlans.getPlan(date);
+          const planned = await Promise.all((current?.taskIds ?? []).map((taskId) => provider.getTask(taskId)));
+          frogNotice = frogWarning([...planned, task]);
         }
-        return { provider: provider.name, workspaceId: runtime.workspaceId, task, addedToToday: params.addToToday === true };
+        return { provider: provider.name, workspaceId: runtime.workspaceId, task, addedToToday: params.addToToday === true, ...(frogNotice ? { frogNotice } : {}) };
       }
       if (action === "update") {
         const current = await provider.getTask(id!);
@@ -281,6 +312,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           listId: textParam(params, "listId"),
           parentTaskId: textParam(params, "parentTaskId"),
           priority: numberParam(params, "priority") as UpdateTaskInput["priority"],
+          tier: tierParam(params),
           dueAt: params.dueAt === null ? null : textParam(params, "dueAt"),
           assigneeIds: stringArrayParam(params, "assigneeIds"),
           objectiveId: params.objectiveId === null ? null : textParam(params, "objectiveId"),
@@ -562,15 +594,28 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         recommendationLimit: options.defaultRecommendationLimit ?? 3,
       });
       const gamification = await runtime.gamification.recordDailyOutcome(review.summary);
+      // push/care 信号：逾期惩罚或青蛙逾期 → push 施压；正向奖励或达标 → care 奖励。
+      const overdueFrogs = review.summary.overdueByTier.frog;
+      const companionMode: "push" | "care" | "neutral" =
+        gamification.affinityPenalty > 0 || overdueFrogs > 0
+          ? "push"
+          : gamification.affinityReward > 0 && review.summary.completionRate >= 0.6
+            ? "care"
+            : "neutral";
       return {
         mode: textParam(params, "mode") ?? "checkin",
         ...review,
+        companionMode,
         gamification: {
           affinity: gamification.snapshot.affinity,
           level: gamification.snapshot.level,
           currentStreak: gamification.snapshot.currentStreak,
           longestStreak: gamification.snapshot.longestStreak,
           streakCredited: gamification.streakCredited,
+          affinityReward: gamification.affinityReward,
+          affinityPenalty: gamification.affinityPenalty,
+          overdueByTier: review.summary.overdueByTier,
+          completedByTier: review.summary.completedByTier,
           newlyUnlocked: gamification.newlyUnlocked,
         },
       };
@@ -602,6 +647,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       const tasks = await Promise.all(taskIds.map((taskId) => runtime.tasks.getTask(taskId)));
       const missingTaskId = taskIds.find((_, index) => !tasks[index]);
       if (missingTaskId) throw new Error(`任务不存在: ${missingTaskId}`);
+      const frogNotice = frogWarning(tasks);
       return {
         plan: await runtime.dailyPlans.setPlan({
           date,
@@ -609,6 +655,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           note: params.note === null ? null : textParam(params, "note"),
           expectedRevision: numberParam(params, "expectedRevision"),
         }),
+        ...(frogNotice ? { frogNotice } : {}),
       };
     }),
   };
