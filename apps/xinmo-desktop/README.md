@@ -11,7 +11,7 @@ OpenClaw can run remotely and does not need to be installed on the user's Mac. A
 ## Responsibilities
 
 - Show confirmed today tasks tiered as frogs/habits/side chores (at most three frogs a day), selectable AI candidates, quick task capture, editable local Objective/KR paths, merged Feishu goal snapshots, execution paths, and sync state.
-- Render the 心魔 companion card (relationship stage, willpower level, a companion sentence, and a push/care two-faced tone that shifts the card's color) from the Observer companion snapshot; offer an optional draggable, always-on-top floating pet with a Codex-compatible v2 sprite atlas (8 columns × 11 rows, 192 × 208 cells), task-state animations, pointer gaze, and portrait/icon fallback.
+- Render the 心魔 companion card (relationship stage, willpower level, a companion sentence, and a push/care two-faced tone that shifts the card's color) from the Observer companion snapshot; offer an optional draggable, always-on-top floating pet with a Codex-compatible v2 sprite atlas (8 columns × 11 rows, 192 × 208 cells), task-state animations, pointer gaze, and portrait/icon fallback. On macOS, the pet uses a non-activating native panel so it remains visible across normal and full-screen Spaces.
 - Configure, explicitly confirm, deploy, and inspect morning, check-in, evening, and companion-contact jobs on the OpenClaw Gateway host.
 - Start, pause, resume, persist, and review unified focus sessions while keeping the menu-bar timer visible.
 - Cache Objective/KR/Project snapshots, classification metadata, daily candidates/jobs, task links, and queued actions in SQLite.

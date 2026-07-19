@@ -29,6 +29,22 @@ use uuid::Uuid;
 use core_graphics::access::ScreenCaptureAccess;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(target_os = "macos")]
+use tauri_nspanel::{
+    tauri_panel, CollectionBehavior, ManagerExt as PanelManagerExt, PanelLevel, StyleMask,
+    WebviewWindowExt,
+};
+
+#[cfg(target_os = "macos")]
+tauri_panel! {
+    panel!(PetPanel {
+        config: {
+            can_become_key_window: true,
+            can_become_main_window: false,
+            is_floating_panel: true
+        }
+    })
+}
 
 pub(crate) struct AppState {
     pub(crate) db: Mutex<Connection>,
@@ -3888,10 +3904,47 @@ fn position_pet_window(app: &AppHandle) {
     let _ = window.set_position(position);
 }
 
+#[cfg(target_os = "macos")]
+fn configure_pet_panel(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("pet") else {
+        return Ok(());
+    };
+    let panel = window.to_panel::<PetPanel>()?;
+    panel.set_level(PanelLevel::Floating.value());
+    panel.set_style_mask(StyleMask::empty().nonactivating_panel().into());
+    panel.set_collection_behavior(
+        CollectionBehavior::new()
+            .can_join_all_spaces()
+            .full_screen_auxiliary()
+            .stationary()
+            .into(),
+    );
+    panel.set_hides_on_deactivate(false);
+    Ok(())
+}
+
 fn apply_pet_visibility(app: &AppHandle, enabled: bool) {
     if let Some(window) = app.get_webview_window("pet") {
-        // macOS 的 always-on-top 只作用于当前 Space；桌宠还需要加入所有工作区，
-        // 并在每次重新显示时主动恢复该属性，才能跟随用户切换虚拟桌面。
+        #[cfg(target_os = "macos")]
+        if let Ok(panel) = app.get_webview_panel("pet") {
+            // 普通 NSWindow 即使加入所有工作区，也无法可靠显示在全屏 Space 上。
+            // NSPanel + FullScreenAuxiliary 才能让桌宠覆盖普通与全屏桌面。
+            panel.set_collection_behavior(
+                CollectionBehavior::new()
+                    .can_join_all_spaces()
+                    .full_screen_auxiliary()
+                    .stationary()
+                    .into(),
+            );
+            if enabled {
+                position_pet_window(app);
+                panel.show();
+            } else {
+                panel.hide();
+            }
+            return;
+        }
+
         #[cfg(target_os = "macos")]
         let _ = window.set_visible_on_all_workspaces(true);
         let _ = if enabled {
@@ -5870,12 +5923,19 @@ mod task_tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+
+    builder
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                configure_pet_panel(app.handle())?;
+            }
 
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;
