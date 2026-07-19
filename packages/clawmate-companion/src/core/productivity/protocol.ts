@@ -208,6 +208,9 @@ export type ObserverCompanionTestRequest = ObserverSnapshotRequest;
 export interface ObserverCompanionTestResult {
   generated: boolean;
   message?: ObserverCompanionMessage;
+  /** Full authoritative snapshot produced after the test message is recorded. */
+  snapshot: ObserverStateSnapshot;
+  /** Kept for older Desktop clients that consumed only the companion field. */
   companion?: ObserverCompanionSnapshot;
 }
 

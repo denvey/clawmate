@@ -197,6 +197,11 @@ export function companionTestSessionKey(agentId: string): string {
   return `agent:${agentId.trim() || "main"}:clawmate-companion-test:${crypto.randomUUID()}`;
 }
 
+export function companionTestMessageId(sessionKey: string): string {
+  const digest = crypto.createHash("sha256").update(sessionKey).digest("hex").slice(0, 32);
+  return `companion-test:${digest}`;
+}
+
 export function companionTestPrompt(testToken: string): string {
   return [
     "这是用户刚刚明确点击发起的一次陪伴问候功能测试，不是正式的随机触发。",

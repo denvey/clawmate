@@ -108,8 +108,6 @@ export async function applyObserverTaskAction(
       return { task: await provider.reopenTask(action.taskId, action.expectedRevision) };
     }
     case "task.delete": {
-      const current = await provider.getTask(action.taskId);
-      if (!current) return {};
       await provider.deleteTask(action.taskId, action.expectedRevision, action.confirmed);
       return {};
     }

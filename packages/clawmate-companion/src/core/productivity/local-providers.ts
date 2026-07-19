@@ -229,7 +229,9 @@ export class LocalTaskProvider implements TaskProvider {
 
   async deleteTask(id: string, expectedRevision?: number): Promise<void> {
     return this.store.transaction((items) => {
-      const { entity, index } = requireEntity(items, id, "任务");
+      const index = items.findIndex((item) => item.id === id);
+      if (index < 0) return { items, result: undefined };
+      const entity = items[index];
       assertRevision(entity, expectedRevision);
       items.splice(index, 1);
       return { items, result: undefined };

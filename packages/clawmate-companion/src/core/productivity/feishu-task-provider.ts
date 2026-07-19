@@ -51,7 +51,7 @@ function parseTimestamp(value: unknown, fallback = new Date(0).toISOString()): s
 
 function revisionFrom(value: unknown): number {
   const timestamp = Date.parse(parseTimestamp(value));
-  return Number.isFinite(timestamp) ? Math.max(1, Math.floor(timestamp / 1000)) : 1;
+  return Number.isFinite(timestamp) ? Math.max(1, Math.floor(timestamp)) : 1;
 }
 
 function decodeMetadata(value: unknown): XinmoTaskMetadata {

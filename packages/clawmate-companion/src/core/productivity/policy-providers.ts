@@ -207,6 +207,14 @@ export class PolicyTaskProvider implements TaskProvider {
   }
 
   async deleteTask(id: string, expectedRevision?: number, confirmed?: boolean): Promise<void> {
-    return (await this.owner(id)).deleteTask(id, expectedRevision, confirmed);
+    const mode = (await this.policy.get()).taskMode;
+    if (mode === "local") return this.local.deleteTask(id, expectedRevision, confirmed);
+    const remote = await this.remote();
+    if (mode === "remote") return remote.deleteTask(id, expectedRevision, confirmed);
+    // A remote read failure must not degrade a destructive operation into a
+    // local no-op. Only an explicit remote "not found" may route to local.
+    return await remote.getTask(id)
+      ? remote.deleteTask(id, expectedRevision, confirmed)
+      : this.local.deleteTask(id, expectedRevision, confirmed);
   }
 }

@@ -814,9 +814,9 @@ fn enqueue(
     event_type: &str,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    // These resource-level writes are either explicitly authoritative or carry
-    // their own revision semantics. A global Observer revision would reject a
-    // valid edit whenever an unrelated task, companion, or summary advances.
+    // These resource-level writes carry their own expectedRevision. Using the
+    // global Observer revision as well would reject a valid edit whenever an
+    // unrelated task, companion, or summary update advances the snapshot.
     let base_revision = if matches!(
         event_type,
         "supervision_schedule.apply" | "daily_plan.update"
@@ -2767,6 +2767,7 @@ fn update_daily_plan_record(
             "date": date,
             "taskIds": task_ids,
             "note": note,
+            "expectedRevision": expected_revision,
         }),
     )?;
     transaction.commit().map_err(|error| error.to_string())?;
@@ -5557,7 +5558,7 @@ mod task_tests {
     }
 
     #[test]
-    fn saving_a_daily_plan_replaces_its_conflicted_event_with_latest_user_intent() {
+    fn saving_a_daily_plan_replaces_its_conflicted_event_with_revision_guards() {
         let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
         write_setting(&connection, "sync.base_revision", "42").expect("set base revision");
@@ -5612,7 +5613,7 @@ mod task_tests {
         let payload = serde_json::from_str::<Value>(&payload).expect("parse plan payload");
         assert_eq!(payload["taskIds"], json!([saved.task_ids[0]]));
         assert_eq!(payload["note"], "保留这项任务");
-        assert!(payload.get("expectedRevision").is_none());
+        assert_eq!(payload["expectedRevision"], saved.revision - 1);
     }
 
     #[test]

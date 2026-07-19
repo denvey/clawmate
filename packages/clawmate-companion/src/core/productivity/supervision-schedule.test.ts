@@ -181,7 +181,11 @@ test("companion slot deploys on demand and setSlotCron rewrites the managed job"
   const lastEdit = fake.calls.filter((args) => args[1] === "edit").pop();
   assert.equal(flag(lastEdit ?? [], "--cron"), "17 16 * * *");
 
-  const revisionBeforeTest = rolled.revision;
+  const routed = await service.apply({
+    confirmed: true,
+    agentId: "reminder-agent",
+  });
+  const revisionBeforeTest = routed.revision;
   await service.runCompanionTest(
     "调用测试 gate 后生成问候",
     "agent:main:clawmate-companion-test:run-1",

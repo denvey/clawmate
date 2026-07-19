@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   CompanionTestAuthorization,
+  companionTestMessageId,
   companionTestPrompt,
   companionTestSessionKey,
 } from "./companion-test";
@@ -47,4 +48,12 @@ test("companion test prompt requires the private test gate and message recording
   assert.match(prompt, /test-token/);
   assert.match(prompt, /presence_message/);
   assert.doesNotMatch(prompt, /presence_gate(?!_)/);
+});
+
+test("companion test message ids are stable per session and do not expose the session key", () => {
+  const firstSession = "agent:main:clawmate-companion-test:first";
+  const secondSession = "agent:main:clawmate-companion-test:second";
+  assert.equal(companionTestMessageId(firstSession), companionTestMessageId(firstSession));
+  assert.notEqual(companionTestMessageId(firstSession), companionTestMessageId(secondSession));
+  assert.doesNotMatch(companionTestMessageId(firstSession), /first|agent:main/);
 });

@@ -11,6 +11,7 @@ import {
   getPetEnabled,
   isTauri,
   openScreenCaptureSettings,
+  publishCompanionTestMessage,
   refreshSupervisionSchedule,
   requestScreenCapturePermission,
   saveDataSources,
@@ -179,9 +180,12 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
     setPetTestMessage(undefined);
     try {
       const result = await testCompanionChat();
+      if (result.message) {
+        await publishCompanionTestMessage(result.message).catch(() => undefined);
+      }
       await refresh();
-      setPetTestMessage(result.generated
-        ? "OpenClaw 已生成并投递问候，请查看桌宠窗口"
+      setPetTestMessage(result.generated && result.message
+        ? `OpenClaw 已生成问候：“${result.message.text}”`
         : "OpenClaw 已完成测试，但没有返回可展示的陪伴消息");
     } catch (reason) {
       setPetTestMessage(reason instanceof Error ? reason.message : String(reason));

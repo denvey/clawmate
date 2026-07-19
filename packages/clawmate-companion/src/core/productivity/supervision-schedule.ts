@@ -333,14 +333,15 @@ export class SupervisionScheduleService {
     if (!message) {
       throw new ClawMateError("随机问候测试提示不能为空", { code: "INVALID_REQUEST" });
     }
-    const state = await this.getState();
-    const expectedSessionPrefix = `agent:${state.agentId}:clawmate-companion-test:`;
+    // The test belongs to the authenticated Desktop/Gateway Agent, not to the
+    // independently configurable reminder-delivery identity stored in state.
+    const expectedSessionPrefix = `agent:${this.fallbackAgentId}:clawmate-companion-test:`;
     if (!sessionKey.startsWith(expectedSessionPrefix) || sessionKey.length > 300) {
       throw new ClawMateError("随机问候测试会话无效", { code: "INVALID_REQUEST" });
     }
     const args = [
       "agent",
-      "--agent", state.agentId,
+      "--agent", this.fallbackAgentId,
       "--session-key", sessionKey,
       "--message", message,
       "--timeout", "75",

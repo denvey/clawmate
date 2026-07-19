@@ -107,6 +107,8 @@ npx @clawmate/clawmate
 
 交互式安装向导会引导你完成角色选择、主动发图配置、语音配置和图像服务配置；生产力系统默认使用 Local Provider，可按 [心魔架构与 Provider 配置](packages/clawmate-companion/docs/xinmo-architecture.md) 切换飞书和 Toggl。
 
+安装器只会在 Gateway 未配置远端地址或地址明确指向本机回环接口时对齐 `gateway.remote.token`；连接独立远端 Gateway 时会保留其原有凭据。
+
 安装完成后，可让 Agent 使用 `clawmate_supervision_schedule`，或在 Desktop 设置中确认并部署每日监督。Cron 由 Gateway 主机执行，Desktop 本机无需安装 OpenClaw。推荐规则见 [Xinmo Productivity Skill](packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md)。
 
 ### 复刻音色安装说明（阿里云 CosyVoice Clone）

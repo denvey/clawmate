@@ -52,7 +52,9 @@ export interface RegisterObserverGatewayOptions {
   getService: (agentId: string) => ObserverSyncService;
   analyzeScreenshot?: (request: ObserverAnalyzeScreenshotRequest) => Promise<ObserverScreenshotAnalysis>;
   improveTaskDraft?: (request: ObserverImproveTaskDraftRequest) => Promise<ObserverTaskDraftImprovement>;
-  testCompanionChat?: (request: ObserverCompanionTestRequest) => Promise<Omit<ObserverCompanionTestResult, "companion">>;
+  testCompanionChat?: (
+    request: ObserverCompanionTestRequest,
+  ) => Promise<Omit<ObserverCompanionTestResult, "snapshot" | "companion">>;
 }
 
 function gatewayError(error: unknown): { code: string; message: string; details?: unknown; retryable?: boolean } {
@@ -197,7 +199,11 @@ export function registerObserverGateway(options: RegisterObserverGatewayOptions)
         const service = serviceFor(getService, params);
         const result = await testCompanionChat(request);
         const snapshot = await service.getSnapshot(request.device);
-        respond(true, { ...result, companion: snapshot.companion } satisfies ObserverCompanionTestResult);
+        respond(true, {
+          ...result,
+          snapshot,
+          companion: snapshot.companion,
+        } satisfies ObserverCompanionTestResult);
       } catch (error) {
         respond(false, undefined, gatewayError(error));
       }

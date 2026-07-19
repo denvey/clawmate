@@ -84,7 +84,6 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const cancelledTodayCount = endedTasks.length - completedTodayCount;
   const previousEndedCount = useRef(endedTasks.length);
   const unplannedActiveTasks = activeTasks.filter((task) => !plannedIds.includes(task.id));
-  const manageableTaskCount = dashboard.tasks.filter((task) => task.status !== "cancelled").length;
   const recommendation = dashboard.recommendations[0];
   const recommendedTask = activeTasks.find((task) => task.id === recommendation?.taskId);
   const fallbackTask = activeTodayTasks[0] ?? recommendedTask ?? activeTasks[0];
@@ -370,18 +369,18 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
             ))}
           </details>
         )}
-        {manageableTaskCount > 0 && (
-          <button className="task-pool-entry" type="button" onClick={() => setPlanEditorOpen(true)} aria-label="管理任务">
-            <ListTodo size={17} />
-            <span>
-              <strong>管理任务</strong>
-              <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0
-                ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount}`
+        <button className="task-pool-entry" type="button" onClick={() => setPlanEditorOpen(true)} aria-label="管理任务">
+          <ListTodo size={17} />
+          <span>
+            <strong>管理任务</strong>
+            <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0
+              ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount}`
+              : dashboard.tasks.length === 0
+                ? "编辑今日计划备注，或先添加第一项任务"
                 : "调整今日计划、查看历史或清理任务"}</small>
-            </span>
-            <span className="task-pool-entry__action">管理<ChevronRight size={15} /></span>
-          </button>
-        )}
+          </span>
+          <span className="task-pool-entry__action">管理<ChevronRight size={15} /></span>
+        </button>
       </section>
 
       {dashboard.dailyCandidates.length > 0 && (

@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Flame, Heart, Sparkles } from "lucide-react";
 import { getDashboardState, isTauri } from "../lib/backend";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
-import type { DashboardState, DesktopCompanion, FocusSessionState } from "../types";
+import type { DashboardState, DesktopCompanion, DesktopCompanionMessage, FocusSessionState } from "../types";
 import { PetNotificationSprite, useReducedMotion, type PetNotificationAction } from "./PetNotificationSprite";
 import { petAnimationDurationMs, PetSprite, pointerToLookDirection, type PetAnimation } from "./PetSprite";
 
@@ -496,7 +496,11 @@ export function CompanionPet({
  */
 export function PetWindow() {
   const [dashboard, setDashboard] = useState<DashboardState>();
-  const [previewCompanion] = useState<DesktopCompanion>(COMPANION_FIXTURES.neutral);
+  const [previewCompanion] = useState<DesktopCompanion>(() => ({
+    ...COMPANION_FIXTURES.neutral,
+    message: "",
+    messages: [],
+  }));
   const [animationOverride, setAnimationOverride] = useState<PetAnimation>();
   const [dragAnimation, setDragAnimation] = useState<DragAnimation>();
   const [eventMessages, setEventMessages] = useState<PetDialogMessage[]>([]);
@@ -672,6 +676,18 @@ export function PetWindow() {
         showAnimation(cue.animation);
         enqueueLocalMessage(cue.source, cue.label, cue.text);
       }),
+      listen<DesktopCompanionMessage>("companion://test-message", (event) => {
+        const message = event.payload;
+        setEventMessages((current) => appendPetDialogMessage(current, {
+          id: `remote:${message.id}`,
+          persistentId: message.id,
+          source: message.source,
+          label: message.source === "break" ? "休息问候" : "心魔来信",
+          text: message.text,
+          dismissible: true,
+          createdAt: message.createdAt,
+        }));
+      }),
     ]);
     return () => { void cleanup.then((listeners) => listeners.forEach((unlisten) => unlisten())); };
   }, [enqueueLocalMessage, showAnimation]);
@@ -697,8 +713,7 @@ export function PetWindow() {
       .catch(() => undefined);
   }, []);
 
-  const companion = dashboard?.companion ?? (!isTauri ? previewCompanion : undefined);
-  if (!companion) return <div className="pet-root pet-empty" onPointerDown={startDrag} />;
+  const companion = dashboard?.companion ?? previewCompanion;
 
   const statusText = companion.message.trim();
   const dialogMessages: PetDialogMessage[] = [

@@ -59,6 +59,8 @@ Tasks created without a target path display **AI classifying** and remain immedi
 
 Deleting a Feishu task from Desktop permanently deletes the original Feishu task after an explicit destructive confirmation. Desktop queues a confirmed Observer action and immediately synchronizes it; OpenClaw calls the Feishu Task OpenAPI through `lark-cli` without an AI/model turn. The authenticated Feishu identity must have `task:task:write` or `task:task:delete` scope.
 
+The companion greeting Test action runs under the Desktop connection Agent even when scheduled reminders use another delivery Agent. Its exact session-correlated message and the complete post-test Observer snapshot return together, so the floating pet can display the greeting immediately and the next offline edit starts from the updated revision. Desktop ignores older snapshots and preserves tasks that still have local pending/conflicted actions; older plugin versions automatically fall back to the normal snapshot endpoint.
+
 An `aligned` or `uncertain` analysis is recorded without interruption. A `misaligned` result shows a macOS notification and an in-app warning; dismissing it does not pause or end the focus session. Repeated deviation warnings are limited to once every 30 active-focus minutes per session.
 
 For synced Feishu tasks, Objectives, and key results, the external-link button is always visible. When Feishu returned a verified per-entity HTTPS URL, Xinmo opens that exact item. When the API omits a direct URL—currently common for Objectives and key results—Xinmo explains the limitation and opens the safe Feishu Task or OKR home instead of guessing an unsupported URL from an ID.

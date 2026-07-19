@@ -365,7 +365,8 @@ struct GatewayCompanion {
 struct GatewayCompanionChatTestResult {
     generated: bool,
     message: Option<GatewayCompanionMessage>,
-    companion: Option<GatewayCompanion>,
+    #[serde(default)]
+    snapshot: Option<GatewaySnapshot>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -657,6 +658,29 @@ fn validate_gateway_url(value: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
+fn reset_sync_state_for_connection_change(
+    connection: &Connection,
+    gateway_url: &str,
+    agent_id: &str,
+) -> Result<bool, String> {
+    let previous_gateway_url = setting(connection, "sync.gateway_url")?;
+    let previous_agent_id = setting(connection, "sync.agent_id")?;
+    let gateway_changed = previous_gateway_url
+        .as_deref()
+        .is_some_and(|value| value != gateway_url);
+    let agent_changed = previous_agent_id
+        .as_deref()
+        .is_some_and(|value| value != agent_id);
+    if !gateway_changed && !agent_changed {
+        return Ok(false);
+    }
+    write_setting(connection, "sync.base_revision", "0")?;
+    write_setting(connection, "sync.last_synced_at", "")?;
+    write_setting(connection, "sync.last_error", "")?;
+    write_setting(connection, "sync.next_retry_at", "")?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub(crate) fn get_sync_config(state: State<'_, AppState>) -> Result<SyncConfigView, String> {
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
@@ -682,6 +706,7 @@ pub(crate) fn save_sync_config(
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     let device_id =
         setting(&connection, "sync.device_id")?.unwrap_or_else(|| Uuid::new_v4().to_string());
+    reset_sync_state_for_connection_change(&connection, &gateway_url, agent_id)?;
     write_setting(
         &connection,
         "sync.enabled",
@@ -946,6 +971,54 @@ fn task_delete_intent_ids(connection: &Connection) -> Result<HashSet<String>, St
         let payload = serde_json::from_str::<Value>(&row.map_err(|error| error.to_string())?)
             .unwrap_or(Value::Null);
         if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
+            task_ids.insert(task_id.to_string());
+        }
+    }
+    Ok(task_ids)
+}
+
+/// Local task actions remain authoritative until their outbox events are
+/// acknowledged. A snapshot may have been captured before those actions, so
+/// applying its task rows must not overwrite edits or remove new local tasks.
+fn task_intent_ids(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut task_ids = {
+        let mut statement = connection
+            .prepare("SELECT id FROM tasks WHERE sync_state = 'conflict'")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<HashSet<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    let mut statement = connection
+        .prepare(
+            "SELECT event_type, payload FROM outbox
+             WHERE status IN ('pending', 'conflict')
+               AND event_type IN (
+                 'task.create', 'task.update', 'task.complete', 'task.reopen',
+                 'task.delete', 'classification.correct', 'daily_candidates.accept'
+               )",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let (event_type, payload) = row.map_err(|error| error.to_string())?;
+        let payload = serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null);
+        if event_type == "daily_candidates.accept" {
+            if let Some(candidate_ids) = payload.get("candidateIds").and_then(Value::as_array) {
+                task_ids.extend(
+                    candidate_ids
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|candidate_id| format!("candidate-task-{candidate_id}")),
+                );
+            }
+        } else if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
             task_ids.insert(task_id.to_string());
         }
     }
@@ -1431,6 +1504,12 @@ fn apply_snapshot(
     connection: &mut Connection,
     snapshot: &GatewaySnapshot,
 ) -> Result<Vec<TaskIdAlias>, String> {
+    let current_revision = setting(connection, "sync.base_revision")?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or_default();
+    if snapshot.revision < current_revision {
+        return Ok(Vec::new());
+    }
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
@@ -1523,20 +1602,10 @@ fn apply_snapshot(
             .map_err(|error| error.to_string())?
     };
     hidden_task_ids.extend(task_delete_intent_ids(&transaction)?);
-
-    let conflict_ids = {
-        let mut statement = transaction
-            .prepare("SELECT id FROM tasks WHERE sync_state = 'conflict'")
-            .map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|error| error.to_string())?;
-        rows.collect::<Result<HashSet<_>, _>>()
-            .map_err(|error| error.to_string())?
-    };
+    let task_intent_ids = task_intent_ids(&transaction)?;
     let mut server_ids = HashSet::new();
     for task in &snapshot.tasks {
-        if hidden_task_ids.contains(&task.id) || conflict_ids.contains(&task.id) {
+        if hidden_task_ids.contains(&task.id) || task_intent_ids.contains(&task.id) {
             continue;
         }
         server_ids.insert(task.id.clone());
@@ -1593,7 +1662,10 @@ fn apply_snapshot(
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?
     };
-    for id in local_ids.into_iter().filter(|id| !server_ids.contains(id)) {
+    for id in local_ids
+        .into_iter()
+        .filter(|id| !server_ids.contains(id) && !task_intent_ids.contains(id))
+    {
         transaction
             .execute("DELETE FROM tasks WHERE id = ?1", params![id])
             .map_err(|error| error.to_string())?;
@@ -2082,7 +2154,9 @@ pub(crate) struct CompanionChatTestResult {
 
 /// Runs one dedicated OpenClaw Agent turn through the plugin's test-only RPC.
 /// It does not enter the outbox or mutate schedule revisions. Only the returned
-/// companion snapshot is cached locally.
+/// authoritative snapshot is applied locally so the next outbox event uses the
+/// revision that includes this message. Older plugin versions do not return the
+/// snapshot inline, so fall back to the regular snapshot RPC in that case.
 #[tauri::command]
 pub(crate) async fn test_companion_chat(app: AppHandle) -> Result<CompanionChatTestResult, String> {
     let state = app.state::<AppState>();
@@ -2120,16 +2194,34 @@ pub(crate) async fn test_companion_chat(app: AppHandle) -> Result<CompanionChatT
     .await?;
     let response: GatewayCompanionChatTestResult = serde_json::from_value(payload)
         .map_err(|error| format!("OpenClaw 随机问候响应无效: {error}"))?;
+    let snapshot = match response.snapshot {
+        Some(snapshot) => snapshot,
+        None => {
+            let payload = rpc(
+                &client,
+                &config,
+                token.as_deref(),
+                "xinmo.observer.snapshot",
+                json!({
+                    "agentId": config.agent_id,
+                    "workspaceId": config.workspace_id,
+                    "device": device_payload(&config),
+                }),
+            )
+            .await?;
+            serde_json::from_value(payload).map_err(|error| format!("快照响应无效: {error}"))?
+        }
+    };
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let aliases = apply_snapshot(&mut connection, &snapshot)?;
+    drop(connection);
+    remap_in_memory_focus(&state, &aliases);
     let message = response.message.map(|message| DesktopCompanionMessage {
         id: message.id,
         source: message.source,
         text: message.text,
         created_at: message.created_at,
     });
-    if let Some(companion) = &response.companion {
-        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-        persist_companion_snapshot(&connection, companion)?;
-    }
     Ok(CompanionChatTestResult {
         generated: response.generated,
         message,
@@ -2186,6 +2278,66 @@ mod tests {
     }
 
     #[test]
+    fn changing_gateway_identity_resets_the_snapshot_revision() {
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.gateway_url", "https://old.example.com")
+            .expect("seed gateway");
+        write_setting(&connection, "sync.agent_id", "main").expect("seed agent");
+        write_setting(&connection, "sync.base_revision", "100").expect("seed revision");
+        write_setting(&connection, "sync.last_synced_at", "2026-07-19T00:00:00Z")
+            .expect("seed sync time");
+
+        assert!(!reset_sync_state_for_connection_change(
+            &connection,
+            "https://old.example.com",
+            "main",
+        )
+        .expect("keep same identity"));
+        assert_eq!(
+            setting(&connection, "sync.base_revision")
+                .expect("read unchanged revision")
+                .as_deref(),
+            Some("100"),
+        );
+
+        assert!(reset_sync_state_for_connection_change(
+            &connection,
+            "https://new.example.com",
+            "main",
+        )
+        .expect("reset changed identity"));
+        assert_eq!(
+            setting(&connection, "sync.base_revision")
+                .expect("read reset revision")
+                .as_deref(),
+            Some("0"),
+        );
+        assert_eq!(
+            setting(&connection, "sync.last_synced_at")
+                .expect("read reset sync time")
+                .as_deref(),
+            Some(""),
+        );
+
+        write_setting(&connection, "sync.gateway_url", "https://new.example.com")
+            .expect("save new gateway");
+        write_setting(&connection, "sync.base_revision", "50").expect("seed agent revision");
+        assert!(reset_sync_state_for_connection_change(
+            &connection,
+            "https://new.example.com",
+            "secondary-agent",
+        )
+        .expect("reset changed agent"));
+        assert_eq!(
+            setting(&connection, "sync.base_revision")
+                .expect("read agent reset revision")
+                .as_deref(),
+            Some("0"),
+        );
+    }
+
+    #[test]
     fn companion_test_response_is_independent_from_sync_actions() {
         assert_eq!(COMPANION_TEST_GATEWAY_METHOD, "xinmo.companion.test");
         let response: GatewayCompanionChatTestResult = serde_json::from_value(json!({
@@ -2196,11 +2348,45 @@ mod tests {
                 "text": "来看看你。",
                 "createdAt": "2026-07-18T08:00:00.000Z"
             },
-            "companion": null
+            "snapshot": {
+                "revision": 43,
+                "tasks": [],
+                "recommendations": [],
+                "currentTimeEntry": null,
+                "supervision": {
+                    "enabled": false,
+                    "captureIntervalMinutes": 15,
+                    "snoozedUntil": null
+                }
+            }
         }))
         .expect("deserialize companion test response");
         assert!(response.generated);
+        let snapshot = response.snapshot.as_ref().expect("inline snapshot");
+        assert_eq!(snapshot.revision, 43);
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.base_revision", "7").expect("seed revision");
+        apply_snapshot(&mut connection, snapshot).expect("apply test snapshot");
+        assert_eq!(
+            setting(&connection, "sync.base_revision")
+                .expect("read revision")
+                .as_deref(),
+            Some("43"),
+        );
         assert_eq!(response.message.expect("message").id, "message-1");
+    }
+
+    #[test]
+    fn companion_test_response_accepts_older_plugins_without_an_inline_snapshot() {
+        let response: GatewayCompanionChatTestResult = serde_json::from_value(json!({
+            "generated": true,
+            "message": null
+        }))
+        .expect("deserialize legacy companion test response");
+
+        assert!(response.generated);
+        assert!(response.snapshot.is_none());
     }
 
     #[test]
@@ -2649,6 +2835,95 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some("personal")
+        );
+    }
+
+    #[test]
+    fn snapshot_preserves_tasks_with_pending_local_intents() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+        apply_snapshot(&mut connection, &snapshot).expect("apply initial snapshot");
+        let timestamp = now_iso();
+        connection
+            .execute(
+                "UPDATE tasks SET title = '本地刚修改的标题', sync_state = 'pending'
+                 WHERE id = 'task-1'",
+                [],
+            )
+            .expect("edit existing task");
+        connection
+            .execute(
+                "INSERT INTO tasks
+                 (id, title, status, priority, completed_pomodoros, provider, revision, updated_at, sync_state)
+                 VALUES ('local-new', '本地刚创建的任务', 'todo', 1, 0, 'local', 1, ?1, 'pending'),
+                        ('candidate-task-candidate-1', '刚接受的 AI 候选', 'todo', 1, 0, 'local', 1, ?1, 'pending')",
+                params![timestamp],
+            )
+            .expect("create local tasks");
+        connection
+            .execute(
+                "INSERT INTO outbox
+                 (event_id, event_type, payload, created_at, base_revision, status)
+                 VALUES ('pending-update', 'task.update', ?1, ?3, 7, 'pending'),
+                        ('pending-create', 'task.create', ?2, ?3, 7, 'pending'),
+                        ('pending-candidate', 'daily_candidates.accept', ?4, ?3, 7, 'pending')",
+                params![
+                    json!({ "taskId": "task-1", "title": "本地刚修改的标题" }).to_string(),
+                    json!({ "taskId": "local-new", "title": "本地刚创建的任务" }).to_string(),
+                    timestamp,
+                    json!({ "candidateIds": ["candidate-1"] }).to_string(),
+                ],
+            )
+            .expect("insert task intents");
+
+        apply_snapshot(&mut connection, &snapshot).expect("apply stale task data");
+
+        let existing = load_task(&connection, "task-1")
+            .expect("query edited task")
+            .expect("edited task remains");
+        let created = load_task(&connection, "local-new")
+            .expect("query created task")
+            .expect("created task remains");
+        let candidate = load_task(&connection, "candidate-task-candidate-1")
+            .expect("query accepted candidate task")
+            .expect("accepted candidate task remains");
+        assert_eq!(existing.title, "本地刚修改的标题");
+        assert_eq!(existing.sync_state, "pending");
+        assert_eq!(created.title, "本地刚创建的任务");
+        assert_eq!(created.sync_state, "pending");
+        assert_eq!(candidate.title, "刚接受的 AI 候选");
+        assert_eq!(candidate.sync_state, "pending");
+    }
+
+    #[test]
+    fn older_snapshot_cannot_roll_back_a_newer_local_revision() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+        apply_snapshot(&mut connection, &snapshot).expect("apply initial snapshot");
+        connection
+            .execute(
+                "UPDATE tasks SET title = '来自较新快照的标题' WHERE id = 'task-1'",
+                [],
+            )
+            .expect("seed newer task state");
+        write_setting(&connection, "sync.base_revision", "8").expect("seed newer revision");
+
+        let aliases = apply_snapshot(&mut connection, &snapshot).expect("ignore older snapshot");
+
+        let task = load_task(&connection, "task-1")
+            .expect("query task")
+            .expect("task remains");
+        assert!(aliases.is_empty());
+        assert_eq!(task.title, "来自较新快照的标题");
+        assert_eq!(
+            setting(&connection, "sync.base_revision")
+                .expect("read revision")
+                .as_deref(),
+            Some("8"),
         );
     }
 

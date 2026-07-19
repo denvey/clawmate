@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import type { JsonCommandRunner } from "./cli";
+import { ProductivityDataSourcePolicyService } from "./data-source-policy";
 import { FeishuOkrProvider } from "./feishu-okr-provider";
 import { FeishuTaskProvider } from "./feishu-task-provider";
+import { LocalTaskProvider } from "./local-providers";
+import { applyObserverTaskAction } from "./observer-task-actions";
+import { PolicyTaskProvider } from "./policy-providers";
+import type { TaskProvider } from "./ports";
 import { createProductivityRuntime } from "./runtime";
 import { TogglTimeProvider } from "./toggl-time-provider";
 
@@ -52,6 +60,7 @@ test("Feishu task provider maps Xinmo metadata without leaking Feishu fields", a
   assert.equal(tasks[0].assigneeIds[0], "ou_owner");
   assert.equal(tasks[0].providerRef?.provider, "feishu");
   assert.equal(tasks[0].providerRef?.externalUrl, "https://applink.feishu.cn/client/todo/detail?guid=task-guid");
+  assert.equal(tasks[0].revision, 1_783_658_400_000);
 });
 
 test("Feishu task provider can list tasks related to the current user", async () => {
@@ -151,18 +160,43 @@ test("Feishu task provider permanently deletes only after explicit confirmation"
   const provider = new FeishuTaskProvider({ runner });
 
   await assert.rejects(
-    () => provider.deleteTask("task-guid", 1_783_658_400),
+    () => provider.deleteTask("task-guid", 1_783_658_400_000),
     /需要用户明确确认/,
   );
   assert.equal(calls.length, 0);
 
-  await provider.deleteTask("task-guid", 1_783_658_400, true);
+  await provider.deleteTask("task-guid", 1_783_658_400_000, true);
 
   assert.equal(provider.capabilities.delete, true);
   assert.deepEqual(calls[1], [
     "task", "tasks", "delete", "--as", "user",
     "--task-guid", "task-guid", "--format", "json", "--yes",
   ]);
+});
+
+test("merge-mode delete propagates a remote lookup failure instead of acknowledging a local no-op", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-delete-routing-"));
+  const policy = new ProductivityDataSourcePolicyService({
+    rootDir,
+    workspaceId: "delete-routing",
+    defaultTaskMode: "merge",
+  });
+  const local = new LocalTaskProvider({ rootDir, workspaceId: "delete-routing" });
+  const remote = {
+    name: "feishu",
+    getTask: async () => { throw new Error("Feishu temporarily unavailable"); },
+  } as unknown as TaskProvider;
+  const provider = new PolicyTaskProvider(policy, local, remote, remote);
+
+  await assert.rejects(
+    () => applyObserverTaskAction(provider, {
+      type: "task.delete",
+      taskId: "remote-task",
+      expectedRevision: 1,
+      confirmed: true,
+    }),
+    /temporarily unavailable/,
+  );
 });
 
 test("Feishu OKR provider resolves the current cycle and latest KR progress", async () => {

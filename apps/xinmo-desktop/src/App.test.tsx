@@ -104,6 +104,46 @@ describe("desktop interaction model", () => {
     expect(onResume).not.toHaveBeenCalled();
   });
 
+  it("keeps task management available when the task list is empty", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    dashboard.tasks = [];
+    dashboard.dailyCandidates = [];
+    dashboard.dailyPlan = {
+      date: dashboard.dailySummary.date,
+      taskIds: [],
+      note: "先写下今天的意图",
+      revision: 1,
+      syncState: "synced",
+    };
+    dashboard.dailySummary = {
+      ...dashboard.dailySummary,
+      planned: 0,
+      completed: 0,
+      completionRate: 0,
+      plannedTaskIds: [],
+      completedTaskIds: [],
+    };
+
+    render(
+      <TodayView
+        dashboard={dashboard}
+        busy={false}
+        run={async () => true}
+        onOpenSettings={vi.fn()}
+        onOpenTask={vi.fn()}
+        onStartTask={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "管理任务" }));
+    expect(screen.getByRole("dialog", { name: "管理任务" })).toBeTruthy();
+    expect(screen.getByDisplayValue("先写下今天的意图")).toBeTruthy();
+  });
+
   it("explains a legacy timer conflict and offers an actionable continue button", async () => {
     const user = userEvent.setup();
     const onContinue = vi.fn();
@@ -399,10 +439,18 @@ describe("desktop interaction model", () => {
       workspaceId: "personal",
       hasToken: true,
     });
+    const message = {
+      id: "companion-test-message",
+      source: "random" as const,
+      text: "今天想从哪件小事开始？",
+      createdAt: "2026-07-19T08:00:00.000Z",
+    };
     const testCompanionChat = vi.spyOn(backend, "testCompanionChat").mockResolvedValue({
       generated: true,
-      message: { source: "random", text: "今天想从哪件小事开始？" },
+      message,
     });
+    const publishCompanionTestMessage = vi.spyOn(backend, "publishCompanionTestMessage")
+      .mockRejectedValue(new Error("pet window event unavailable"));
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
@@ -414,7 +462,8 @@ describe("desktop interaction model", () => {
     await user.click(testButton);
 
     await waitFor(() => expect(testCompanionChat).toHaveBeenCalledOnce());
-    expect(screen.getByText("OpenClaw 已生成并投递问候，请查看桌宠窗口")).toBeTruthy();
+    expect(publishCompanionTestMessage).toHaveBeenCalledWith(message);
+    expect(screen.getByText("OpenClaw 已生成问候：“今天想从哪件小事开始？”")).toBeTruthy();
     expect(screen.queryByText("直接调用 OpenClaw 测试，不处理其他待同步修改")).toBeNull();
   });
 

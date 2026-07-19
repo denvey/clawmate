@@ -20,7 +20,7 @@
 - OKR and task domains resolve a workspace-scoped data-source policy at runtime: `local` uses the local Provider, `remote` lets Feishu replace the visible snapshot, and `merge` unions both with Feishu winning duplicate IDs. Switching modes never deletes hidden data.
 - Merge-mode creates default to local storage. Existing entities route updates back to the Provider that owns their ID. Desktop Objective/KR creation and deletion are deliberately local-only; Feishu destructive OKR operations remain outside the automatic Observer path.
 - Feishu task reads can target tasks assigned to the current user or all tasks related to the current user. The Desktop default is `related`, avoiding an empty snapshot when the user created or follows tasks without being an assignee.
-- Feishu task deletion is a direct OpenAPI operation, not an AI action. The Provider accepts it only from an Observer event carrying Desktop's explicit high-risk confirmation, checks the current task revision, and then invokes `task.tasks.delete` through `lark-cli`.
+- Feishu task deletion is a direct OpenAPI operation, not an AI action. The Provider accepts it only from an Observer event carrying Desktop's explicit high-risk confirmation, checks the full millisecond task revision, and then invokes `task.tasks.delete` through `lark-cli`. In merge mode, only an explicit remote not-found result may route deletion to Local; provider failures propagate and keep the event retryable/visible.
 - Objective, KR, projects, tasks, plans, candidates, time and Observer state live under `~/.openclaw/xinmo/workspaces/<workspaceId>/`; memory, mood and delivery state remain under `agents/<agentId>/`. Existing `main` execution files are copied into `workspaces/personal` on first read.
 - Each Agent resolves one configured workspace and cannot select another workspace through a tool or Gateway request parameter. Multiple personal Agents can share `personal`; an external Agent must use a separate workspace.
 - Projects have one primary KR, optional supporting KRs, and an optional managed Feishu task-list binding.
@@ -35,6 +35,8 @@
 - Mood summaries report counts, averages, and simple trends without diagnosis.
 - Observer v2 adds workspace, project, candidate, classification and source fields while accepting v1 devices during migration.
 - Observer writes carry stable `eventId` values. Processed events are bounded, action-specific reconciliation covers interrupted retries, and stale revisions return conflicts.
+- Daily-plan Observer writes use plan `expectedRevision` as their resource-level concurrency guard. Their workspace `baseRevision` remains zero by design so unrelated companion or summary changes do not create false conflicts; resubmitting a conflicted local intent never removes the entity guard.
+- Companion-test messages use a session-derived correlation ID and return the complete post-test Observer snapshot, preventing concurrent scheduled messages from being mistaken for the test and keeping Desktop's next write on the new revision.
 - Desktop temporary task IDs are mapped to Provider IDs while processing an ordered offline batch.
 - Task reconciliation lives in `observer-task-actions.ts`, while device/event validation lives in `observer-validation.ts`, so batch synchronization remains focused on ordering, revisions, and acknowledgements.
 - Daily plans store only task references and revisions; `daily-review.ts` provides one deterministic calculation, and `observer-daily.ts` adapts it to snapshots and plan actions.
@@ -79,7 +81,11 @@ Added nullable task-field clearing, idempotent Observer update/delete actions, t
 
 ### 2026-07-19 - Confirmed Feishu task deletion
 
-Desktop now permanently deletes confirmed Feishu tasks through the Provider and immediately pushes the queued Observer action instead of waiting for the background sync interval.
+Desktop now permanently deletes confirmed Feishu tasks through the Provider and immediately pushes the queued Observer action instead of waiting for the background sync interval. Review hardening preserves millisecond revisions and makes remote lookup failures fail closed instead of acknowledging a local no-op.
+
+### 2026-07-19 - Companion-test and daily-plan consistency
+
+Companion tests now correlate the exact recorded message, return an authoritative snapshot, and run under the authenticated Desktop Agent independently of reminder delivery routing. Daily-plan resubmission retains its entity revision guard so another client's plan cannot be overwritten silently while unrelated workspace changes remain non-blocking.
 
 ### 2026-07-10 - Daily accountability
 

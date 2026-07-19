@@ -23,6 +23,7 @@ Xinmo must remain replaceable at the integration boundary. Feishu can be the cur
 - Improve an unsaved Desktop task draft through the planning Agent's configured OpenClaw text model without exposing model credentials or creating tasks before confirmation.
 - Validate screenshot size, MIME/signature and workspace access, return a bounded activity judgment, and delete Gateway temporary files on every handled path.
 - Deduplicate Observer events and surface revision conflicts without making Desktop authoritative.
+- Keep destructive remote-task writes fail-closed: a transient Feishu lookup failure is never treated as an idempotent successful deletion.
 
 This module does not send chat messages from its background classification worker, own Desktop UI state, store provider access tokens, or diagnose user mood. User-facing morning/check-in/evening Cron delivery remains explicitly configured through the supervision schedule.
 

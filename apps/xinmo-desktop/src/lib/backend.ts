@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type {
   DashboardState,
+  DesktopCompanionMessage,
   DesktopDailyPlan,
   DesktopKeyResult,
   DesktopObjective,
@@ -25,10 +27,7 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 export interface CompanionChatTestResult {
   generated: boolean;
-  message?: {
-    source: string;
-    text: string;
-  };
+  message?: DesktopCompanionMessage;
 }
 
 const mockState: DashboardState = {
@@ -780,6 +779,11 @@ export async function setPetEnabled(enabled: boolean): Promise<void> {
 export async function testCompanionChat(): Promise<CompanionChatTestResult> {
   if (!isTauri) return { generated: false };
   return call<CompanionChatTestResult>("test_companion_chat");
+}
+
+export async function publishCompanionTestMessage(message: DesktopCompanionMessage): Promise<void> {
+  if (!isTauri) return;
+  await emit("companion://test-message", message);
 }
 
 export async function testSupervisionCapture(): Promise<void> {

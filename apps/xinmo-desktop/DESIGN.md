@@ -40,6 +40,9 @@
 - Task-draft improvement reuses that authenticated Gateway connection and OpenClaw's configured planning Agent model. Desktop never stores a second text-model endpoint or credential, and the model response cannot create or update Provider tasks without a subsequent user action.
 - Rendering Settings and vision connection state uses saved token metadata only and never opens Keychain. Every real credential read—automatic sync and screenshot analysis alike—runs on a blocking worker with an eight-second timeout; a stale local-signature authorization therefore cannot occupy the shared async worker or freeze capture state, and screenshot analysis produces an explicit app-only fallback.
 - Gateway sync uses authenticated RPC, ordered outbox batches, `eventId` idempotency, revision conflicts, snapshot replacement, and bounded exponential retry.
+- Daily-plan writes retain the plan's entity `expectedRevision` while deliberately ignoring the global Observer revision, so another client's plan edit conflicts but unrelated companion or summary changes do not block saving. Resubmitting a conflicted plan replaces only the local outbox intent and never removes the entity guard.
+- The companion greeting test uses the authenticated Desktop Agent rather than the independently configurable reminder-delivery Agent. The test message has a session-derived correlation ID, and Desktop applies the complete post-test snapshot before emitting the exact message to the pet window. Legacy plugins fall back to the normal snapshot RPC; lower-revision responses are ignored and task rows with pending/conflicted local actions—including accepted AI candidates—are preserved, so the test cannot roll back a concurrent sync or erase offline work. Changing the Gateway URL or Agent resets the connection-scoped base revision before the new endpoint is synchronized.
+- Task management remains reachable when the task list is empty or contains only cancelled tasks, so a user can still edit the daily-plan note and inspect cleanup state.
 - Provider task-ID acknowledgements atomically remap every local reference, including focus sessions, segments, plans, summaries, activity records, queued events, and persisted Pomodoro state. Snapshot refresh also repairs an already-orphaned active session when exactly one authoritative task has the same title; ambiguous matches remain explicit instead of guessing.
 - App-only activity classification is the default. OpenClaw AI analysis requires an enabled Gateway connection and a separate upload-consent toggle.
 - The Gateway method validates Agent/workspace access, decoded size, MIME type and file signature. Screenshot and task text are untrusted model data, and only a bounded structured result is accepted.
@@ -76,6 +79,10 @@ Protected assets are Gateway credentials, task/activity data, and temporary scre
 The OpenClaw Gateway is the trusted service boundary. Possession of the Gateway bearer credential still grants broad operator authority in OpenClaw; Xinmo narrows its own HTTP route but cannot reduce the authority of a leaked Gateway secret. Native crash recovery can only delete stale images at the next launch, so a hard process or machine failure leaves a short accepted local-disk exposure window.
 
 ## Change History
+
+### 2026-07-19 - Review hardening for destructive writes and companion tests
+
+Restored the entity revision guard for daily-plan updates, applied the authoritative snapshot returned by companion tests, correlated test messages to their exact Agent session, separated the test Agent from reminder delivery routing, and kept task management available for empty lists. Snapshot reconciliation now rejects revision rollback and preserves tasks with local outbox intent; older plugins obtain a normal snapshot after the test. These changes prevent silent cross-client overwrites, erased offline work, post-test revision conflicts, and false-positive pet test results without making unrelated workspace changes block a plan save.
 
 ### 2026-07-17 - Confirmed AI quick capture
 

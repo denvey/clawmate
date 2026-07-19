@@ -796,20 +796,36 @@ function gatewayCommandToken() {
  * `--token`, which overrides gateway.auth.token. Keep all available sources
  * aligned without ever printing the credential.
  */
-function alignGatewaySelfConnection(config) {
+function gatewayRemoteUsesSelfConnection(remote) {
+  const rawUrl = typeof remote.url === "string" ? remote.url.trim() : "";
+  if (!rawUrl) return true;
+  try {
+    const hostname = new URL(rawUrl).hostname.toLowerCase();
+    return hostname === "localhost"
+      || hostname === "::1"
+      || hostname === "[::1]"
+      || hostname === "0.0.0.0"
+      || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
+function alignGatewaySelfConnection(config, commandToken = gatewayCommandToken()) {
   const gateway = toRecord(config.gateway);
   const auth = toRecord(gateway.auth);
   const remote = toRecord(gateway.remote);
   const configuredToken = typeof auth.token === "string" && auth.token.trim() ? auth.token : undefined;
-  const effectiveToken = gatewayCommandToken() || configuredToken;
+  const effectiveToken = commandToken || configuredToken;
   if (!effectiveToken) return false;
 
-  const changed = auth.token !== effectiveToken || remote.token !== effectiveToken;
+  const alignRemoteToken = gatewayRemoteUsesSelfConnection(remote);
+  const changed = auth.token !== effectiveToken || (alignRemoteToken && remote.token !== effectiveToken);
   if (!changed) return false;
   config.gateway = {
     ...gateway,
     auth: { ...auth, token: effectiveToken },
-    remote: { ...remote, token: effectiveToken },
+    remote: alignRemoteToken ? { ...remote, token: effectiveToken } : remote,
   };
   return true;
 }
@@ -2375,6 +2391,8 @@ module.exports = {
     resolveScopeSettings,
     createAliyunCloneVoiceModel,
     pollAliyunCloneVoiceModel,
+    alignGatewaySelfConnection,
+    gatewayRemoteUsesSelfConnection,
     setLang(nextLang) {
       lang = nextLang;
     },

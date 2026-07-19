@@ -28,6 +28,7 @@ import { CompanionStateService, RELATIONSHIP_DIMENSIONS } from "./core/companion
 import { CompanionPresenceService, dailyMood } from "./core/companion-presence";
 import {
   CompanionTestAuthorization,
+  companionTestMessageId,
   companionTestPrompt,
   companionTestSessionKey,
 } from "./core/companion-test";
@@ -1180,8 +1181,8 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         });
       }
       const presence = companionPresenceFor(config, request.agentId);
-      const previousMessageIds = new Set((await presence.listMessages(20)).map((message) => message.id));
       const sessionKey = companionTestSessionKey(request.agentId);
+      const expectedMessageId = companionTestMessageId(sessionKey);
       const authorization = companionTestAuthorizationFor(config);
       const token = await authorization.arm(request.agentId, sessionKey);
       try {
@@ -1199,9 +1200,7 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         });
         await runtime.supervisionSchedules.runCompanionTest(companionTestPrompt(token), sessionKey);
         const message = (await presence.listMessages(20))
-          .slice()
-          .reverse()
-          .find((candidate) => !previousMessageIds.has(candidate.id));
+          .find((candidate) => candidate.id === expectedMessageId);
         if (!message) {
           throw new ClawMateError("OpenClaw 已运行测试，但 Agent 没有记录陪伴消息，请检查模型与工具调用日志", {
             code: "XINMO_COMPANION_TEST_NO_MESSAGE",
@@ -1242,7 +1241,7 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         rootDir,
         runtime,
         // 角色露面上下文（Agent 私有）：关系阶段 + 当日心情。selfie 由对话侧生成，此处暂不下发。
-        companionContext: config.companion.relationshipEnabled
+        companionContext: config.companion.relationshipEnabled || config.companion.presence.enabled
           ? async () => {
               try {
                 const companionState = companionStateFor(config, agentId);
@@ -1749,14 +1748,20 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
             if (params.source !== "random" && params.source !== "break") {
               throw new Error("source 必须是 random 或 break");
             }
-            if (
-              await companionTestAuthorizationFor(config).isTestSession(toolScope.agentId, toolScope.sessionKey)
-              && !await companionTestAuthorizationFor(config).consumeMessagePermit(toolScope.agentId, toolScope.sessionKey)
-            ) {
-              throw new Error("随机问候测试必须先通过一次性测试 gate，且只能记录一条消息");
+            const testAuthorization = companionTestAuthorizationFor(config);
+            const isTestSession = await testAuthorization.isTestSession(toolScope.agentId, toolScope.sessionKey);
+            let messageId = _toolCallId;
+            if (isTestSession) {
+              if (
+                !toolScope.sessionKey
+                || !await testAuthorization.consumeMessagePermit(toolScope.agentId, toolScope.sessionKey)
+              ) {
+                throw new Error("随机问候测试必须先通过一次性测试 gate，且只能记录一条消息");
+              }
+              messageId = companionTestMessageId(toolScope.sessionKey);
             }
             const message = await companionPresenceFor(config, toolScope.agentId).recordMessage({
-              id: _toolCallId,
+              id: messageId,
               source: params.source,
               text: typeof params.content === "string" ? params.content : "",
             });
