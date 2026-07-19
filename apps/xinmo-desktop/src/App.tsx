@@ -10,6 +10,7 @@ import {
   pauseFocusSession,
   resumeFocusSession,
   startFocusSession,
+  syncNow,
 } from "./lib/backend";
 import { taskExternalTarget } from "./lib/external-links";
 import { headerDate } from "./lib/format";
@@ -264,7 +265,11 @@ function MainApp() {
           dashboard={dashboard}
           onClose={() => setEditingTaskId(undefined)}
           onSaved={async () => { setEditingTaskId(undefined); await refresh(); setActionNotice({ message: "任务已保存" }); }}
-          onDeleted={async () => { setEditingTaskId(undefined); await refresh(); setActionNotice({ message: "任务已删除" }); }}
+          onDeleted={async (task) => {
+            setEditingTaskId(undefined);
+            if (task.provider === "feishu") await run(`delete-feishu-task-${task.id}`, syncNow, "飞书任务已删除");
+            else { await refresh(); setActionNotice({ message: "任务已删除" }); }
+          }}
           onOpenExternal={(task) => {
             const target = taskExternalTarget(task);
             if (target) void run(

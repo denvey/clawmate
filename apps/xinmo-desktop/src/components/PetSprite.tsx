@@ -16,22 +16,30 @@ interface PetAnimationDefinition {
   row: number;
   frames: readonly number[];
   frameDurationMs: number;
+  loop: boolean;
 }
 
 export const CODEX_PET_CELL = { width: 192, height: 208, columns: 8, rows: 11 } as const;
 
 export const CODEX_PET_ANIMATIONS: Record<PetAnimation, PetAnimationDefinition> = {
-  neutral: { row: 0, frames: [6], frameDurationMs: 1_000 },
-  idle: { row: 0, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 320 },
-  "running-right": { row: 1, frames: [0, 1, 2, 3, 4, 5, 6, 7], frameDurationMs: 105 },
-  "running-left": { row: 2, frames: [0, 1, 2, 3, 4, 5, 6, 7], frameDurationMs: 105 },
-  waving: { row: 3, frames: [0, 1, 2, 3], frameDurationMs: 190 },
-  jumping: { row: 4, frames: [0, 1, 2, 3, 4], frameDurationMs: 120 },
-  failed: { row: 5, frames: [0, 1, 2, 3, 4, 5, 6, 7], frameDurationMs: 240 },
-  waiting: { row: 6, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 260 },
-  running: { row: 7, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 165 },
-  review: { row: 8, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 210 },
+  neutral: { row: 0, frames: [6], frameDurationMs: 1_000, loop: false },
+  idle: { row: 0, frames: [6, 6, 6, 0, 1, 2, 3, 4, 5, 6, 6, 6], frameDurationMs: 720, loop: true },
+  "running-right": { row: 1, frames: [0, 1, 2, 3, 4, 3, 2, 1], frameDurationMs: 110, loop: true },
+  // The generated left-facing row contains detached shoe fragments. Mirroring
+  // the clean right-facing cycle keeps both directions visually consistent.
+  "running-left": { row: 1, frames: [0, 1, 2, 3, 4, 3, 2, 1], frameDurationMs: 110, loop: true },
+  waving: { row: 3, frames: [0, 1, 2, 3], frameDurationMs: 190, loop: false },
+  jumping: { row: 4, frames: [0, 1, 2, 3, 4], frameDurationMs: 120, loop: false },
+  failed: { row: 5, frames: [0, 1, 2, 3, 4, 5, 6, 7], frameDurationMs: 240, loop: false },
+  waiting: { row: 6, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 260, loop: false },
+  running: { row: 7, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 165, loop: false },
+  review: { row: 8, frames: [0, 1, 2, 3, 4, 5], frameDurationMs: 210, loop: false },
 };
+
+export function petAnimationDurationMs(animation: PetAnimation): number {
+  const definition = CODEX_PET_ANIMATIONS[animation];
+  return definition.frames.length * definition.frameDurationMs;
+}
 
 export interface PetSpriteFrame {
   row: number;
@@ -86,13 +94,25 @@ export function PetSprite({
   const reducedMotion = useReducedMotion();
   const definition = CODEX_PET_ANIMATIONS[animation];
   const [frameIndex, setFrameIndex] = useState(0);
+  const mirrored = lookDirection === undefined && animation === "running-left";
 
-  useEffect(() => setFrameIndex(0), [animation, lookDirection]);
+  useEffect(() => setFrameIndex(0), [animation]);
 
   useEffect(() => {
     if (lookDirection !== undefined || reducedMotion || definition.frames.length <= 1) return;
     const timer = window.setInterval(
-      () => setFrameIndex((current) => (current + 1) % definition.frames.length),
+      () => setFrameIndex((current) => {
+        const next = current + 1;
+        if (next < definition.frames.length) {
+          if (!definition.loop && next === definition.frames.length - 1) {
+            window.clearInterval(timer);
+          }
+          return next;
+        }
+        if (definition.loop) return 0;
+        window.clearInterval(timer);
+        return current;
+      }),
       definition.frameDurationMs,
     );
     return () => window.clearInterval(timer);
@@ -113,7 +133,7 @@ export function PetSprite({
 
   return (
     <div
-      className="pet-sprite"
+      className={`pet-sprite ${mirrored ? "is-mirrored" : ""}`}
       style={style}
       role="img"
       aria-label={label}

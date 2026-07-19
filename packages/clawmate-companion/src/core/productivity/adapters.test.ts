@@ -130,6 +130,41 @@ test("Feishu task provider clears optional task fields explicitly", async () => 
   assert.equal(updated.objectiveId, undefined);
 });
 
+test("Feishu task provider permanently deletes only after explicit confirmation", async () => {
+  const calls: string[][] = [];
+  const runner: JsonCommandRunner = async (_command, args) => {
+    calls.push(args);
+    if (args.slice(0, 3).join(" ") === "task tasks get") {
+      return {
+        task: {
+          guid: "task-guid",
+          summary: "Delete from Feishu",
+          status: "todo",
+          created_at: "1783654800000",
+          updated_at: "1783658400000",
+        },
+      };
+    }
+    if (args.slice(0, 3).join(" ") === "task tasks delete") return {};
+    throw new Error(`Unexpected command: ${args.join(" ")}`);
+  };
+  const provider = new FeishuTaskProvider({ runner });
+
+  await assert.rejects(
+    () => provider.deleteTask("task-guid", 1_783_658_400),
+    /需要用户明确确认/,
+  );
+  assert.equal(calls.length, 0);
+
+  await provider.deleteTask("task-guid", 1_783_658_400, true);
+
+  assert.equal(provider.capabilities.delete, true);
+  assert.deepEqual(calls[1], [
+    "task", "tasks", "delete", "--as", "user",
+    "--task-guid", "task-guid", "--format", "json", "--yes",
+  ]);
+});
+
 test("Feishu OKR provider resolves the current cycle and latest KR progress", async () => {
   const calls: string[][] = [];
   const runner: JsonCommandRunner = async (_command, args) => {

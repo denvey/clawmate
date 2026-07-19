@@ -57,6 +57,8 @@ When a paused focus session and a stale standalone timer belong to the same task
 
 Tasks created without a target path display **AI classifying** and remain immediately executable. A low-confidence result displays **Confirm path**; choosing a KR or project locks the correction against later automatic overwrite. The Goals view can create local Objectives and key results and delete them after their project/task links are removed. Feishu Objectives and key results remain read-only and keep their dedicated external action.
 
+Deleting a Feishu task from Desktop permanently deletes the original Feishu task after an explicit destructive confirmation. Desktop queues a confirmed Observer action and immediately synchronizes it; OpenClaw calls the Feishu Task OpenAPI through `lark-cli` without an AI/model turn. The authenticated Feishu identity must have `task:task:write` or `task:task:delete` scope.
+
 An `aligned` or `uncertain` analysis is recorded without interruption. A `misaligned` result shows a macOS notification and an in-app warning; dismissing it does not pause or end the focus session. Repeated deviation warnings are limited to once every 30 active-focus minutes per session.
 
 For synced Feishu tasks, Objectives, and key results, the external-link button is always visible. When Feishu returned a verified per-entity HTTPS URL, Xinmo opens that exact item. When the API omits a direct URL—currently common for Objectives and key results—Xinmo explains the limitation and opens the safe Feishu Task or OKR home instead of guessing an unsupported URL from an ID.

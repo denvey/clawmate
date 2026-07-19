@@ -22,6 +22,9 @@ const TOKEN_SAVED_SETTING: &str = "sync.token_saved";
 const TOKEN_PREVIEW_SETTING: &str = "sync.token_preview";
 const OBSERVER_PROTOCOL_VERSION: &str = "2";
 const MAX_OUTBOX_BATCH: usize = 100;
+const SYNC_REQUEST_TIMEOUT_SECONDS: u64 = 60;
+const COMPANION_TEST_REQUEST_TIMEOUT_SECONDS: u64 = 120;
+const COMPANION_TEST_GATEWAY_METHOD: &str = "xinmo.companion.test";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -359,6 +362,14 @@ struct GatewayCompanion {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GatewayCompanionChatTestResult {
+    generated: bool,
+    message: Option<GatewayCompanionMessage>,
+    companion: Option<GatewayCompanion>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GatewaySnapshot {
     revision: i64,
     #[serde(default)]
@@ -472,6 +483,18 @@ fn actionable_gateway_error(code: &str, message: &str) -> String {
             "OpenClaw 返回的任务优化格式无效，请重试或直接编辑任务".into(),
         "XINMO_OPENCLAW_TASK_DRAFT_TIMEOUT" =>
             "OpenClaw 任务优化超时，请稍后重试".into(),
+        "XINMO_COMPANION_TEST_IN_PROGRESS" =>
+            "已有一次随机问候测试正在运行，请稍候再试".into(),
+        "XINMO_COMPANION_TEST_DELIVERY_FAILED" =>
+            format!("OpenClaw 已生成问候，但没有成功投递：{message}"),
+        "XINMO_COMPANION_TEST_NO_MESSAGE" =>
+            "OpenClaw Agent 已运行，但没有调用陪伴消息记录工具；请检查 Agent 模型和 ClawMate 工具日志".into(),
+        "XINMO_COMPANION_TEST_UNAVAILABLE" =>
+            "OpenClaw 中的 ClawMate 插件版本过旧，请重新安装插件并重启 Gateway".into(),
+        "XINMO_SCHEDULE_NOT_DEPLOYED" | "XINMO_PRESENCE_DISABLED" =>
+            "请先启用随机问候并确认部署，再点击测试".into(),
+        "INVALID_REQUEST" if message.contains("Unsupported Xinmo observer method") =>
+            "远端 OpenClaw Gateway 仍在运行旧版 ClawMate 插件，不支持随机问候测试；请在 Gateway 所在服务器更新插件并重启 Gateway".into(),
         _ => format!("{code}: {message}"),
     }
 }
@@ -810,6 +833,149 @@ fn requeue_retryable_task_create_conflicts(connection: &mut Connection) -> Resul
     Ok(rows.len())
 }
 
+/// A timer stop is idempotent and represents an explicit user intent. If it
+/// lost a revision race, replay it with the latest snapshot revision and a new
+/// event ID (the Gateway remembers rejected IDs for idempotency).
+fn requeue_retryable_time_stop_conflicts(connection: &mut Connection) -> Result<usize, String> {
+    let base_revision = setting(connection, "sync.base_revision")?
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'time.stop'
+                   AND last_error LIKE 'XINMO_REVISION_CONFLICT:%'
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let mut requeued = 0;
+    for (event_id, raw_payload, created_at) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let valid = payload
+            .get("timeEntryId")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+            && payload
+                .get("stoppedAt")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty());
+        if !valid {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'time.stop', ?2, ?3, 0, NULL, ?4, 'pending')",
+                params![Uuid::new_v4().to_string(), raw_payload, created_at, base_revision],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+        requeued += 1;
+    }
+    if requeued > 0 {
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(requeued)
+}
+
+/// While a stop is pending or conflicted, the user's stop intent wins over a
+/// stale Gateway snapshot so the old timer cannot reappear in the interface.
+pub(crate) fn has_time_stop_intent(
+    connection: &Connection,
+    time_entry_id: &str,
+) -> Result<bool, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT payload FROM outbox
+             WHERE event_type = 'time.stop' AND status IN ('pending', 'conflict')",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let payload = serde_json::from_str::<Value>(&row.map_err(|error| error.to_string())?)
+            .unwrap_or(Value::Null);
+        if payload.get("timeEntryId").and_then(Value::as_str) == Some(time_entry_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A task delete is optimistic: the local row disappears before the Gateway
+/// acknowledges the outbox event. Keep that intent authoritative while a
+/// stale snapshot is in flight so it cannot recreate the deleted task.
+fn task_delete_intent_ids(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT payload FROM outbox
+             WHERE event_type = 'task.delete' AND status IN ('pending', 'conflict')",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    let mut task_ids = HashSet::new();
+    for row in rows {
+        let payload = serde_json::from_str::<Value>(&row.map_err(|error| error.to_string())?)
+            .unwrap_or(Value::Null);
+        if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
+            task_ids.insert(task_id.to_string());
+        }
+    }
+    Ok(task_ids)
+}
+
+/// A saved daily plan is the user's latest explicit selection. Until its
+/// outbox event is acknowledged, a stale Gateway snapshot must not replace it
+/// and make newly selected tasks disappear from Today.
+fn daily_plan_intent_dates(connection: &Connection) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT payload FROM outbox
+             WHERE event_type = 'daily_plan.update' AND status IN ('pending', 'conflict')",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    let mut dates = HashSet::new();
+    for row in rows {
+        let payload = serde_json::from_str::<Value>(&row.map_err(|error| error.to_string())?)
+            .unwrap_or(Value::Null);
+        if let Some(date) = payload.get("date").and_then(Value::as_str) {
+            dates.insert(date.to_string());
+        }
+    }
+    Ok(dates)
+}
+
 fn device_payload(config: &SyncConfig) -> Value {
     let platform = match std::env::consts::OS {
         "macos" => "macos",
@@ -917,6 +1083,68 @@ fn activity_event(event: &OutboxEvent, device_id: &str) -> Option<Value> {
             "note": payload.get("note").cloned().unwrap_or(Value::Null),
         }
     }))
+}
+
+fn supervision_schedule_definition_matches(
+    local: &DesktopSupervisionSchedule,
+    remote: &GatewaySupervisionSchedule,
+) -> bool {
+    local.timezone == remote.timezone
+        && local.agent_id == remote.agent_id
+        && local.channel == remote.delivery.channel
+        && local.to == remote.delivery.to
+        && local.account == remote.delivery.account
+        && local.slots.len() == remote.slots.len()
+        && local.slots.iter().all(|local_slot| {
+            remote.slots.iter().any(|remote_slot| {
+                local_slot.id == remote_slot.id
+                    && local_slot.enabled == remote_slot.enabled
+                    && local_slot.cron == remote_slot.cron
+            })
+        })
+}
+
+fn resolve_applied_supervision_schedule_conflict(
+    connection: &Connection,
+    remote: &GatewaySupervisionSchedule,
+) -> Result<bool, String> {
+    let local_payload = connection
+        .query_row(
+            "SELECT payload FROM supervision_schedules
+             WHERE id = 'default' AND sync_state = 'conflict'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let has_revision_conflict = connection
+        .query_row(
+            "SELECT 1 FROM outbox
+             WHERE event_type = 'supervision_schedule.apply' AND status = 'conflict'
+               AND last_error LIKE 'XINMO_REVISION_CONFLICT:%'
+             LIMIT 1",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .is_some();
+    let matches_remote = local_payload
+        .as_deref()
+        .and_then(|payload| serde_json::from_str::<DesktopSupervisionSchedule>(payload).ok())
+        .is_some_and(|local| supervision_schedule_definition_matches(&local, remote));
+    if !has_revision_conflict || !matches_remote {
+        return Ok(false);
+    }
+    connection
+        .execute(
+            "DELETE FROM outbox
+             WHERE event_type = 'supervision_schedule.apply' AND status = 'conflict'
+               AND last_error LIKE 'XINMO_REVISION_CONFLICT:%'",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 pub(crate) async fn rpc(
@@ -1160,6 +1388,45 @@ fn reconcile_active_focus_task_aliases(
     }])
 }
 
+fn desktop_companion_from_gateway(companion: &GatewayCompanion) -> DesktopCompanion {
+    DesktopCompanion {
+        stage: companion.stage.clone(),
+        willpower_level: companion.willpower_level.clone(),
+        mode: companion.mode.clone(),
+        mood_line: companion.mood_line.clone(),
+        message: companion.message.clone(),
+        messages: companion
+            .messages
+            .iter()
+            .map(|message| DesktopCompanionMessage {
+                id: message.id.clone(),
+                source: message.source.clone(),
+                text: message.text.clone(),
+                created_at: message.created_at.clone(),
+            })
+            .collect(),
+        selfie_path: companion.selfie_path.clone(),
+        overdue_frogs: companion.overdue_frogs,
+    }
+}
+
+fn persist_companion_snapshot(
+    connection: &Connection,
+    companion: &GatewayCompanion,
+) -> Result<(), String> {
+    let payload = serde_json::to_string(&desktop_companion_from_gateway(companion))
+        .map_err(|error| error.to_string())?;
+    connection
+        .execute(
+            "INSERT INTO companion_state (id, payload, updated_at)
+             VALUES ('default', ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+            params![payload, now_iso()],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn apply_snapshot(
     connection: &mut Connection,
     snapshot: &GatewaySnapshot,
@@ -1245,6 +1512,18 @@ fn apply_snapshot(
 
     let aliases = reconcile_active_focus_task_aliases(&transaction, snapshot)?;
 
+    let mut hidden_task_ids = {
+        let mut statement = transaction
+            .prepare("SELECT task_id FROM hidden_tasks")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<HashSet<_>, _>>()
+            .map_err(|error| error.to_string())?
+    };
+    hidden_task_ids.extend(task_delete_intent_ids(&transaction)?);
+
     let conflict_ids = {
         let mut statement = transaction
             .prepare("SELECT id FROM tasks WHERE sync_state = 'conflict'")
@@ -1257,10 +1536,10 @@ fn apply_snapshot(
     };
     let mut server_ids = HashSet::new();
     for task in &snapshot.tasks {
-        server_ids.insert(task.id.clone());
-        if conflict_ids.contains(&task.id) {
+        if hidden_task_ids.contains(&task.id) || conflict_ids.contains(&task.id) {
             continue;
         }
+        server_ids.insert(task.id.clone());
         let provider = task
             .provider_ref
             .as_ref()
@@ -1324,6 +1603,13 @@ fn apply_snapshot(
         .execute("DELETE FROM daily_candidates", [])
         .map_err(|error| error.to_string())?;
     for candidate in &snapshot.daily_candidates {
+        if candidate
+            .task_id
+            .as_ref()
+            .is_some_and(|task_id| hidden_task_ids.contains(task_id))
+        {
+            continue;
+        }
         transaction.execute(
             "INSERT INTO daily_candidates (id, date, kind, status, task_id, proposed_title, objective_id, key_result_id, project_id, reason, score, estimated_pomodoros, generated_by_agent_id, revision, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -1347,6 +1633,9 @@ fn apply_snapshot(
         .execute("DELETE FROM recommendations", [])
         .map_err(|error| error.to_string())?;
     for recommendation in &snapshot.recommendations {
+        if hidden_task_ids.contains(&recommendation.task.id) {
+            continue;
+        }
         transaction.execute(
             "INSERT INTO recommendations (task_id, score, reasons, suggested_pomodoros, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![recommendation.task.id, recommendation.score.total, serde_json::to_string(&recommendation.reasons).unwrap_or_else(|_| "[]".into()), recommendation.suggested_pomodoros, now_iso()],
@@ -1354,7 +1643,17 @@ fn apply_snapshot(
     }
 
     if let Some(summary) = &snapshot.daily_summary {
-        if let Some(plan) = &snapshot.daily_plan {
+        let local_plan_intents = daily_plan_intent_dates(&transaction)?;
+        let snapshot_plan_date = snapshot
+            .daily_plan
+            .as_ref()
+            .map(|plan| plan.date.as_str())
+            .unwrap_or(summary.date.as_str());
+        if local_plan_intents.contains(snapshot_plan_date) {
+            // Keep the local plan until its exact event is acknowledged. The
+            // summary below is safe to cache because dashboard loading derives
+            // planned/completed IDs again from the preserved local plan.
+        } else if let Some(plan) = &snapshot.daily_plan {
             transaction.execute(
                 "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'synced')
@@ -1408,7 +1707,21 @@ fn apply_snapshot(
         .optional()
         .map_err(|error| error.to_string())?
         .unwrap_or(false);
-    if !schedule_conflict {
+    // A request can be applied by the Gateway and still time out before the
+    // desktop receives its acknowledgement. If the authoritative definition
+    // is identical, the revision conflict is only a stale retry and is safe to
+    // converge automatically. Real definition differences remain conflicts.
+    let recovered_applied_schedule = if schedule_conflict {
+        snapshot
+            .supervision_schedule
+            .as_ref()
+            .map(|schedule| resolve_applied_supervision_schedule_conflict(&transaction, schedule))
+            .transpose()?
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if !schedule_conflict || recovered_applied_schedule {
         if let Some(schedule) = &snapshot.supervision_schedule {
             let desktop_schedule = DesktopSupervisionSchedule {
                 revision: schedule.revision,
@@ -1484,35 +1797,7 @@ fn apply_snapshot(
     }
 
     if let Some(companion) = &snapshot.companion {
-        let desktop_companion = DesktopCompanion {
-            stage: companion.stage.clone(),
-            willpower_level: companion.willpower_level.clone(),
-            mode: companion.mode.clone(),
-            mood_line: companion.mood_line.clone(),
-            message: companion.message.clone(),
-            messages: companion
-                .messages
-                .iter()
-                .map(|message| DesktopCompanionMessage {
-                    id: message.id.clone(),
-                    source: message.source.clone(),
-                    text: message.text.clone(),
-                    created_at: message.created_at.clone(),
-                })
-                .collect(),
-            selfie_path: companion.selfie_path.clone(),
-            overdue_frogs: companion.overdue_frogs,
-        };
-        let payload =
-            serde_json::to_string(&desktop_companion).map_err(|error| error.to_string())?;
-        transaction
-            .execute(
-                "INSERT INTO companion_state (id, payload, updated_at)
-                 VALUES ('default', ?1, ?2)
-                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
-                params![payload, now_iso()],
-            )
-            .map_err(|error| error.to_string())?;
+        persist_companion_snapshot(&transaction, companion)?;
     }
 
     let local_active_focus = transaction
@@ -1539,25 +1824,27 @@ fn apply_snapshot(
                 .as_ref()
                 .is_some_and(|(id, _)| id == &entry.id)
     }) {
-        let provider = entry
-            .provider_ref
-            .as_ref()
-            .map(|item| item.provider.as_str())
-            .unwrap_or("gateway");
-        let focus_session_id = local_active_focus
-            .as_ref()
-            .filter(|(id, _)| id == &entry.id)
-            .and_then(|(_, focus_session_id)| focus_session_id.clone());
-        transaction.execute(
-            "INSERT INTO time_entries (id, focus_session_id, task_id, description, project, started_at, stopped_at, duration_seconds, provider, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'synced')
-             ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, description = excluded.description,
-               project = excluded.project, started_at = excluded.started_at, stopped_at = excluded.stopped_at,
-               duration_seconds = excluded.duration_seconds, provider = excluded.provider,
-               focus_session_id = COALESCE(excluded.focus_session_id, time_entries.focus_session_id),
-               sync_state = 'synced'",
-            params![entry.id, focus_session_id, entry.task_id, entry.description, entry.project, entry.started_at, entry.stopped_at, entry.duration_seconds, provider],
-        ).map_err(|error| error.to_string())?;
+        if !has_time_stop_intent(&transaction, &entry.id)? {
+            let provider = entry
+                .provider_ref
+                .as_ref()
+                .map(|item| item.provider.as_str())
+                .unwrap_or("gateway");
+            let focus_session_id = local_active_focus
+                .as_ref()
+                .filter(|(id, _)| id == &entry.id)
+                .and_then(|(_, focus_session_id)| focus_session_id.clone());
+            transaction.execute(
+                "INSERT INTO time_entries (id, focus_session_id, task_id, description, project, started_at, stopped_at, duration_seconds, provider, sync_state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'synced')
+                 ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, description = excluded.description,
+                   project = excluded.project, started_at = excluded.started_at, stopped_at = excluded.stopped_at,
+                   duration_seconds = excluded.duration_seconds, provider = excluded.provider,
+                   focus_session_id = COALESCE(excluded.focus_session_id, time_entries.focus_session_id),
+                   sync_state = 'synced'",
+                params![entry.id, focus_session_id, entry.task_id, entry.description, entry.project, entry.started_at, entry.stopped_at, entry.duration_seconds, provider],
+            ).map_err(|error| error.to_string())?;
+        }
     }
     write_setting(
         &transaction,
@@ -1658,6 +1945,7 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
         let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         let config = read_config(&connection)?;
         requeue_retryable_task_create_conflicts(&mut connection)?;
+        requeue_retryable_time_stop_conflicts(&mut connection)?;
         (
             config,
             load_outbox(&connection)?,
@@ -1682,7 +1970,7 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
     }
     let client = Client::builder()
         .no_proxy()
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(std::time::Duration::from_secs(SYNC_REQUEST_TIMEOUT_SECONDS))
         .build()
         .map_err(|error| error.to_string())?;
     let base_params = json!({ "agentId": config.agent_id, "workspaceId": config.workspace_id, "device": device_payload(&config) });
@@ -1784,6 +2072,70 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompanionChatTestResult {
+    generated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<DesktopCompanionMessage>,
+}
+
+/// Runs one dedicated OpenClaw Agent turn through the plugin's test-only RPC.
+/// It does not enter the outbox or mutate schedule revisions. Only the returned
+/// companion snapshot is cached locally.
+#[tauri::command]
+pub(crate) async fn test_companion_chat(app: AppHandle) -> Result<CompanionChatTestResult, String> {
+    let state = app.state::<AppState>();
+    let config = {
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        let config = read_config(&connection)?;
+        if !config.enabled {
+            return Err("请先连接 OpenClaw Gateway".into());
+        }
+        config
+    };
+    let token = read_token_with_timeout(config.device_id.clone()).await?;
+    {
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        write_token_metadata(&connection, token.as_deref())?;
+    }
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(
+            COMPANION_TEST_REQUEST_TIMEOUT_SECONDS,
+        ))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let payload = rpc(
+        &client,
+        &config,
+        token.as_deref(),
+        COMPANION_TEST_GATEWAY_METHOD,
+        json!({
+            "agentId": config.agent_id,
+            "workspaceId": config.workspace_id,
+            "device": device_payload(&config),
+        }),
+    )
+    .await?;
+    let response: GatewayCompanionChatTestResult = serde_json::from_value(payload)
+        .map_err(|error| format!("OpenClaw 随机问候响应无效: {error}"))?;
+    let message = response.message.map(|message| DesktopCompanionMessage {
+        id: message.id,
+        source: message.source,
+        text: message.text,
+        created_at: message.created_at,
+    });
+    if let Some(companion) = &response.companion {
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        persist_companion_snapshot(&connection, companion)?;
+    }
+    Ok(CompanionChatTestResult {
+        generated: response.generated,
+        message,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn sync_now(app: AppHandle) -> Result<(), String> {
     sync_once(&app, true).await
@@ -1825,12 +2177,30 @@ pub(crate) async fn discard_sync_conflicts(app: AppHandle) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::init_database;
+    use crate::{init_database, load_task};
 
     #[test]
     fn token_preview_exposes_only_a_small_fixed_summary() {
         assert_eq!(token_preview("abcd1234567890wxyz"), "abcd••••••••wxyz");
         assert_eq!(token_preview("short"), "••••••••");
+    }
+
+    #[test]
+    fn companion_test_response_is_independent_from_sync_actions() {
+        assert_eq!(COMPANION_TEST_GATEWAY_METHOD, "xinmo.companion.test");
+        let response: GatewayCompanionChatTestResult = serde_json::from_value(json!({
+            "generated": true,
+            "message": {
+                "id": "message-1",
+                "source": "random",
+                "text": "来看看你。",
+                "createdAt": "2026-07-18T08:00:00.000Z"
+            },
+            "companion": null
+        }))
+        .expect("deserialize companion test response");
+        assert!(response.generated);
+        assert_eq!(response.message.expect("message").id, "message-1");
     }
 
     #[test]
@@ -1950,6 +2320,40 @@ mod tests {
     }
 
     #[test]
+    fn revision_conflicted_time_stops_are_requeued_with_the_latest_revision() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.base_revision", "5433").expect("write revision");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status, last_error)
+                 VALUES ('old-stop', 'time.stop', ?1, '2026-07-17T23:44:55Z', 5136, 'conflict',
+                   'XINMO_REVISION_CONFLICT: 服务端状态已更新，请合并最新快照后重试')",
+                params![json!({
+                    "timeEntryId": "time-legacy",
+                    "stoppedAt": "2026-07-17T23:44:55Z"
+                }).to_string()],
+            )
+            .expect("insert conflicted stop");
+
+        assert_eq!(
+            requeue_retryable_time_stop_conflicts(&mut connection).expect("requeue stop"),
+            1,
+        );
+        let (event_id, base_revision, status): (String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, base_revision, status FROM outbox WHERE event_type = 'time.stop'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("pending stop");
+        assert_ne!(event_id, "old-stop");
+        assert_eq!(base_revision, 5433);
+        assert_eq!(status, "pending");
+        assert!(has_time_stop_intent(&connection, "time-legacy").expect("stop intent"));
+    }
+
+    #[test]
     fn gateway_http_errors_are_actionable_without_echoing_response_bodies() {
         assert_eq!(
             gateway_http_error(StatusCode::UNAUTHORIZED, None),
@@ -1963,6 +2367,13 @@ mod tests {
             "XINMO_OBSERVER_PROTOCOL_MISMATCH: Observer protocol version is not supported".into()
         )
         .contains("重新运行 npx @clawmate/clawmate"));
+        assert_eq!(
+            actionable_gateway_error(
+                "INVALID_REQUEST",
+                "Unsupported Xinmo observer method",
+            ),
+            "远端 OpenClaw Gateway 仍在运行旧版 ClawMate 插件，不支持随机问候测试；请在 Gateway 所在服务器更新插件并重启 Gateway",
+        );
     }
 
     fn snapshot_json() -> Value {
@@ -2242,6 +2653,255 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_does_not_restore_a_timer_with_a_pending_stop_intent() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                 VALUES ('stop-intent', 'time.stop', ?1, '2026-07-18T00:00:00Z', 7, 'pending')",
+                params![json!({
+                    "timeEntryId": "time-legacy",
+                    "stoppedAt": "2026-07-18T00:00:00Z"
+                }).to_string()],
+            )
+            .expect("insert stop intent");
+        let mut value = snapshot_json();
+        value["currentTimeEntry"] = json!({
+            "id": "time-legacy",
+            "taskId": "task-1",
+            "description": "制定OKR并梳理WordRhyme项目",
+            "project": null,
+            "startedAt": "2026-07-17T09:08:56Z",
+            "stoppedAt": null,
+            "durationSeconds": null,
+            "revision": 1,
+            "createdAt": "2026-07-17T09:08:56Z",
+            "updatedAt": "2026-07-17T09:08:56Z",
+            "providerRef": { "provider": "local" }
+        });
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(value).expect("deserialize snapshot");
+
+        apply_snapshot(&mut connection, &snapshot).expect("apply snapshot");
+
+        let active_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM time_entries WHERE stopped_at IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count active timers");
+        assert_eq!(active_count, 0);
+        assert!(has_time_stop_intent(&connection, "time-legacy").expect("stop intent"));
+    }
+
+    #[test]
+    fn snapshot_does_not_restore_a_hidden_remote_task() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute(
+                "INSERT INTO hidden_tasks (task_id, provider, hidden_at)
+                 VALUES ('task-1', 'feishu', ?1)",
+                params![now_iso()],
+            )
+            .expect("hide remote task");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+
+        apply_snapshot(&mut connection, &snapshot).expect("apply snapshot");
+
+        assert!(load_task(&connection, "task-1")
+            .expect("query hidden task")
+            .is_none());
+    }
+
+    #[test]
+    fn snapshot_does_not_restore_a_task_with_a_local_delete_intent() {
+        for status in ["pending", "conflict"] {
+            let mut connection = Connection::open_in_memory().expect("open database");
+            init_database(&connection).expect("initialize database");
+            let snapshot: GatewaySnapshot =
+                serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+            apply_snapshot(&mut connection, &snapshot).expect("apply initial snapshot");
+            assert!(load_task(&connection, "task-1")
+                .expect("query initial task")
+                .is_some());
+            connection
+                .execute(
+                    "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                     VALUES (?1, 'task.delete', ?2, '2026-07-19T00:00:00Z', 7, ?3)",
+                    params![
+                        format!("delete-intent-{status}"),
+                        json!({ "taskId": "task-1", "expectedRevision": 4, "confirmed": true }).to_string(),
+                        status,
+                    ],
+                )
+                .expect("insert task delete intent");
+
+            apply_snapshot(&mut connection, &snapshot).expect("apply stale snapshot");
+
+            assert!(load_task(&connection, "task-1")
+                .expect("query deleted task")
+                .is_none());
+            assert_eq!(
+                connection
+                    .query_row(
+                        "SELECT COUNT(*) FROM recommendations WHERE task_id = 'task-1'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .expect("count deleted task recommendations"),
+                0,
+            );
+        }
+    }
+
+    #[test]
+    fn stale_snapshot_does_not_replace_a_daily_plan_with_local_intent() {
+        for status in ["pending", "conflict"] {
+            let mut connection = Connection::open_in_memory().expect("open database");
+            init_database(&connection).expect("initialize database");
+            let mut value = snapshot_json();
+            let mut second_task = value["tasks"][0].clone();
+            second_task["id"] = json!("task-2");
+            second_task["title"] = json!("完成心魔应用");
+            value["tasks"]
+                .as_array_mut()
+                .expect("snapshot tasks")
+                .push(second_task);
+            let snapshot: GatewaySnapshot =
+                serde_json::from_value(value).expect("deserialize snapshot");
+            apply_snapshot(&mut connection, &snapshot).expect("apply initial snapshot");
+            connection
+                .execute(
+                    "UPDATE daily_plans SET task_ids = '[\"task-1\",\"task-2\"]',
+                       note = '本地刚保存的计划', revision = 3, sync_state = ?1
+                     WHERE date = '2026-07-10'",
+                    params![status],
+                )
+                .expect("save local daily plan");
+            connection
+                .execute(
+                    "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                     VALUES (?1, 'daily_plan.update', ?2, '2026-07-10T10:01:00Z', 0, ?3)",
+                    params![
+                        format!("local-plan-{status}"),
+                        json!({
+                            "date": "2026-07-10",
+                            "taskIds": ["task-1", "task-2"],
+                            "note": "本地刚保存的计划"
+                        })
+                        .to_string(),
+                        status,
+                    ],
+                )
+                .expect("insert local daily plan intent");
+
+            apply_snapshot(&mut connection, &snapshot).expect("apply stale snapshot");
+
+            let (task_ids, note, revision, sync_state): (String, String, i64, String) = connection
+                .query_row(
+                    "SELECT task_ids, note, revision, sync_state FROM daily_plans
+                     WHERE date = '2026-07-10'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("load preserved plan");
+            assert_eq!(task_ids, "[\"task-1\",\"task-2\"]");
+            assert_eq!(note, "本地刚保存的计划");
+            assert_eq!(revision, 3);
+            assert_eq!(sync_state, status);
+        }
+    }
+
+    #[test]
+    fn matching_gateway_schedule_repairs_a_revision_conflict_after_timeout() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+        let remote = snapshot
+            .supervision_schedule
+            .as_ref()
+            .expect("gateway schedule");
+        let local = DesktopSupervisionSchedule {
+            revision: 2,
+            timezone: remote.timezone.clone(),
+            agent_id: remote.agent_id.clone(),
+            channel: remote.delivery.channel.clone(),
+            to: remote.delivery.to.clone(),
+            account: remote.delivery.account.clone(),
+            slots: remote
+                .slots
+                .iter()
+                .map(|slot| DesktopSupervisionScheduleSlot {
+                    id: slot.id.clone(),
+                    enabled: slot.enabled,
+                    cron: slot.cron.clone(),
+                    job_id: None,
+                    status: "not_deployed".into(),
+                    next_run_at: None,
+                    last_run_at: None,
+                    last_error: None,
+                })
+                .collect(),
+            scheduler: DesktopSupervisionScheduler {
+                available: false,
+                enabled: None,
+                next_wake_at: None,
+            },
+            last_applied_at: None,
+            last_refreshed_at: None,
+            last_error: Some("连接 OpenClaw Gateway 超时".into()),
+            sync_state: "conflict".into(),
+        };
+        connection
+            .execute(
+                "INSERT INTO supervision_schedules (id, payload, revision, updated_at, sync_state)
+                 VALUES ('default', ?1, 2, ?2, 'conflict')
+                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, revision = excluded.revision,
+                   updated_at = excluded.updated_at, sync_state = 'conflict'",
+                params![serde_json::to_string(&local).unwrap(), now_iso()],
+            )
+            .expect("insert conflicted schedule");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, status)
+                 VALUES ('schedule-timeout-retry', 'supervision_schedule.apply', '{}', ?1, 1,
+                   'XINMO_REVISION_CONFLICT: 监督日程已更新，请刷新后重试', 'conflict')",
+                params![now_iso()],
+            )
+            .expect("insert schedule conflict");
+
+        apply_snapshot(&mut connection, &snapshot).expect("apply matching snapshot");
+
+        let (payload, sync_state): (String, String) = connection
+            .query_row(
+                "SELECT payload, sync_state FROM supervision_schedules WHERE id = 'default'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("load repaired schedule");
+        let repaired: DesktopSupervisionSchedule =
+            serde_json::from_str(&payload).expect("parse repaired schedule");
+        assert_eq!(sync_state, "synced");
+        assert_eq!(repaired.revision, remote.revision);
+        assert_eq!(repaired.slots[0].job_id.as_deref(), Some("cron-morning"));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_id = 'schedule-timeout-retry'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0,
+        );
+    }
+
+    #[test]
     fn task_create_ack_remaps_focus_and_pending_local_references() {
         let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -2503,7 +3163,7 @@ mod tests {
         let delete = OutboxEvent {
             event_id: "delete-1".into(),
             event_type: "task.delete".into(),
-            payload: json!({ "taskId": "task-1", "expectedRevision": 5 }),
+            payload: json!({ "taskId": "task-1", "expectedRevision": 5, "confirmed": true }),
             created_at: "2026-07-10T10:01:00Z".into(),
             base_revision: 8,
         };

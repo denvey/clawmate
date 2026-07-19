@@ -1,6 +1,6 @@
 {
   "name": "@clawmate/clawmate-companion",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "description": "Xinmo execution companion plugin for OpenClaw, compatible with ClawMate",

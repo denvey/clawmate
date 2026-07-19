@@ -124,6 +124,30 @@ test("observer accepts stale task creates and adds Today captures to the request
   assert.equal((await runtime.dailyPlans.getPlan(date))?.taskIds.includes(created.id), true);
 });
 
+test("observer accepts a stale timer stop so an old timer cannot reappear", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-stale-time-stop-"));
+  const runtime = createProductivityRuntime({ agentId: "stale-time-stop-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "stale-time-stop-agent", rootDir, runtime });
+  await runtime.time.start({ description: "已经结束的旧计时" });
+  const stale = await service.getSnapshot(device);
+
+  await runtime.tasks.createTask({ title: "无关的服务端变化" });
+  const current = await service.getSnapshot(device);
+  assert.notEqual(current.revision, stale.revision);
+
+  const response = await service.pushActions(device, [{
+    eventId: "stale-time-stop",
+    deviceId: device.deviceId,
+    baseRevision: stale.revision,
+    createdAt: new Date().toISOString(),
+    action: { type: "time.stop" },
+  }]);
+
+  assert.equal(response.acknowledgements[0].status, "applied");
+  assert.equal(response.snapshot.currentTimeEntry, null);
+  assert.equal(await runtime.time.getCurrent(), null);
+});
+
 test("observer resolves temporary desktop task ids within an offline batch", async () => {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-alias-"));
   const runtime = createProductivityRuntime({ agentId: "alias-agent", rootDir });
@@ -317,6 +341,7 @@ test("observer updates task details, clears optional fields, and deletes idempot
       type: "task.delete",
       taskId: editedTask.id,
       expectedRevision: editedTask.revision,
+      confirmed: true,
     },
   }]);
   assert.equal(deleted.acknowledgements[0].status, "applied");
@@ -331,6 +356,7 @@ test("observer updates task details, clears optional fields, and deletes idempot
       type: "task.delete",
       taskId: editedTask.id,
       expectedRevision: editedTask.revision,
+      confirmed: true,
     },
   }]);
   assert.equal(replay.acknowledgements[0].status, "duplicate");
@@ -438,6 +464,8 @@ test("observer deploys a confirmed supervision schedule on the Gateway host", as
   } as unknown as SupervisionScheduleService;
   const service = new ObserverSyncService({ agentId: "schedule-agent", rootDir, runtime });
   const initial = await service.getSnapshot(device);
+  await runtime.tasks.createTask({ title: "部署前发生的无关变化" });
+  assert.notEqual((await service.getSnapshot(device)).revision, initial.revision);
   const response = await service.pushActions(device, [{
     eventId: "event-supervision-schedule",
     deviceId: device.deviceId,

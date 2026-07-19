@@ -62,3 +62,5 @@ target/
 
 .claude/
 garden-gpt-image-2/
+tmp/
+output/

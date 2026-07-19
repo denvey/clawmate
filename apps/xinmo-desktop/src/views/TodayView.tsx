@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CalendarCheck, Check, ChevronDown, ChevronRight, Compass, Pause, Play, Plus, RefreshCcw, ShieldCheck, Sparkles, Square } from "lucide-react";
+import { CalendarCheck, Check, ChevronDown, ChevronRight, ListTodo, Pause, Play, Plus, RefreshCcw, ShieldCheck, Sparkles, Square } from "lucide-react";
 import {
   acceptDailyCandidates,
   convertLegacyTimeEntry,
@@ -10,6 +10,7 @@ import {
   improveTaskDraft,
   openExternalUrl,
   refreshDailyCandidates,
+  syncNow,
   toggleTask,
 } from "../lib/backend";
 import { taskExternalTarget } from "../lib/external-links";
@@ -20,10 +21,10 @@ import { useConfirmation } from "../components/Confirmation";
 import { LegacyTimeEntryBanner, isDuplicateLegacyTimer } from "../components/LegacyBanner";
 import { TaskRow } from "../components/TaskRow";
 import { ProgressRing } from "../components/ProgressRing";
-import { ClassificationReview, DailyPlanEditor } from "../components/TaskEditor";
+import { DailyPlanEditor } from "../components/TaskEditor";
 import type { DashboardState, DesktopTask, TaskDraftImprovement } from "../types";
 
-function DailyProgress({ dashboard, onEdit }: { dashboard: DashboardState; onEdit: () => void }) {
+function DailyProgress({ dashboard }: { dashboard: DashboardState }) {
   const summary = dashboard.dailySummary;
   const progress = Math.round(summary.completionRate * 100);
   const remaining = Math.max(0, summary.planned - summary.completed);
@@ -31,7 +32,7 @@ function DailyProgress({ dashboard, onEdit }: { dashboard: DashboardState; onEdi
     ? `${summary.overdue} 项已逾期，先处理最关键的一项`
     : remaining > 0 ? `还差 ${remaining} 项，保持节奏` : "今日计划已完成";
   return (
-    <button className="day-summary" onClick={onEdit} aria-label={`管理今日计划，当前完成 ${progress}%`}>
+    <div className="day-summary" aria-label={`今日计划完成 ${progress}%`}>
       <span className="day-summary__main">
         <strong>今天</strong>
         <span className="day-summary__meter" aria-hidden="true"><i style={{ width: `${progress}%` }} /></span>
@@ -50,7 +51,7 @@ function DailyProgress({ dashboard, onEdit }: { dashboard: DashboardState; onEdi
         {message}
       </span>
       {dashboard.dailyPlan?.note && <span className="day-summary__message">{dashboard.dailyPlan.note}</span>}
-    </button>
+    </div>
   );
 }
 
@@ -71,7 +72,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const [improvingTask, setImprovingTask] = useState(false);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
   const [planEditorOpen, setPlanEditorOpen] = useState(false);
-  const [classificationReviewOpen, setClassificationReviewOpen] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(true);
   const newTaskInputRef = useRef<HTMLInputElement>(null);
   const activeTasks = dashboard.tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const plannedIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
@@ -79,6 +80,11 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const todayTasks = plannedIds.map((id) => dashboard.tasks.find((task) => task.id === id)).filter((task): task is DesktopTask => Boolean(task));
   const activeTodayTasks = todayTasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const endedTasks = todayTasks.filter((task) => task.status === "completed" || task.status === "cancelled");
+  const completedTodayCount = endedTasks.filter((task) => task.status === "completed").length;
+  const cancelledTodayCount = endedTasks.length - completedTodayCount;
+  const previousEndedCount = useRef(endedTasks.length);
+  const unplannedActiveTasks = activeTasks.filter((task) => !plannedIds.includes(task.id));
+  const manageableTaskCount = dashboard.tasks.filter((task) => task.status !== "cancelled").length;
   const recommendation = dashboard.recommendations[0];
   const recommendedTask = activeTasks.find((task) => task.id === recommendation?.taskId);
   const fallbackTask = activeTodayTasks[0] ?? recommendedTask ?? activeTasks[0];
@@ -92,7 +98,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const latestSupervisionResult = focus.id
     ? dashboard.activitySummaries.find((summary) => summary.focusSessionId === focus.id)
     : undefined;
-  const pendingClassificationCount = dashboard.tasks.filter((task) => ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus)).length;
+  const pendingClassificationCount = dashboard.tasks.filter((task) => task.status !== "cancelled" && ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus)).length;
 
   useEffect(() => {
     const availableIds = new Set(dashboard.dailyCandidates.map((candidate) => candidate.id));
@@ -105,6 +111,11 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       return next;
     });
   }, [candidateIdsKey]);
+
+  useEffect(() => {
+    if (endedTasks.length > previousEndedCount.current) setCompletedOpen(true);
+    previousEndedCount.current = endedTasks.length;
+  }, [endedTasks.length]);
 
   const openTaskExternal = (task: DesktopTask) => {
     const target = taskExternalTarget(task);
@@ -213,7 +224,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       )}
 
       <section className={`card focus-card status-${focus.status} ${isBreak ? "is-break" : ""}`} aria-labelledby="focus-heading">
-        <DailyProgress dashboard={dashboard} onEdit={() => setPlanEditorOpen(true)} />
+        <DailyProgress dashboard={dashboard} />
         <div className="focus-status">
           <span id="focus-heading">{isBreak ? (focus.status === "running" ? "休息中" : "准备休息") : focus.status === "running" ? "专注中" : focus.status === "paused" ? "专注已暂停" : "准备专注"}</span>
           <i aria-hidden="true" />
@@ -335,19 +346,40 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
               onToggle={(item) => toggleTaskAction(item, true)}
             />
           ))}
-          {activeTodayTasks.length === 0 && <div className="empty-state"><strong>今天还没有待执行任务</strong><span>从下面的 AI 候选中选择，或打开今日计划添加已有任务。</span></div>}
+          {activeTodayTasks.length === 0 && (
+            <div className="empty-state">
+              <strong>{unplannedActiveTasks.length > 0 ? "今天还没安排任务" : "今天还没有待执行任务"}</strong>
+              <span>{unplannedActiveTasks.length > 0
+                ? `待办池还有 ${unplannedActiveTasks.length} 项未完成任务，可从下方选择加入今天。`
+                : "直接在上方添加任务，保存后会自动加入今天。"}</span>
+            </div>
+          )}
         </div>
         {endedTasks.length > 0 && (
-          <details className="completed-group">
-            <summary>已结束 {endedTasks.length}</summary>
+          <details
+            className="completed-group"
+            open={completedOpen}
+            onToggle={(event) => setCompletedOpen(event.currentTarget.open)}
+          >
+            <summary>
+              今日已完成 {completedTodayCount}
+              {cancelledTodayCount > 0 ? ` · 已取消 ${cancelledTodayCount}` : ""}
+            </summary>
             {endedTasks.map((task) => (
               <TaskRow key={task.id} task={task} active={false} paused={false} planned={dashboard.dailySummary.plannedTaskIds.includes(task.id)} busy={busy} onOpen={onOpenTask} onFocus={focusTaskAction} onOpenExternal={openTaskExternal} onToggle={(item) => toggleTaskAction(item, false)} />
             ))}
           </details>
         )}
-        {pendingClassificationCount > 0 && (
-          <button className="classification-entry" type="button" onClick={() => setClassificationReviewOpen(true)}>
-            <Compass size={16} /><span><strong>{pendingClassificationCount} 项等待确认目标路径</strong><small>任务已经保存，不影响现在开始执行</small></span><ChevronRight size={15} />
+        {manageableTaskCount > 0 && (
+          <button className="task-pool-entry" type="button" onClick={() => setPlanEditorOpen(true)} aria-label="管理任务">
+            <ListTodo size={17} />
+            <span>
+              <strong>管理任务</strong>
+              <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0
+                ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount}`
+                : "调整今日计划、查看历史或清理任务"}</small>
+            </span>
+            <span className="task-pool-entry__action">管理<ChevronRight size={15} /></span>
           </button>
         )}
       </section>
@@ -410,9 +442,14 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       </section>
 
       {planEditorOpen && (
-        <DailyPlanEditor dashboard={dashboard} onClose={() => setPlanEditorOpen(false)} onSaved={async () => { setPlanEditorOpen(false); await run("save-plan", async () => undefined); }} />
+        <DailyPlanEditor
+          dashboard={dashboard}
+          onClose={() => setPlanEditorOpen(false)}
+          onSaved={async () => { setPlanEditorOpen(false); await run("save-task-manager", async () => undefined, "任务设置已保存"); }}
+          onDeleted={async (task) => { await run(`task-manager-deleted-${task.id}`, task.provider === "feishu" ? syncNow : async () => undefined, task.provider === "feishu" ? "飞书任务已删除" : "任务已删除"); }}
+          onStatusChanged={async (task, completed) => { await run(`${completed ? "task-manager-completed" : "task-manager-reopened"}-${task.id}`, async () => undefined, completed ? "任务已完成" : "任务已重开"); }}
+        />
       )}
-      {classificationReviewOpen && <ClassificationReview dashboard={dashboard} onClose={() => setClassificationReviewOpen(false)} onSaved={async () => { setClassificationReviewOpen(false); await run("classification-saved", async () => undefined, "目标路径已确认并锁定"); }} />}
     </>
   );
 }

@@ -457,10 +457,17 @@ export class ObserverSyncService {
         });
         continue;
       }
-      // Creates are append-only and idempotent by event ID. A newer global
-      // snapshot must not strand a locally captured task in a conflict state.
-      const revisionAccepted =
+      // These actions either are idempotent or validate the revision of their
+      // own resource. Unrelated workspace changes must not prevent a timer
+      // from stopping or a supervision schedule from reaching its scheduler.
+      const acceptsStaleWorkspaceRevision =
         event.action.type === "task.create" ||
+        event.action.type === "time.stop" ||
+        event.action.type === "supervision_schedule.apply" ||
+        event.action.type === "supervision_schedule.refresh" ||
+        event.action.type === "supervision_schedule.run";
+      const revisionAccepted =
+        acceptsStaleWorkspaceRevision ||
         event.baseRevision === 0 ||
         event.baseRevision === initialRevision ||
         event.baseRevision === snapshot.revision;

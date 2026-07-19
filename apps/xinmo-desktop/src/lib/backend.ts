@@ -23,6 +23,14 @@ import {
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+export interface CompanionChatTestResult {
+  generated: boolean;
+  message?: {
+    source: string;
+    text: string;
+  };
+}
+
 const mockState: DashboardState = {
   workspaceId: "personal",
   planningAgentId: "main",
@@ -767,6 +775,11 @@ export async function setPetEnabled(enabled: boolean): Promise<void> {
     return;
   }
   await call("set_pet_enabled", { enabled });
+}
+
+export async function testCompanionChat(): Promise<CompanionChatTestResult> {
+  if (!isTauri) return { generated: false };
+  return call<CompanionChatTestResult>("test_companion_chat");
 }
 
 export async function testSupervisionCapture(): Promise<void> {

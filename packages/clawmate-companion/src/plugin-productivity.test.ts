@@ -56,6 +56,7 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
     "xinmo.observer.uploadActivity",
     "xinmo.observer.analyzeScreenshot",
     "xinmo.observer.improveTaskDraft",
+    "xinmo.companion.test",
   ]);
   assert.deepEqual(httpRoutes, ["/api/v1/xinmo/rpc"]);
 
@@ -79,6 +80,14 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
   assert.equal(gatePayload.ok, true);
   assert.equal(gatePayload.allowed, false);
   assert.equal(gatePayload.reason, "disabled");
+
+  const unauthorizedTestGate = await companion!.execute("call-4", {
+    action: "presence_test_gate",
+    testToken: "not-issued-by-the-desktop-test-rpc",
+  });
+  const testGatePayload = JSON.parse(unauthorizedTestGate.content[0].text);
+  assert.equal(testGatePayload.allowed, false);
+  assert.equal(testGatePayload.reason, "invalid_test_authorization");
 });
 
 test("presence gate allows contact when enabled and outside quiet hours", async () => {

@@ -1,22 +1,214 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Compass, ExternalLink, Save, Trash2, X } from "lucide-react";
-import { deleteTask, updateDailyPlan, updateTask } from "../lib/backend";
-import { dateInputToIso, dateInputValue, priorityLabel } from "../lib/format";
+import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Compass, ExternalLink, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { deleteTask, endFocusSession, endLegacyTimeEntry, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
+import { dateInputToIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
 import { useConfirmation } from "./Confirmation";
 import { DatePickerField, NumberStepperField, SelectField } from "./FormControls";
 import type { DashboardState, DesktopTask } from "../types";
 
-export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
+export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStatusChanged }: {
   dashboard: DashboardState;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onDeleted: (task: DesktopTask) => Promise<void>;
+  onStatusChanged: (task: DesktopTask, completed: boolean) => Promise<void>;
 }) {
+  const confirm = useConfirmation();
   const initialTaskIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
   const [selectedTaskIds, setSelectedTaskIds] = useState(() => new Set(initialTaskIds));
+  const [paths, setPaths] = useState<Record<string, string>>(() => Object.fromEntries(dashboard.tasks.map((task) => [
+    task.id,
+    task.projectId ? `project:${task.projectId}` : task.keyResultId ? `kr:${task.keyResultId}` : "",
+  ])));
   const [note, setNote] = useState(dashboard.dailyPlan?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const availableTasks = dashboard.tasks.filter((task) => task.status !== "cancelled");
+  const [removedTaskIds, setRemovedTaskIds] = useState<Set<string>>(() => new Set());
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, DesktopTask["status"]>>({});
+  const availableTasks = dashboard.tasks
+    .filter((task) => task.status !== "cancelled" && !removedTaskIds.has(task.id))
+    .map((task) => statusOverrides[task.id] ? { ...task, status: statusOverrides[task.id] } : task);
+  const activeTasks = availableTasks.filter((task) => task.status !== "completed");
+  const completedPlanTasks = availableTasks.filter((task) => task.status === "completed" && initialTaskIds.includes(task.id));
+  const historicalCompletedTasks = availableTasks.filter((task) => task.status === "completed" && !initialTaskIds.includes(task.id));
+  const selectedActiveCount = activeTasks.filter((task) => selectedTaskIds.has(task.id)).length;
+  const allActiveSelected = activeTasks.length > 0 && selectedActiveCount === activeTasks.length;
+  const pendingClassification = (task: DesktopTask) => ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus);
+  const currentPath = (task: DesktopTask) => task.projectId ? `project:${task.projectId}` : task.keyResultId ? `kr:${task.keyResultId}` : "";
+
+  const toggleAllActive = () => {
+    setSelectedTaskIds((current) => {
+      const next = new Set(current);
+      for (const task of activeTasks) {
+        if (allActiveSelected) next.delete(task.id);
+        else next.add(task.id);
+      }
+      return next;
+    });
+  };
+
+  const taskOption = (task: DesktopTask, plannable = true) => {
+    const selected = selectedTaskIds.has(task.id);
+    const completed = task.status === "completed";
+    const conflict = task.syncState === "conflict";
+    const status = completed ? "已完成" : task.status === "in_progress" ? "进行中" : "待办";
+    const provider = task.provider === "feishu" ? "飞书" : task.provider === "local" ? "本地" : task.provider;
+    const tierMark = taskTierMark(task.tier);
+    const inputId = `plan-task-${task.id}`;
+    return (
+      <div key={task.id} className={`plan-task-option ${selected ? "is-selected" : ""} ${completed ? "is-completed" : ""}`}>
+        <span className="plan-task-check-slot">
+          {plannable ? (
+            <input
+              id={inputId}
+              type="checkbox"
+              checked={selected}
+              disabled={busy}
+              aria-label={`${selected ? "从今日移除" : "加入今日"} ${task.title}`}
+              onChange={(event) => {
+                setSelectedTaskIds((current) => {
+                  const next = new Set(current);
+                  if (event.target.checked) next.add(task.id);
+                  else next.delete(task.id);
+                  return next;
+                });
+              }}
+            />
+          ) : <Check size={15} aria-hidden="true" />}
+        </span>
+        <div className="plan-task-option__main">
+          {plannable
+            ? <label className="plan-task-title" htmlFor={inputId} title={task.title}>
+                {tierMark && <span className="task-tier-mark" aria-hidden="true">{tierMark}</span>}
+                {task.title}
+              </label>
+            : <strong title={task.title}>
+                {tierMark && <span className="task-tier-mark" aria-hidden="true">{tierMark}</span>}
+                {task.title}
+              </strong>}
+          <small><span className={`task-status-copy status-${task.status}`}>{status}</span> · {priorityLabel(task.priority)} · {provider}</small>
+          {pendingClassification(task) && (
+            conflict
+              ? <small className="plan-task-conflict"><AlertTriangle size={12} />同步冲突，目标归属暂不可修改；仍可删除任务</small>
+              : <div className="path-select plan-task-path">
+                <select
+                  value={paths[task.id] ?? ""}
+                  disabled={busy}
+                  aria-label={`目标归属 ${task.title}`}
+                  onChange={(event) => setPaths((current) => ({ ...current, [task.id]: event.target.value }))}
+                >
+                  <option value="">目标归属：暂不确认</option>
+                  <optgroup label="项目">
+                    {dashboard.projects.map((project) => <option key={project.id} value={`project:${project.id}`}>{project.title}</option>)}
+                  </optgroup>
+                  <optgroup label="KR 下独立行动">
+                    {dashboard.goals.flatMap((goal) => goal.keyResults.map((kr) => <option key={kr.id} value={`kr:${kr.id}`}>{goal.title} / {kr.title}</option>))}
+                  </optgroup>
+                </select>
+                <ChevronDown size={14} aria-hidden="true" />
+              </div>
+          )}
+        </div>
+        <div className="plan-task-option__actions">
+          <span className={`plan-task-state ${completed ? "is-completed" : selected ? "is-selected" : ""}`} aria-hidden="true">
+            {completed && <Check size={13} />}
+            {completed ? "已完成" : selected ? "已加入今日" : "未加入"}
+          </span>
+          <button
+            type="button"
+            className={`plan-task-status-action ${completed ? "is-completed" : ""}`}
+            onClick={() => changeTaskStatus(task, !completed)}
+            disabled={busy}
+            aria-label={`${completed ? "重新打开任务" : "标记任务已完成"} ${task.title}`}
+            title={completed ? "重新打开任务" : "标记任务已完成"}
+          >
+            {completed ? <RotateCcw size={15} /> : <CircleCheck size={15} />}
+          </button>
+          <button
+            type="button"
+            className="plan-task-delete"
+            onClick={() => remove(task)}
+            disabled={busy}
+            aria-label={`${task.provider === "feishu" ? "删除飞书任务" : "删除任务"} ${task.title}`}
+            title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const applyTaskStatus = async (task: DesktopTask, completed: boolean) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const completingActiveFocus = completed
+        && dashboard.focusSession.taskId === task.id
+        && dashboard.focusSession.status !== "idle";
+      if (completingActiveFocus) await endFocusSession("completed");
+      await toggleTask(task.id, completed);
+      setStatusOverrides((current) => ({ ...current, [task.id]: completed ? "completed" : "todo" }));
+      await onStatusChanged(task, completed);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeTaskStatus = (task: DesktopTask, completed: boolean) => {
+    const completingActiveFocus = completed
+      && dashboard.focusSession.taskId === task.id
+      && dashboard.focusSession.status !== "idle";
+    if (completingActiveFocus) {
+      confirm({
+        title: "完成任务并结束专注？",
+        message: "已经记录的专注时间会保存，监督也会随本轮结束。",
+        confirmLabel: "完成并结束",
+        action: () => applyTaskStatus(task, completed),
+      });
+      return;
+    }
+    void applyTaskStatus(task, completed);
+  };
+
+  const remove = (task: DesktopTask) => {
+    const deletesFeishuTask = task.provider === "feishu";
+    const stopsFocus = dashboard.focusSession.taskId === task.id && dashboard.focusSession.status !== "idle";
+    const stopsLegacyTimer = dashboard.legacyTimeEntry?.taskId === task.id;
+    const timerNote = stopsFocus || stopsLegacyTimer
+      ? " 当前任务正在计时；删除前会先结束计时，已经记录的时间会保留。"
+      : "";
+    confirm({
+      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesFeishuTask
+        ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。${timerNote}`
+        : `“${task.title}”将从心魔任务列表中删除。${timerNote}`,
+      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
+      destructive: true,
+      action: async () => {
+        setBusy(true);
+        setError(undefined);
+        try {
+          if (stopsFocus) await endFocusSession("cancelled");
+          if (stopsLegacyTimer) await endLegacyTimeEntry();
+          await deleteTask(task.id);
+          setRemovedTaskIds((current) => new Set(current).add(task.id));
+          setSelectedTaskIds((current) => {
+            const next = new Set(current);
+            next.delete(task.id);
+            return next;
+          });
+          await onDeleted(task);
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -31,6 +223,25 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
     setBusy(true);
     setError(undefined);
     try {
+      const pathUpdates = availableTasks.filter((task) => pendingClassification(task)
+        && Boolean(paths[task.id])
+        && paths[task.id] !== currentPath(task));
+      for (const task of pathUpdates) {
+        const [kind, id] = paths[task.id].split(":", 2);
+        const project = kind === "project" ? dashboard.projects.find((item) => item.id === id) : undefined;
+        const keyResultId = project?.primaryKeyResultId ?? (kind === "kr" ? id : undefined);
+        const keyResult = dashboard.goals.flatMap((goal) => goal.keyResults).find((item) => item.id === keyResultId);
+        await updateTask(task.id, {
+          title: task.title,
+          description: task.description,
+          priority: task.priority,
+          dueAt: task.dueAt,
+          estimatedPomodoros: task.estimatedPomodoros,
+          objectiveId: keyResult?.objectiveId,
+          keyResultId,
+          projectId: project?.id,
+        });
+      }
       const orderedTaskIds = availableTasks
         .filter((task) => selectedTaskIds.has(task.id))
         .map((task) => task.id);
@@ -48,48 +259,63 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
       <section className="task-editor daily-plan-editor" role="dialog" aria-modal="true" aria-labelledby="daily-plan-title">
         <header className="task-editor__header">
           <div>
-            <span className="section-kicker">每日监督</span>
-            <h2 id="daily-plan-title">管理今日计划</h2>
+            <span className="section-kicker">任务与执行</span>
+            <h2 id="daily-plan-title">管理任务</h2>
           </div>
-          <button className="icon-button" onClick={onClose} disabled={busy} aria-label="关闭今日计划" title="关闭">
+          <button className="icon-button" onClick={onClose} disabled={busy} aria-label="关闭任务管理" title="关闭">
             <X size={18} />
           </button>
         </header>
-        <form onSubmit={save}>
-          <div className="plan-task-list" aria-label="选择今日任务">
-            {availableTasks.map((task) => (
-              <label key={task.id} className="plan-task-option">
-                <input
-                  type="checkbox"
-                  checked={selectedTaskIds.has(task.id)}
-                  onChange={(event) => {
-                    setSelectedTaskIds((current) => {
-                      const next = new Set(current);
-                      if (event.target.checked) next.add(task.id);
-                      else next.delete(task.id);
-                      return next;
-                    });
-                  }}
-                />
-                <span>
-                  <strong>{task.title}</strong>
-                  <small>{priorityLabel(task.priority)} · {task.provider}</small>
-                </span>
-                {task.status === "completed" && <Check size={15} />}
-              </label>
-            ))}
-            {availableTasks.length === 0 && <div className="empty-state">当前没有可加入计划的任务。</div>}
-          </div>
+        <form onSubmit={save} aria-describedby="daily-plan-help">
+          <p className="daily-plan-help" id="daily-plan-help">
+            <CalendarCheck size={16} aria-hidden="true" />
+            <span><strong>在一处处理任务</strong><small>勾选加入今天；完成、目标归属和删除都在对应任务行内处理。</small></span>
+          </p>
+          <section className="plan-task-panel" aria-labelledby="active-task-pool-title">
+            <header className="plan-task-panel__header">
+              <span><strong id="active-task-pool-title">未完成任务</strong><small>待办池 {activeTasks.length} 项 · 今日已选 {selectedActiveCount} 项</small></span>
+              {activeTasks.length > 0 && (
+                <button type="button" className="plan-task-bulk" onClick={toggleAllActive} disabled={busy}>
+                  {allActiveSelected ? "清空未完成" : "全部加入"}
+                </button>
+              )}
+            </header>
+            <div className="plan-task-list" aria-label="未完成任务待办池">
+              {activeTasks.map((task) => taskOption(task))}
+              {activeTasks.length === 0 && <div className="empty-state compact">待办池为空，可回到今日页添加任务。</div>}
+            </div>
+          </section>
+          {completedPlanTasks.length > 0 && (
+            <section className="plan-task-panel completed-plan-panel" aria-labelledby="completed-today-title">
+              <header className="plan-task-panel__header">
+                <span><strong id="completed-today-title">今日已完成</strong><small>保留后计入今日完成进度</small></span>
+              </header>
+              <div className="plan-task-list" aria-label="今日已完成任务">
+                {completedPlanTasks.map((task) => taskOption(task))}
+              </div>
+            </section>
+          )}
+          {historicalCompletedTasks.length > 0 && (
+            <details className="plan-history">
+              <summary>
+                <span><strong>历史已完成</strong><small>{historicalCompletedTasks.length} 项，可查看归属或清理</small></span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </summary>
+              <div className="plan-task-list" aria-label="历史已完成任务">
+                {historicalCompletedTasks.map((task) => taskOption(task, false))}
+              </div>
+            </details>
+          )}
           <label className="editor-field">
             <span>今日备注</span>
             <textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={1000} />
           </label>
           {error && <div className="editor-error" role="alert">{error}</div>}
           <footer className="task-editor__actions">
-            <span className="selected-count">已选择 {selectedTaskIds.size} 项</span>
+            <span className="selected-count" aria-live="polite">今日计划已选 {selectedTaskIds.size} 项</span>
             <button type="submit" className="save-task" disabled={busy}>
               <Save size={16} />
-              <span>{busy ? "保存中" : "保存计划"}</span>
+              <span>{busy ? "保存中" : "保存更改"}</span>
             </button>
           </footer>
         </form>
@@ -98,11 +324,13 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved }: {
   );
 }
 
-export function ClassificationReview({ dashboard, onClose, onSaved }: {
+export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }: {
   dashboard: DashboardState;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onDeleted: (task: DesktopTask) => Promise<void>;
 }) {
+  const confirm = useConfirmation();
   const pending = dashboard.tasks.filter((task) => ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus));
   const [paths, setPaths] = useState<Record<string, string>>(() => Object.fromEntries(pending.map((task) => [task.id, task.projectId ? `project:${task.projectId}` : task.keyResultId ? `kr:${task.keyResultId}` : ""])));
   const [busy, setBusy] = useState(false);
@@ -157,6 +385,29 @@ export function ClassificationReview({ dashboard, onClose, onSaved }: {
   };
 
   const isConflict = (task: DesktopTask) => task.syncState === "conflict";
+  const remove = (task: DesktopTask) => {
+    const deletesFeishuTask = task.provider === "feishu";
+    confirm({
+      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesFeishuTask
+        ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。`
+        : `“${task.title}”将从心魔任务列表中删除。`,
+      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
+      destructive: true,
+      action: async () => {
+        setBusy(true);
+        setError(undefined);
+        try {
+          await deleteTask(task.id);
+          await onDeleted(task);
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  };
 
   return <div className="task-editor-backdrop">
     <section className="task-editor classification-review" role="dialog" aria-modal="true" aria-labelledby="classification-review-title">
@@ -177,21 +428,26 @@ export function ClassificationReview({ dashboard, onClose, onSaved }: {
                     ? <small className="classification-row__conflict"><AlertTriangle size={12} />同步冲突，请先在设置中采用服务端状态</small>
                     : <small>{task.classificationReason ?? "AI 尚未给出可靠路径"}</small>}
                 </div>
-                <div className="path-select">
-                  <select
-                    value={paths[task.id] ?? ""}
-                    disabled={conflict}
-                    onChange={(event) => setPaths((current) => ({ ...current, [task.id]: event.target.value }))}
-                  >
-                    <option value="">暂不确认</option>
-                    <optgroup label="项目">
-                      {dashboard.projects.map((project) => <option key={project.id} value={`project:${project.id}`}>{project.title}</option>)}
-                    </optgroup>
-                    <optgroup label="KR 下独立行动">
-                      {dashboard.goals.flatMap((goal) => goal.keyResults.map((kr) => <option key={kr.id} value={`kr:${kr.id}`}>{goal.title} / {kr.title}</option>))}
-                    </optgroup>
-                  </select>
-                  <ChevronDown size={15} aria-hidden="true" />
+                <div className="classification-row__actions">
+                  <div className="path-select">
+                    <select
+                      value={paths[task.id] ?? ""}
+                      disabled={conflict || busy}
+                      onChange={(event) => setPaths((current) => ({ ...current, [task.id]: event.target.value }))}
+                    >
+                      <option value="">暂不确认</option>
+                      <optgroup label="项目">
+                        {dashboard.projects.map((project) => <option key={project.id} value={`project:${project.id}`}>{project.title}</option>)}
+                      </optgroup>
+                      <optgroup label="KR 下独立行动">
+                        {dashboard.goals.flatMap((goal) => goal.keyResults.map((kr) => <option key={kr.id} value={`kr:${kr.id}`}>{goal.title} / {kr.title}</option>))}
+                      </optgroup>
+                    </select>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </div>
+                  <button type="button" className="icon-button delete-task classification-row__delete" onClick={() => remove(task)} disabled={busy} aria-label={`${task.provider === "feishu" ? "删除飞书任务" : "删除任务"} ${task.title}`} title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}>
+                    <Trash2 size={16} />
+                  </button>
                 </div>
               </div>
             );
@@ -216,7 +472,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
   dashboard: DashboardState;
   onClose: () => void;
   onSaved: (task: DesktopTask) => Promise<void>;
-  onDeleted: (taskId: string) => Promise<void>;
+  onDeleted: (task: DesktopTask) => Promise<void>;
   onOpenExternal: (task: DesktopTask) => void;
 }) {
   const confirm = useConfirmation();
@@ -267,17 +523,20 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
   };
 
   const remove = () => {
+    const deletesFeishuTask = task.provider === "feishu";
     confirm({
-      title: "删除任务？",
-      message: `“${task.title}”将从心魔任务列表中删除。`,
-      confirmLabel: "删除任务",
+      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesFeishuTask
+        ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。`
+        : `“${task.title}”将从心魔任务列表中删除。`,
+      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
       destructive: true,
       action: async () => {
         setBusy(true);
         setError(undefined);
         try {
           await deleteTask(task.id);
-          await onDeleted(task.id);
+          await onDeleted(task);
         } catch (reason) {
           setError(reason instanceof Error ? reason.message : String(reason));
         } finally {
@@ -376,7 +635,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
           </div>
           {error && <div className="editor-error" role="alert">{error}</div>}
           <footer className="task-editor__actions">
-            <button type="button" className="icon-button delete-task" onClick={remove} disabled={busy} aria-label="删除任务" title="删除任务">
+            <button type="button" className="icon-button delete-task" onClick={remove} disabled={busy} aria-label={task.provider === "feishu" ? "删除飞书任务" : "删除任务"} title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}>
               <Trash2 size={17} />
             </button>
             <button type="submit" className="save-task" disabled={busy || !title.trim()}>

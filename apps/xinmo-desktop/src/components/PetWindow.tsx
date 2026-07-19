@@ -7,9 +7,65 @@ import { Flame, Heart, Sparkles } from "lucide-react";
 import { getDashboardState, isTauri } from "../lib/backend";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
 import type { DashboardState, DesktopCompanion, FocusSessionState } from "../types";
-import { PetSprite, pointerToLookDirection, type PetAnimation } from "./PetSprite";
+import { PetNotificationSprite, useReducedMotion, type PetNotificationAction } from "./PetNotificationSprite";
+import { petAnimationDurationMs, PetSprite, pointerToLookDirection, type PetAnimation } from "./PetSprite";
 
 export const DEFAULT_PET_SPRITE_SHEET = "/pets/yunji-campus-realistic/spritesheet.webp";
+
+export type { PetNotificationAction } from "./PetNotificationSprite";
+
+export const DEFAULT_PET_NOTIFICATION_CLOSEUPS: Record<PetNotificationAction, string> = {
+  attention: "/pets/yunji-campus-realistic/closeup-sheets/attention.webp",
+  remind: "/pets/yunji-campus-realistic/closeup-sheets/remind.webp",
+  encourage: "/pets/yunji-campus-realistic/closeup-sheets/encourage.webp",
+  wave: "/pets/yunji-campus-realistic/closeup-sheets/wave.webp",
+};
+
+export interface PetNotificationMotionAsset {
+  src: string;
+  posterSrc: string;
+  entryDurationMs?: number;
+  idleSrc?: string;
+  exitSrc?: string;
+  exitDurationMs?: number;
+}
+
+export const PET_NOTIFICATION_EXIT_DURATION_MS = 4_050;
+
+export const DEFAULT_PET_NOTIFICATION_MOTION: Partial<Record<PetNotificationAction, PetNotificationMotionAsset>> = {
+  attention: {
+    src: "/pets/yunji-campus-realistic/motion/attention-live-24fps.webp",
+    posterSrc: "/pets/yunji-campus-realistic/motion/attention-live-poster.webp",
+    entryDurationMs: 4_050,
+    idleSrc: "/pets/yunji-campus-realistic/motion/idle-live-24fps.webp",
+    exitSrc: "/pets/yunji-campus-realistic/motion/exit-live-24fps.webp",
+    exitDurationMs: PET_NOTIFICATION_EXIT_DURATION_MS,
+  },
+  remind: {
+    src: "/pets/yunji-campus-realistic/motion/remind-live-24fps.webp",
+    posterSrc: "/pets/yunji-campus-realistic/motion/remind-live-poster.webp",
+    entryDurationMs: 5_050,
+    idleSrc: "/pets/yunji-campus-realistic/motion/idle-live-24fps.webp",
+    exitSrc: "/pets/yunji-campus-realistic/motion/exit-live-24fps.webp",
+    exitDurationMs: PET_NOTIFICATION_EXIT_DURATION_MS,
+  },
+  encourage: {
+    src: "/pets/yunji-campus-realistic/motion/encourage-live-24fps.webp",
+    posterSrc: "/pets/yunji-campus-realistic/motion/encourage-live-poster.webp",
+    entryDurationMs: 5_050,
+    idleSrc: "/pets/yunji-campus-realistic/motion/idle-live-24fps.webp",
+    exitSrc: "/pets/yunji-campus-realistic/motion/exit-live-24fps.webp",
+    exitDurationMs: PET_NOTIFICATION_EXIT_DURATION_MS,
+  },
+  wave: {
+    src: "/pets/yunji-campus-realistic/motion/break-live-24fps.webp",
+    posterSrc: "/pets/yunji-campus-realistic/motion/break-live-poster.webp",
+    entryDurationMs: 5_050,
+    idleSrc: "/pets/yunji-campus-realistic/motion/idle-live-24fps.webp",
+    exitSrc: "/pets/yunji-campus-realistic/motion/exit-live-24fps.webp",
+    exitDurationMs: PET_NOTIFICATION_EXIT_DURATION_MS,
+  },
+};
 
 type DragAnimation = Extract<PetAnimation, "running-right" | "running-left">;
 
@@ -26,9 +82,15 @@ export interface PetDialogMessage {
 }
 
 const DRAG_ANIMATION_SETTLE_MS = 180;
-const PET_WINDOW_WIDTH = 176;
-const PET_WINDOW_COLLAPSED_HEIGHT = 220;
-const PET_WINDOW_EXPANDED_HEIGHT = 300;
+export const DRAG_MOVE_EVENT_GRACE_MS = 250;
+const DRAG_GESTURE_IDLE_TIMEOUT_MS = 1_200;
+export type PetWindowViewportMode = "compact" | "dialog" | "notification";
+
+const PET_WINDOW_SIZES: Record<PetWindowViewportMode, { width: number; height: number }> = {
+  compact: { width: 176, height: 220 },
+  dialog: { width: 176, height: 300 },
+  notification: { width: 220, height: 400 },
+};
 const MAX_EVENT_MESSAGES = 8;
 const DISMISSED_MESSAGE_STORAGE_KEY = "xinmo.pet.dismissed-message-ids";
 
@@ -55,6 +117,42 @@ export function appendPetDialogMessage(
   return [message, ...current].slice(0, MAX_EVENT_MESSAGES);
 }
 
+export function notificationActionForMessage(
+  message?: Pick<PetDialogMessage, "source" | "dismissible">,
+): PetNotificationAction | undefined {
+  if (!message?.dismissible) return undefined;
+  if (message.source === "supervision") return "remind";
+  if (message.source === "pomodoro") return "encourage";
+  if (message.source === "break") return "wave";
+  return "attention";
+}
+
+export interface PomodoroCompletionCue {
+  source: Extract<PetDialogSource, "pomodoro" | "break">;
+  label: string;
+  text: string;
+  animation: Extract<PetAnimation, "jumping" | "waving">;
+}
+
+export function pomodoroCompletionCue(
+  finishedPhase: FocusSessionState["phase"],
+): PomodoroCompletionCue {
+  if (finishedPhase === "focus") {
+    return {
+      source: "pomodoro",
+      label: "专注完成",
+      text: "做得很好，这一轮专注稳稳完成了。先放松一下吧。",
+      animation: "jumping",
+    };
+  }
+  return {
+    source: "break",
+    label: "休息完成",
+    text: "休息好了，状态收回来。开始下一轮专注吧。",
+    animation: "waving",
+  };
+}
+
 function dismissedRemoteMessageIds(): Set<string> {
   if (typeof localStorage === "undefined") return new Set();
   try {
@@ -72,14 +170,12 @@ function rememberDismissedRemoteMessage(id: string): void {
 }
 
 export function companionAnimation(
-  companion: DesktopCompanion,
+  _companion: DesktopCompanion,
   focusSession?: FocusSessionState,
 ): PetAnimation {
   if (focusSession?.status === "running" && focusSession.phase === "focus") return "running";
   if (focusSession?.status === "paused") return "waiting";
   if (focusSession?.status === "running") return "idle";
-  if (companion.mode === "push") return "waiting";
-  if (companion.mode === "care") return "waving";
   return "idle";
 }
 
@@ -101,6 +197,14 @@ export function dragAnimationForWindowMove(
   return dragAnimationForHorizontalDelta(deltaX, previous);
 }
 
+export function dragMoveEventBelongsToGesture(
+  dragging: boolean,
+  graceUntil: number,
+  now: number,
+): boolean {
+  return dragging || now <= graceUntil;
+}
+
 export function bottomAnchoredWindowY(
   currentY: number,
   currentHeight: number,
@@ -109,7 +213,19 @@ export function bottomAnchoredWindowY(
   return currentY + currentHeight - targetHeight;
 }
 
-async function resizePetWindowForDialog(expanded: boolean): Promise<void> {
+export function rightAnchoredWindowX(
+  currentX: number,
+  currentWidth: number,
+  targetWidth: number,
+): number {
+  return currentX + currentWidth - targetWidth;
+}
+
+export function petWindowSizeForMode(mode: PetWindowViewportMode): { width: number; height: number } {
+  return { ...PET_WINDOW_SIZES[mode] };
+}
+
+async function resizePetWindowForMode(mode: PetWindowViewportMode): Promise<void> {
   if (!isTauri) return;
   const petWindow = getCurrentWindow();
   const [position, size, scaleFactor] = await Promise.all([
@@ -117,16 +233,18 @@ async function resizePetWindowForDialog(expanded: boolean): Promise<void> {
     petWindow.outerSize(),
     petWindow.scaleFactor(),
   ]);
-  const targetLogicalHeight = expanded ? PET_WINDOW_EXPANDED_HEIGHT : PET_WINDOW_COLLAPSED_HEIGHT;
-  const targetPhysicalHeight = Math.round(targetLogicalHeight * scaleFactor);
-  if (size.height === targetPhysicalHeight) return;
+  const targetLogicalSize = petWindowSizeForMode(mode);
+  const targetPhysicalWidth = Math.round(targetLogicalSize.width * scaleFactor);
+  const targetPhysicalHeight = Math.round(targetLogicalSize.height * scaleFactor);
+  if (size.width === targetPhysicalWidth && size.height === targetPhysicalHeight) return;
 
   const targetPosition = new PhysicalPosition(
-    position.x,
+    rightAnchoredWindowX(position.x, size.width, targetPhysicalWidth),
     bottomAnchoredWindowY(position.y, size.height, targetPhysicalHeight),
   );
-  const targetSize = new LogicalSize(PET_WINDOW_WIDTH, targetLogicalHeight);
-  if (targetPhysicalHeight > size.height) {
+  const targetSize = new LogicalSize(targetLogicalSize.width, targetLogicalSize.height);
+  const expanding = targetPhysicalWidth > size.width || targetPhysicalHeight > size.height;
+  if (expanding) {
     await petWindow.setPosition(targetPosition);
     await petWindow.setSize(targetSize);
   } else {
@@ -145,7 +263,10 @@ export function CompanionPet({
   dialogMessages,
   animationOverride,
   spriteSheetSrc = DEFAULT_PET_SPRITE_SHEET,
+  notificationCloseups = DEFAULT_PET_NOTIFICATION_CLOSEUPS,
+  notificationMotion = DEFAULT_PET_NOTIFICATION_MOTION,
   onDialogExpandedChange,
+  onViewportModeChange,
   onDismissDialogMessage,
 }: {
   companion: DesktopCompanion;
@@ -153,14 +274,21 @@ export function CompanionPet({
   dialogMessages?: PetDialogMessage[];
   animationOverride?: PetAnimation;
   spriteSheetSrc?: string;
+  notificationCloseups?: Record<PetNotificationAction, string>;
+  notificationMotion?: Partial<Record<PetNotificationAction, PetNotificationMotionAsset>>;
   onDialogExpandedChange?: (expanded: boolean) => void;
+  onViewportModeChange?: (mode: PetWindowViewportMode) => void;
   onDismissDialogMessage?: (message: PetDialogMessage) => void;
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [spriteFailed, setSpriteFailed] = useState(false);
+  const [notificationCloseupFailed, setNotificationCloseupFailed] = useState(false);
   const [lookDirection, setLookDirection] = useState<number>();
   const [dialogExpanded, setDialogExpanded] = useState(false);
+  const [exitingMessageId, setExitingMessageId] = useState<string>();
+  const exitTimer = useRef<number | undefined>(undefined);
   const previousActiveMessageId = useRef<string | undefined>(undefined);
+  const reducedMotion = useReducedMotion();
   const messages = useMemo<PetDialogMessage[]>(() => {
     if (dialogMessages) return dialogMessages;
     const text = companion.message.trim();
@@ -174,6 +302,14 @@ export function CompanionPet({
   }, [companion.message, companion.willpowerLevel, dialogMessages]);
   const activeMessage = messages[0];
   const hasMessage = Boolean(activeMessage);
+  const notificationMessageId = activeMessage?.dismissible ? activeMessage.id : undefined;
+  const notificationAction = notificationActionForMessage(activeMessage);
+  const notificationCloseupSrc = notificationAction ? notificationCloseups[notificationAction] : undefined;
+  const notificationMotionAsset = notificationAction ? notificationMotion[notificationAction] : undefined;
+  const notificationExiting = Boolean(notificationMessageId && exitingMessageId === notificationMessageId);
+  const viewportMode: PetWindowViewportMode = notificationMessageId
+    ? "notification"
+    : dialogExpanded ? "dialog" : "compact";
   const imageSrc = useMemo(
     () => companion.selfiePath ? companionImageSrc(companion.selfiePath) : undefined,
     [companion.selfiePath],
@@ -181,6 +317,7 @@ export function CompanionPet({
   const ModeIcon = companion.mode === "push" ? Flame : companion.mode === "care" ? Heart : Sparkles;
   const animation = animationOverride ?? companionAnimation(companion, focusSession);
   const canLookAround = !animationOverride && ["idle", "waiting", "waving"].includes(animation);
+  const resetLookDirection = useCallback(() => setLookDirection(undefined), []);
 
   const changeDialogExpanded = useCallback((expanded: boolean) => {
     setDialogExpanded(expanded);
@@ -189,9 +326,30 @@ export function CompanionPet({
 
   useEffect(() => setImageFailed(false), [imageSrc]);
   useEffect(() => setSpriteFailed(false), [spriteSheetSrc]);
+  useEffect(() => setNotificationCloseupFailed(false), [notificationCloseupSrc]);
+  useEffect(() => onViewportModeChange?.(viewportMode), [onViewportModeChange, viewportMode]);
+  useEffect(() => () => {
+    if (exitTimer.current) window.clearTimeout(exitTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!exitingMessageId || exitingMessageId === notificationMessageId) return;
+    if (exitTimer.current) window.clearTimeout(exitTimer.current);
+    setExitingMessageId(undefined);
+  }, [exitingMessageId, notificationMessageId]);
   useEffect(() => {
     if (!canLookAround) setLookDirection(undefined);
   }, [canLookAround]);
+  useEffect(() => {
+    const resetWhenPointerLeavesWindow = (event: MouseEvent) => {
+      if (event.relatedTarget === null) resetLookDirection();
+    };
+    window.addEventListener("mouseout", resetWhenPointerLeavesWindow);
+    window.addEventListener("blur", resetLookDirection);
+    return () => {
+      window.removeEventListener("mouseout", resetWhenPointerLeavesWindow);
+      window.removeEventListener("blur", resetLookDirection);
+    };
+  }, [resetLookDirection]);
   useEffect(() => {
     if (!hasMessage && dialogExpanded) {
       changeDialogExpanded(false);
@@ -214,13 +372,37 @@ export function CompanionPet({
 
   const hasSprite = Boolean(spriteSheetSrc && !spriteFailed);
   const hasPortrait = !hasSprite && Boolean(imageSrc && !imageFailed);
+  const hasNotificationCloseup = Boolean(
+    notificationMessageId && notificationAction && notificationCloseupSrc && !notificationCloseupFailed,
+  );
+  const dismissNotificationMessage = (message: PetDialogMessage) => {
+    if (!onDismissDialogMessage) return;
+    const exitDurationMs = notificationMotionAsset?.exitDurationMs ?? 0;
+    if (reducedMotion || !notificationMotionAsset?.exitSrc || exitDurationMs <= 0) {
+      onDismissDialogMessage(message);
+      return;
+    }
+    if (exitTimer.current) window.clearTimeout(exitTimer.current);
+    setExitingMessageId(message.id);
+    changeDialogExpanded(false);
+    const revealNextMessage = messages.length > 1;
+    exitTimer.current = window.setTimeout(() => {
+      setExitingMessageId(undefined);
+      if (revealNextMessage) changeDialogExpanded(true);
+      onDismissDialogMessage(message);
+    }, exitDurationMs);
+  };
+  const displayedMotionSrc = notificationExiting
+    ? notificationMotionAsset?.exitSrc
+    : notificationMotionAsset?.src;
   return (
     <div
-      className={`pet-presence mode-${companion.mode} ${hasSprite ? "has-sprite" : hasPortrait ? "has-portrait" : "has-icon"} ${lookDirection !== undefined ? "is-looking" : ""} ${dialogExpanded ? "has-expanded-dialog" : ""}`}
+      className={`pet-presence mode-${companion.mode} ${hasSprite ? "has-sprite" : hasPortrait ? "has-portrait" : "has-icon"} ${lookDirection !== undefined ? "is-looking" : ""} ${dialogExpanded ? "has-expanded-dialog" : ""} ${notificationMessageId ? "has-notification" : ""} ${notificationExiting ? "is-exiting-notification" : ""}`}
       aria-label={`心魔 · ${MODE_LABEL[companion.mode]}${activeMessage ? ` · ${activeMessage.text}` : ""}`}
       onMouseEnter={updateLookDirection}
       onMouseMove={updateLookDirection}
-      onMouseLeave={() => setLookDirection(undefined)}
+      onMouseLeave={resetLookDirection}
+      onPointerLeave={resetLookDirection}
     >
       {spriteSheetSrc && (
         <img
@@ -231,7 +413,7 @@ export function CompanionPet({
           onError={() => setSpriteFailed(true)}
         />
       )}
-      {hasMessage && (dialogExpanded ? (
+      {hasMessage && !notificationExiting && (dialogExpanded ? (
         <button
           className="pet-bubble"
           type="button"
@@ -240,7 +422,7 @@ export function CompanionPet({
           data-pet-interactive="true"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => {
-            if (activeMessage.dismissible) onDismissDialogMessage?.(activeMessage);
+            if (activeMessage.dismissible) dismissNotificationMessage(activeMessage);
             else changeDialogExpanded(false);
           }}
         >
@@ -264,24 +446,45 @@ export function CompanionPet({
         </button>
       ))}
       <div className="pet-figure" aria-hidden="true">
-        {hasSprite ? (
-          <PetSprite
-            sheetSrc={spriteSheetSrc}
-            animation={animation}
-            lookDirection={canLookAround ? lookDirection : undefined}
-            label={`心魔动作：${animation}`}
-          />
-        ) : hasPortrait ? (
-          <img
-            className="pet-portrait"
-            src={imageSrc}
-            alt=""
-            draggable={false}
-            onError={() => setImageFailed(true)}
-          />
-        ) : (
-          <span className="pet-glyph"><ModeIcon size={46} strokeWidth={1.7} /></span>
-        )}
+        <div
+          key={notificationMessageId ?? "resting"}
+          className={`pet-figure-motion ${notificationMessageId ? "is-approaching" : ""} ${hasNotificationCloseup ? "has-closeup" : ""} ${hasNotificationCloseup && notificationMotionAsset ? "has-live-motion" : ""} ${notificationExiting ? "is-exiting" : ""}`}
+          data-notification-message-id={notificationMessageId}
+          data-closeup-action={hasNotificationCloseup ? notificationAction : undefined}
+        >
+          <div className="pet-sprite-layer">
+            {hasSprite ? (
+              <PetSprite
+                sheetSrc={spriteSheetSrc}
+                animation={animation}
+                lookDirection={canLookAround ? lookDirection : undefined}
+                label={`心魔动作：${animation}`}
+              />
+            ) : hasPortrait ? (
+              <img
+                className="pet-portrait"
+                src={imageSrc}
+                alt=""
+                draggable={false}
+                onError={() => setImageFailed(true)}
+              />
+            ) : (
+              <span className="pet-glyph"><ModeIcon size={46} strokeWidth={1.7} /></span>
+            )}
+          </div>
+          {hasNotificationCloseup && notificationAction && notificationCloseupSrc && (
+            <PetNotificationSprite
+              key={`${notificationMessageId}:${notificationExiting ? "exit" : "entry"}`}
+              action={notificationAction}
+              sheetSrc={notificationCloseupSrc}
+              motionSrc={displayedMotionSrc}
+              posterSrc={notificationMotionAsset?.posterSrc}
+              idleSrc={notificationExiting ? undefined : notificationMotionAsset?.idleSrc}
+              entryDurationMs={notificationExiting ? undefined : notificationMotionAsset?.entryDurationMs}
+              onError={() => setNotificationCloseupFailed(true)}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -299,20 +502,45 @@ export function PetWindow() {
   const [eventMessages, setEventMessages] = useState<PetDialogMessage[]>([]);
   const overrideTimer = useRef<number | undefined>(undefined);
   const dragAnimationTimer = useRef<number | undefined>(undefined);
+  const dragGestureTimer = useRef<number | undefined>(undefined);
   const dragAnimationRef = useRef<DragAnimation | undefined>(undefined);
   const isDraggingWindow = useRef(false);
+  const dragMoveGraceUntil = useRef(0);
   const previousWindowX = useRef<number | undefined>(undefined);
-  const previousFocus = useRef<FocusSessionState | undefined>(undefined);
   const localMessageSequence = useRef(0);
+  const resizeQueue = useRef<Promise<void>>(Promise.resolve());
 
-  const showAnimation = useCallback((animation: PetAnimation, durationMs: number) => {
+  const showAnimation = useCallback((animation: PetAnimation) => {
     if (overrideTimer.current) window.clearTimeout(overrideTimer.current);
     setAnimationOverride(animation);
-    overrideTimer.current = window.setTimeout(() => setAnimationOverride(undefined), durationMs);
+    overrideTimer.current = window.setTimeout(() => {
+      setAnimationOverride(undefined);
+      overrideTimer.current = undefined;
+    }, petAnimationDurationMs(animation));
   }, []);
 
+  const finishDragGesture = useCallback((allowLateMoveEvents: boolean) => {
+    const wasDragging = isDraggingWindow.current;
+    isDraggingWindow.current = false;
+    dragMoveGraceUntil.current = allowLateMoveEvents && wasDragging
+      ? Date.now() + DRAG_MOVE_EVENT_GRACE_MS
+      : 0;
+    if (dragGestureTimer.current) {
+      window.clearTimeout(dragGestureTimer.current);
+      dragGestureTimer.current = undefined;
+    }
+  }, []);
+
+  const keepDragGestureAlive = useCallback(() => {
+    if (dragGestureTimer.current) window.clearTimeout(dragGestureTimer.current);
+    dragGestureTimer.current = window.setTimeout(
+      () => finishDragGesture(true),
+      DRAG_GESTURE_IDLE_TIMEOUT_MS,
+    );
+  }, [finishDragGesture]);
+
   const enqueueLocalMessage = useCallback((
-    source: Extract<PetDialogSource, "pomodoro" | "supervision">,
+    source: Exclude<PetDialogSource, "status">,
     label: string,
     text: string,
   ) => {
@@ -367,7 +595,18 @@ export function PetWindow() {
   useEffect(() => () => {
     if (overrideTimer.current) window.clearTimeout(overrideTimer.current);
     if (dragAnimationTimer.current) window.clearTimeout(dragAnimationTimer.current);
+    if (dragGestureTimer.current) window.clearTimeout(dragGestureTimer.current);
   }, []);
+
+  useEffect(() => {
+    const finish = () => finishDragGesture(true);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    return () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+  }, [finishDragGesture]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -387,13 +626,18 @@ export function PetWindow() {
       if (previousX === undefined) return;
 
       const nextAnimation = dragAnimationForWindowMove(
-        isDraggingWindow.current,
+        dragMoveEventBelongsToGesture(
+          isDraggingWindow.current,
+          dragMoveGraceUntil.current,
+          Date.now(),
+        ),
         position.x - previousX,
         dragAnimationRef.current,
       );
       if (!nextAnimation) return;
       dragAnimationRef.current = nextAnimation;
       setDragAnimation(nextAnimation);
+      if (isDraggingWindow.current) keepDragGestureAlive();
 
       if (dragAnimationTimer.current) window.clearTimeout(dragAnimationTimer.current);
       dragAnimationTimer.current = window.setTimeout(() => {
@@ -406,34 +650,27 @@ export function PetWindow() {
       disposed = true;
       void cleanup.then((unlisten) => unlisten());
     };
-  }, []);
+  }, [keepDragGestureAlive]);
 
   useEffect(() => {
     if (!isTauri) return;
     const cleanup = Promise.all([
       listen<{ alignment: "aligned" | "misaligned" | "uncertain" }>("supervision://analysis", (event) => {
-        showAnimation(event.payload.alignment === "misaligned" ? "failed" : "review", 3_200);
+        showAnimation(event.payload.alignment === "misaligned" ? "failed" : "review");
         if (event.payload.alignment === "misaligned") {
           enqueueLocalMessage("supervision", "注意力偏离", "好像有点跑偏了，先回到当前任务吧。");
         }
       }),
       listen<string | null>("supervision://finished", (event) => {
         if (event.payload) {
-          showAnimation("failed", 3_600);
+          showAnimation("failed");
           enqueueLocalMessage("supervision", "监督异常", "这次监督检查没完成，请打开主窗口查看原因。");
         }
       }),
-      listen<FocusSessionState>("pomodoro://tick", (event) => {
-        const previous = previousFocus.current;
-        const next = event.payload;
-        if (previous?.phase === "focus" && next.phase !== "focus" && next.status === "running") {
-          showAnimation("jumping", 1_800);
-          enqueueLocalMessage("pomodoro", "专注完成", "本轮专注结束，起来活动一下。");
-        } else if (previous && previous.phase !== "focus" && next.phase === "focus" && next.status === "running") {
-          showAnimation("waving", 1_800);
-          enqueueLocalMessage("pomodoro", "休息结束", "休息结束，准备开始下一轮专注。");
-        }
-        previousFocus.current = next;
+      listen<FocusSessionState["phase"]>("pomodoro://completed", (event) => {
+        const cue = pomodoroCompletionCue(event.payload);
+        showAnimation(cue.animation);
+        enqueueLocalMessage(cue.source, cue.label, cue.text);
       }),
     ]);
     return () => { void cleanup.then((listeners) => listeners.forEach((unlisten) => unlisten())); };
@@ -443,14 +680,21 @@ export function PetWindow() {
     if (event.button !== 0 || !isTauri) return;
     const target = event.target as HTMLElement;
     if (target.closest("[data-pet-interactive='true']") || !target.closest(".pet-figure")) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
     isDraggingWindow.current = true;
-    void getCurrentWindow().startDragging().finally(() => {
-      isDraggingWindow.current = false;
-    });
+    dragMoveGraceUntil.current = 0;
+    keepDragGestureAlive();
+    void getCurrentWindow().startDragging()
+      .catch(() => {
+        finishDragGesture(false);
+      });
   };
 
-  const handleDialogExpandedChange = useCallback((expanded: boolean) => {
-    void resizePetWindowForDialog(expanded).catch(() => undefined);
+  const handleViewportModeChange = useCallback((mode: PetWindowViewportMode) => {
+    resizeQueue.current = resizeQueue.current
+      .catch(() => undefined)
+      .then(() => resizePetWindowForMode(mode))
+      .catch(() => undefined);
   }, []);
 
   const companion = dashboard?.companion ?? (!isTauri ? previewCompanion : undefined);
@@ -477,14 +721,14 @@ export function PetWindow() {
     <main
       className={`pet-root ${dragAnimation ? "is-dragging" : ""}`}
       onPointerDown={startDrag}
-      onDoubleClick={() => showAnimation("jumping", 1_800)}
+      onDoubleClick={() => showAnimation("jumping")}
     >
       <CompanionPet
         companion={companion}
         focusSession={dashboard?.focusSession}
         dialogMessages={dialogMessages}
         animationOverride={dragAnimation ?? animationOverride}
-        onDialogExpandedChange={handleDialogExpandedChange}
+        onViewportModeChange={handleViewportModeChange}
         onDismissDialogMessage={dismissDialogMessage}
       />
     </main>

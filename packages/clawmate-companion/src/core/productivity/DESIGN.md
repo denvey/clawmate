@@ -20,6 +20,7 @@
 - OKR and task domains resolve a workspace-scoped data-source policy at runtime: `local` uses the local Provider, `remote` lets Feishu replace the visible snapshot, and `merge` unions both with Feishu winning duplicate IDs. Switching modes never deletes hidden data.
 - Merge-mode creates default to local storage. Existing entities route updates back to the Provider that owns their ID. Desktop Objective/KR creation and deletion are deliberately local-only; Feishu destructive OKR operations remain outside the automatic Observer path.
 - Feishu task reads can target tasks assigned to the current user or all tasks related to the current user. The Desktop default is `related`, avoiding an empty snapshot when the user created or follows tasks without being an assignee.
+- Feishu task deletion is a direct OpenAPI operation, not an AI action. The Provider accepts it only from an Observer event carrying Desktop's explicit high-risk confirmation, checks the current task revision, and then invokes `task.tasks.delete` through `lark-cli`.
 - Objective, KR, projects, tasks, plans, candidates, time and Observer state live under `~/.openclaw/xinmo/workspaces/<workspaceId>/`; memory, mood and delivery state remain under `agents/<agentId>/`. Existing `main` execution files are copied into `workspaces/personal` on first read.
 - Each Agent resolves one configured workspace and cannot select another workspace through a tool or Gateway request parameter. Multiple personal Agents can share `personal`; an external Agent must use a separate workspace.
 - Projects have one primary KR, optional supporting KRs, and an optional managed Feishu task-list binding.
@@ -75,6 +76,10 @@ Added authenticated snapshot/action/activity Gateway methods, a narrow HTTP RPC 
 ### 2026-07-10 - Desktop task management
 
 Added nullable task-field clearing, idempotent Observer update/delete actions, transactional Desktop edits, guarded deletion, and Objective/KR link maintenance.
+
+### 2026-07-19 - Confirmed Feishu task deletion
+
+Desktop now permanently deletes confirmed Feishu tasks through the Provider and immediately pushes the queued Observer action instead of waiting for the background sync interval.
 
 ### 2026-07-10 - Daily accountability
 

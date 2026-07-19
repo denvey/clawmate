@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ClawMateError } from "../errors";
 import type {
   ObserverAnalyzeScreenshotRequest,
+  ObserverCompanionTestRequest,
+  ObserverCompanionTestResult,
   ObserverImproveTaskDraftRequest,
   ObserverPushActionsRequest,
   ObserverScreenshotAnalysis,
@@ -18,6 +20,7 @@ export const XINMO_OBSERVER_GATEWAY_METHODS = {
   uploadActivity: "xinmo.observer.uploadActivity",
   analyzeScreenshot: "xinmo.observer.analyzeScreenshot",
   improveTaskDraft: "xinmo.observer.improveTaskDraft",
+  testCompanionChat: "xinmo.companion.test",
 } as const;
 
 type GatewayRespond = (
@@ -49,6 +52,7 @@ export interface RegisterObserverGatewayOptions {
   getService: (agentId: string) => ObserverSyncService;
   analyzeScreenshot?: (request: ObserverAnalyzeScreenshotRequest) => Promise<ObserverScreenshotAnalysis>;
   improveTaskDraft?: (request: ObserverImproveTaskDraftRequest) => Promise<ObserverTaskDraftImprovement>;
+  testCompanionChat?: (request: ObserverCompanionTestRequest) => Promise<Omit<ObserverCompanionTestResult, "companion">>;
 }
 
 function gatewayError(error: unknown): { code: string; message: string; details?: unknown; retryable?: boolean } {
@@ -109,7 +113,7 @@ async function readJson(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promi
 }
 
 export function registerObserverGateway(options: RegisterObserverGatewayOptions): void {
-  const { api, getService, analyzeScreenshot, improveTaskDraft } = options;
+  const { api, getService, analyzeScreenshot, improveTaskDraft, testCompanionChat } = options;
   api.registerGatewayMethod?.(
     XINMO_OBSERVER_GATEWAY_METHODS.snapshot,
     async ({ params, respond }) => {
@@ -174,6 +178,26 @@ export function registerObserverGateway(options: RegisterObserverGatewayOptions)
         }
         serviceFor(getService, params);
         respond(true, await improveTaskDraft(params as unknown as ObserverImproveTaskDraftRequest));
+      } catch (error) {
+        respond(false, undefined, gatewayError(error));
+      }
+    },
+    { scope: "operator.write" },
+  );
+  api.registerGatewayMethod?.(
+    XINMO_OBSERVER_GATEWAY_METHODS.testCompanionChat,
+    async ({ params, respond }) => {
+      try {
+        if (!testCompanionChat) {
+          throw new ClawMateError("当前 ClawMate 版本未启用随机问候测试", {
+            code: "XINMO_COMPANION_TEST_UNAVAILABLE",
+          });
+        }
+        const request = params as unknown as ObserverCompanionTestRequest;
+        const service = serviceFor(getService, params);
+        const result = await testCompanionChat(request);
+        const snapshot = await service.getSnapshot(request.device);
+        respond(true, { ...result, companion: snapshot.companion } satisfies ObserverCompanionTestResult);
       } catch (error) {
         respond(false, undefined, gatewayError(error));
       }

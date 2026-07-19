@@ -2,7 +2,7 @@
   "id": "clawmate-companion",
   "name": "心魔 Xinmo",
   "description": "兼容 ClawMate 的执行陪伴插件：角色、目标、任务、时间、语音与图片",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "activation": {
     "onStartup": true
   },

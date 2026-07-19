@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, State,
 };
 use tauri_plugin_notification::NotificationExt;
@@ -605,7 +605,12 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     )?;
     connection
         .execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, created_at);
+            "CREATE TABLE IF NOT EXISTS hidden_tasks (
+               task_id TEXT PRIMARY KEY,
+               provider TEXT NOT NULL,
+               hidden_at TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, created_at);
              CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
              CREATE INDEX IF NOT EXISTS idx_tasks_classification ON tasks(classification_status);
              CREATE INDEX IF NOT EXISTS idx_projects_primary_kr ON projects(primary_key_result_id);
@@ -809,10 +814,13 @@ fn enqueue(
     event_type: &str,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    // Schedule deployment carries its own expectedRevision. Using the global
-    // Observer revision as well would reject a valid schedule edit whenever an
-    // unrelated task, companion, or summary update advances the snapshot.
-    let base_revision = if event_type == "supervision_schedule.apply" {
+    // These resource-level writes are either explicitly authoritative or carry
+    // their own revision semantics. A global Observer revision would reject a
+    // valid edit whenever an unrelated task, companion, or summary advances.
+    let base_revision = if matches!(
+        event_type,
+        "supervision_schedule.apply" | "daily_plan.update"
+    ) {
         0
     } else {
         setting(connection, "sync.base_revision")?
@@ -844,12 +852,16 @@ fn companion_break_chat_ready(schedule: &DesktopSupervisionSchedule) -> bool {
 /// happens, so this only requests, never forces, contact.
 fn enqueue_companion_break_chat(state: &State<'_, AppState>) -> Result<bool, String> {
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-    let schedule = load_supervision_schedule(&connection)?;
+    enqueue_companion_chat_run(&connection)
+}
+
+fn enqueue_companion_chat_run(connection: &Connection) -> Result<bool, String> {
+    let schedule = load_supervision_schedule(connection)?;
     if !companion_break_chat_ready(&schedule) {
         return Ok(false);
     }
     enqueue(
-        &connection,
+        connection,
         "supervision_schedule.run",
         serde_json::json!({ "slot": "companion", "confirmed": true }),
     )?;
@@ -1246,11 +1258,14 @@ fn stop_legacy_time_entry_at(connection: &Connection, stopped_at: &str) -> Resul
             params![stopped_at, duration, id],
         )
         .map_err(|error| error.to_string())?;
-    enqueue(
-        connection,
-        "time.stop",
-        json!({ "timeEntryId": id, "stoppedAt": stopped_at }),
-    )
+    if !sync::has_time_stop_intent(connection, &id)? {
+        enqueue(
+            connection,
+            "time.stop",
+            json!({ "timeEntryId": id, "stoppedAt": stopped_at }),
+        )?;
+    }
+    Ok(())
 }
 
 fn stop_active_legacy_time_entry(
@@ -2392,7 +2407,10 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let gamification = load_gamification(&connection)?;
     let companion = load_companion(&connection)?;
     let legacy_time_entry =
-        active_time_entry(&connection)?.filter(|entry| entry.focus_session_id.is_none());
+        match active_time_entry(&connection)?.filter(|entry| entry.focus_session_id.is_none()) {
+            Some(entry) if sync::has_time_stop_intent(&connection, &entry.id)? => None,
+            entry => entry,
+        };
     let enabled = setting(&connection, "supervision.enabled")?.as_deref() != Some("false");
     let capture_interval_minutes = normalize_capture_interval_minutes(
         setting(&connection, "supervision.capture_interval_minutes")?
@@ -2720,17 +2738,10 @@ fn update_daily_plan_record(
     }
     let date = today_key();
     let current = load_daily_plan(connection)?;
-    if current
-        .as_ref()
-        .is_some_and(|plan| plan.sync_state == "conflict")
-    {
-        return Err("每日计划存在同步冲突，请先在设置中采用服务端状态".into());
-    }
     let note = normalized_optional_text(note);
-    if current
-        .as_ref()
-        .is_some_and(|plan| plan.task_ids == task_ids && plan.note == note)
-    {
+    if current.as_ref().is_some_and(|plan| {
+        plan.sync_state != "conflict" && plan.task_ids == task_ids && plan.note == note
+    }) {
         return Ok(current.expect("daily plan exists"));
     }
     let expected_revision = current.as_ref().map(|plan| plan.revision).unwrap_or(0);
@@ -2739,6 +2750,7 @@ fn update_daily_plan_record(
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
+    remove_daily_plan_outbox_events(&transaction, &date)?;
     transaction
         .execute(
             "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
@@ -2755,11 +2767,38 @@ fn update_daily_plan_record(
             "date": date,
             "taskIds": task_ids,
             "note": note,
-            "expectedRevision": expected_revision,
         }),
     )?;
     transaction.commit().map_err(|error| error.to_string())?;
     load_daily_plan(connection)?.ok_or_else(|| "每日计划不存在".to_string())
+}
+
+fn remove_daily_plan_outbox_events(connection: &Connection, date: &str) -> Result<(), String> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload FROM outbox
+                 WHERE event_type = 'daily_plan.update' AND status IN ('pending', 'conflict')",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    for (event_id, raw_payload) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        if payload.get("date").and_then(Value::as_str) == Some(date) {
+            connection
+                .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3297,21 +3336,67 @@ fn update_task_record(
     load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())
 }
 
+fn remove_stale_task_outbox_events(connection: &Connection, task_id: &str) -> Result<(), String> {
+    const TASK_EVENT_TYPES: [&str; 6] = [
+        "task.create",
+        "task.update",
+        "task.complete",
+        "task.reopen",
+        "task.delete",
+        "classification.correct",
+    ];
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, event_type, payload FROM outbox
+                 WHERE status IN ('pending', 'conflict')",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    for (event_id, event_type, raw_payload) in rows {
+        if !TASK_EVENT_TYPES.contains(&event_type.as_str()) {
+            continue;
+        }
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let matches_task = payload.get("taskId").and_then(Value::as_str) == Some(task_id)
+            || payload.get("clientTaskId").and_then(Value::as_str) == Some(task_id);
+        if matches_task {
+            connection
+                .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 fn delete_task_record(connection: &mut Connection, task_id: &str) -> Result<(), String> {
     let existing = load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
-    if existing.sync_state == "conflict" {
-        return Err("该任务存在同步冲突，请先在设置中采用服务端状态".into());
-    }
+    let deleting_conflict = existing.sync_state == "conflict";
     let daily_plan = load_daily_plan(connection)?
         .filter(|plan| plan.task_ids.iter().any(|planned_id| planned_id == task_id));
-    if daily_plan
-        .as_ref()
-        .is_some_and(|plan| plan.sync_state == "conflict")
-    {
-        return Err("每日计划存在同步冲突，请先在设置中采用服务端状态".into());
-    }
     let transaction = connection
         .transaction()
+        .map_err(|error| error.to_string())?;
+    if deleting_conflict {
+        remove_stale_task_outbox_events(&transaction, task_id)?;
+    }
+    transaction
+        .execute(
+            "DELETE FROM hidden_tasks WHERE task_id = ?1",
+            params![task_id],
+        )
         .map_err(|error| error.to_string())?;
     transaction
         .execute(
@@ -3322,11 +3407,16 @@ fn delete_task_record(connection: &mut Connection, task_id: &str) -> Result<(), 
     transaction
         .execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
         .map_err(|error| error.to_string())?;
-    enqueue(
-        &transaction,
-        "task.delete",
-        json!({ "taskId": task_id, "expectedRevision": existing.revision }),
-    )?;
+    let delete_payload = if deleting_conflict {
+        json!({ "taskId": task_id, "confirmed": true })
+    } else {
+        json!({
+            "taskId": task_id,
+            "expectedRevision": existing.revision,
+            "confirmed": true,
+        })
+    };
+    enqueue(&transaction, "task.delete", delete_payload)?;
     if let Some(plan) = daily_plan {
         let task_ids = plan
             .task_ids
@@ -3334,23 +3424,32 @@ fn delete_task_record(connection: &mut Connection, task_id: &str) -> Result<(), 
             .filter(|planned_id| planned_id != task_id)
             .collect::<Vec<_>>();
         let task_ids_json = serde_json::to_string(&task_ids).map_err(|error| error.to_string())?;
-        transaction
-            .execute(
-                "UPDATE daily_plans SET task_ids = ?1, revision = revision + 1,
-                   updated_at = ?2, sync_state = 'pending' WHERE date = ?3",
-                params![task_ids_json, now_iso(), plan.date],
-            )
-            .map_err(|error| error.to_string())?;
-        enqueue(
-            &transaction,
-            "daily_plan.update",
-            json!({
-                "date": plan.date,
-                "taskIds": task_ids,
-                "note": plan.note,
-                "expectedRevision": plan.revision,
-            }),
-        )?;
+        if plan.sync_state == "conflict" {
+            transaction
+                .execute(
+                    "UPDATE daily_plans SET task_ids = ?1, updated_at = ?2 WHERE date = ?3",
+                    params![task_ids_json, now_iso(), plan.date],
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE daily_plans SET task_ids = ?1, revision = revision + 1,
+                       updated_at = ?2, sync_state = 'pending' WHERE date = ?3",
+                    params![task_ids_json, now_iso(), plan.date],
+                )
+                .map_err(|error| error.to_string())?;
+            enqueue(
+                &transaction,
+                "daily_plan.update",
+                json!({
+                    "date": plan.date,
+                    "taskIds": task_ids,
+                    "note": plan.note,
+                    "expectedRevision": plan.revision,
+                }),
+            )?;
+        }
     }
     transaction.commit().map_err(|error| error.to_string())
 }
@@ -4486,6 +4585,17 @@ fn show_main_window(app: &AppHandle, tray_rect: Option<Rect>) {
     let _ = window.set_focus();
 }
 
+fn toggle_main_window(app: &AppHandle, tray_rect: Option<Rect>) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+    } else {
+        show_main_window(app, tray_rect);
+    }
+}
+
 fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let show = MenuItem::with_id(app, "show", "打开心魔", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "暂停番茄钟", true, None::<&str>)?;
@@ -4529,12 +4639,13 @@ fn build_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
                 rect,
                 ..
             } = event
             {
                 let app = tray.app_handle();
-                show_main_window(app, Some(rect));
+                toggle_main_window(app, Some(rect));
             }
         })
         .build(app)?;
@@ -4605,10 +4716,13 @@ fn spawn_pomodoro_ticker(app: AppHandle) {
             }
             let _ = app.emit("pomodoro://tick", &snapshot);
             if let Some(finished_phase) = finished_phase {
+                // Completion is a distinct event: the next phase is intentionally idle
+                // until the user starts it, so it cannot be inferred from tick status.
+                let _ = app.emit("pomodoro://completed", &finished_phase);
                 let body = if finished_phase == "focus" {
-                    "本轮专注结束，起来活动一下。"
+                    "做得很好，这一轮专注稳稳完成了。先放松一下吧。"
                 } else {
-                    "休息结束，准备开始下一轮专注。"
+                    "休息好了，状态收回来。开始下一轮专注吧。"
                 };
                 let _ = app
                     .notification()
@@ -4775,6 +4889,37 @@ mod task_tests {
             "disabled"
         )])));
         assert!(!companion_break_chat_ready(&schedule(vec![])));
+
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let deployed = schedule(vec![slot(true, Some("cron-test"), "idle")]);
+        connection
+            .execute(
+                "INSERT INTO supervision_schedules (id, payload, revision, updated_at, sync_state)
+                 VALUES ('default', ?1, ?2, ?3, 'synced')
+                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload,
+                   revision = excluded.revision, updated_at = excluded.updated_at,
+                   sync_state = excluded.sync_state",
+                params![
+                    serde_json::to_string(&deployed).expect("serialize schedule"),
+                    deployed.revision,
+                    now_iso(),
+                ],
+            )
+            .expect("persist deployed companion schedule");
+
+        assert!(enqueue_companion_chat_run(&connection).expect("enqueue companion run"));
+        let payload: String = connection
+            .query_row(
+                "SELECT payload FROM outbox WHERE event_type = 'supervision_schedule.run'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load queued companion run");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&payload).expect("parse queued payload"),
+            serde_json::json!({ "slot": "companion", "confirmed": true }),
+        );
     }
 
     #[test]
@@ -5412,6 +5557,231 @@ mod task_tests {
     }
 
     #[test]
+    fn saving_a_daily_plan_replaces_its_conflicted_event_with_latest_user_intent() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.base_revision", "42").expect("set base revision");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("load seeded task");
+        update_daily_plan_record(
+            &mut connection,
+            vec![task_id.clone()],
+            Some("保留这项任务".into()),
+        )
+        .expect("save initial plan");
+        let old_event_id: String = connection
+            .query_row(
+                "SELECT event_id FROM outbox WHERE event_type = 'daily_plan.update'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load initial event");
+        connection
+            .execute(
+                "UPDATE outbox SET status = 'conflict',
+                   last_error = 'XINMO_REVISION_CONFLICT: 服务端状态已更新'
+                 WHERE event_id = ?1",
+                params![old_event_id],
+            )
+            .expect("mark event conflicted");
+        connection
+            .execute("UPDATE daily_plans SET sync_state = 'conflict'", [])
+            .expect("mark plan conflicted");
+
+        let saved = update_daily_plan_record(
+            &mut connection,
+            vec![task_id.clone()],
+            Some("保留这项任务".into()),
+        )
+        .expect("resave conflicted plan");
+
+        assert_eq!(saved.task_ids, vec![task_id]);
+        assert_eq!(saved.sync_state, "pending");
+        let (event_id, status, base_revision, payload): (String, String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, status, base_revision, payload FROM outbox
+                 WHERE event_type = 'daily_plan.update'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("load replacement event");
+        assert_ne!(event_id, old_event_id);
+        assert_eq!(status, "pending");
+        assert_eq!(base_revision, 0);
+        let payload = serde_json::from_str::<Value>(&payload).expect("parse plan payload");
+        assert_eq!(payload["taskIds"], json!([saved.task_ids[0]]));
+        assert_eq!(payload["note"], "保留这项任务");
+        assert!(payload.get("expectedRevision").is_none());
+    }
+
+    #[test]
+    fn deleting_a_feishu_task_queues_a_confirmed_remote_delete() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("load seeded task");
+        connection
+            .execute(
+                "UPDATE tasks SET provider = 'feishu', sync_state = 'synced' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("mark task as Feishu-owned");
+
+        delete_task_record(&mut connection, &task_id).expect("delete Feishu task");
+
+        assert!(load_task(&connection, &task_id)
+            .expect("query task")
+            .is_none());
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM hidden_tasks WHERE task_id = ?1",
+                    params![task_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0,
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'task.delete'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1,
+        );
+        let payload: String = connection
+            .query_row(
+                "SELECT payload FROM outbox WHERE event_type = 'task.delete'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load Feishu delete event");
+        let payload: serde_json::Value =
+            serde_json::from_str(&payload).expect("parse Feishu delete event");
+        assert_eq!(payload["taskId"], task_id);
+        assert_eq!(payload["confirmed"], true);
+        assert_eq!(payload["expectedRevision"], 1);
+    }
+
+    #[test]
+    fn deleting_a_conflicted_task_replaces_stale_events_with_an_authoritative_delete() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("load seeded task");
+        connection
+            .execute(
+                "UPDATE tasks SET provider = 'feishu', revision = 9, sync_state = 'conflict' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("mark task conflicted");
+        connection
+            .execute(
+                "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
+                 VALUES ('2026-07-19', ?1, '冲突计划', 4, ?2, 'conflict')",
+                params![
+                    serde_json::to_string(&vec![task_id.clone()]).unwrap(),
+                    now_iso()
+                ],
+            )
+            .expect("insert conflicted daily plan");
+        for (event_id, event_type, payload, status) in [
+            (
+                "stale-update",
+                "task.update",
+                json!({ "taskId": task_id, "title": "旧标题" }),
+                "conflict",
+            ),
+            (
+                "stale-create",
+                "task.create",
+                json!({ "clientTaskId": task_id }),
+                "pending",
+            ),
+            (
+                "unrelated-update",
+                "task.update",
+                json!({ "taskId": "other-task" }),
+                "conflict",
+            ),
+            (
+                "unrelated-time",
+                "time.stop",
+                json!({ "taskId": task_id, "timeEntryId": "time-1" }),
+                "conflict",
+            ),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                     VALUES (?1, ?2, ?3, ?4, 8, ?5)",
+                    params![event_id, event_type, payload.to_string(), now_iso(), status],
+                )
+                .expect("insert old outbox event");
+        }
+
+        delete_task_record(&mut connection, &task_id).expect("delete conflicted task");
+
+        assert!(load_task(&connection, &task_id)
+            .expect("query deleted task")
+            .is_none());
+        let plan = load_daily_plan(&connection)
+            .expect("load daily plan")
+            .expect("daily plan exists");
+        assert!(plan.task_ids.is_empty());
+        assert_eq!(plan.sync_state, "conflict");
+        assert_eq!(plan.revision, 4);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_id IN ('stale-update', 'stale-create')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0,
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_id IN ('unrelated-update', 'unrelated-time')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            2,
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'daily_plan.update'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0,
+        );
+        let (status, payload): (String, String) = connection
+            .query_row(
+                "SELECT status, payload FROM outbox WHERE event_type = 'task.delete'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("load authoritative delete event");
+        let payload = serde_json::from_str::<Value>(&payload).expect("parse delete payload");
+        assert_eq!(status, "pending");
+        assert_eq!(payload["taskId"], task_id);
+        assert_eq!(payload["confirmed"], true);
+        assert!(payload.get("expectedRevision").is_none());
+    }
+
+    #[test]
     fn supervision_schedule_requires_confirmation_and_queues_a_complete_deployment() {
         let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -5586,6 +5956,7 @@ pub fn run() {
             open_external_url,
             sync::get_sync_config,
             sync::save_sync_config,
+            sync::test_companion_chat,
             sync::sync_now,
             sync::discard_sync_conflicts,
             sync::improve_task_draft,

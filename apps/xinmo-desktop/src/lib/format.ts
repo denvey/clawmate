@@ -1,4 +1,4 @@
-import type { SupervisionScheduleSlotId } from "../types";
+import type { SupervisionScheduleSlotId, TaskTier } from "../types";
 
 export function headerDate(): string {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -51,6 +51,10 @@ export function dueLabel(value?: string): string | undefined {
 
 export function priorityLabel(priority: number): string {
   return priority >= 3 ? "高" : priority === 2 ? "中" : "普通";
+}
+
+export function taskTierMark(tier: TaskTier): string | undefined {
+  return tier === "frog" ? "🐸" : tier === "habit" ? "•〰" : undefined;
 }
 
 export function cronTime(value: string): string {

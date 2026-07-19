@@ -160,6 +160,7 @@ const T = {
     link_ok: "插件链接成功",
     link_fail: "openclaw plugins install 命令失败，尝试手动配置...",
     config_written: "配置已写入:",
+    gateway_token_aligned: "已同步 Gateway 内部鉴权配置",
     summary_ready: "心魔 Xinmo 已就绪!",
     summary_path: "插件路径:",
     summary_provider: "图像服务:",
@@ -341,6 +342,7 @@ const T = {
     link_ok: "Plugin linked successfully",
     link_fail: "openclaw plugins install failed, trying manual config...",
     config_written: "Config written to:",
+    gateway_token_aligned: "Gateway self-connection credentials aligned",
     summary_ready: "Xinmo is ready!",
     summary_path: "Plugin path:",
     summary_provider: "Image service:",
@@ -767,6 +769,49 @@ function isPlainObject(value) {
 
 function toRecord(value) {
   return isPlainObject(value) ? value : {};
+}
+
+function gatewayCommandToken() {
+  if (process.platform === "win32") return undefined;
+  try {
+    const args = fs.readFileSync("/proc/1/cmdline")
+      .toString("utf8")
+      .split("\0")
+      .filter(Boolean);
+    if (!args.includes("openclaw") || !args.includes("gateway")) return undefined;
+    const tokenIndex = args.indexOf("--token");
+    if (tokenIndex >= 0 && typeof args[tokenIndex + 1] === "string" && args[tokenIndex + 1].trim()) {
+      return args[tokenIndex + 1];
+    }
+    const inline = args.find((argument) => argument.startsWith("--token="));
+    return inline?.slice("--token=".length).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * OpenClaw's CLI connects back to its Gateway using gateway.remote.token.
+ * Docker images may also pin the effective Gateway token on PID 1 with
+ * `--token`, which overrides gateway.auth.token. Keep all available sources
+ * aligned without ever printing the credential.
+ */
+function alignGatewaySelfConnection(config) {
+  const gateway = toRecord(config.gateway);
+  const auth = toRecord(gateway.auth);
+  const remote = toRecord(gateway.remote);
+  const configuredToken = typeof auth.token === "string" && auth.token.trim() ? auth.token : undefined;
+  const effectiveToken = gatewayCommandToken() || configuredToken;
+  if (!effectiveToken) return false;
+
+  const changed = auth.token !== effectiveToken || remote.token !== effectiveToken;
+  if (!changed) return false;
+  config.gateway = {
+    ...gateway,
+    auth: { ...auth, token: effectiveToken },
+    remote: { ...remote, token: effectiveToken },
+  };
+  return true;
 }
 
 function readExistingPluginConfig() {
@@ -2151,6 +2196,7 @@ async function installPlugin(pluginConfig) {
 
   // Update openclaw.json with provider config — only write non-skipped fields
   let config = readJsonFile(OPENCLAW_CONFIG) || {};
+  const gatewayTokenAligned = alignGatewaySelfConnection(config);
 
   config.plugins = toRecord(config.plugins);
   config.plugins.entries = toRecord(config.plugins.entries);
@@ -2163,6 +2209,7 @@ async function installPlugin(pluginConfig) {
 
   writeJsonFile(OPENCLAW_CONFIG, config);
   logSuccess(`${t("config_written")} ${OPENCLAW_CONFIG}`);
+  if (gatewayTokenAligned) logSuccess(t("gateway_token_aligned"));
 
   return pluginPath;
 }

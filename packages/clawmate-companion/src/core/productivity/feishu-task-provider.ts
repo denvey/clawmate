@@ -33,7 +33,7 @@ export interface FeishuTaskProviderOptions {
 const FEISHU_TASK_CAPABILITIES = {
   create: true,
   update: true,
-  delete: false,
+  delete: true,
   subtasks: false,
   assignees: true,
   reminders: true,
@@ -369,9 +369,18 @@ export class FeishuTaskProvider implements TaskProvider {
     return this.updateTask(id, { status: "todo", expectedRevision });
   }
 
-  async deleteTask(): Promise<void> {
-    throw new ClawMateError("飞书任务删除需要独立的高风险确认，当前 Provider 不执行删除", {
-      code: "XINMO_PROVIDER_OPERATION_UNSUPPORTED",
-    });
+  async deleteTask(id: string, expectedRevision?: number, confirmed = false): Promise<void> {
+    if (!confirmed) {
+      throw new ClawMateError("删除飞书任务需要用户明确确认", {
+        code: "XINMO_CONFIRMATION_REQUIRED",
+      });
+    }
+    const current = await this.getTask(id);
+    if (!current) return;
+    assertExpectedRevision(current, expectedRevision);
+    await this.run([
+      "task", "tasks", "delete", "--as", this.identity,
+      "--task-guid", id, "--format", "json", "--yes",
+    ]);
   }
 }

@@ -206,7 +206,7 @@ export class PolicyTaskProvider implements TaskProvider {
     return (await this.owner(id)).reopenTask(id, expectedRevision);
   }
 
-  async deleteTask(id: string, expectedRevision?: number): Promise<void> {
-    return (await this.owner(id)).deleteTask(id, expectedRevision);
+  async deleteTask(id: string, expectedRevision?: number, confirmed?: boolean): Promise<void> {
+    return (await this.owner(id)).deleteTask(id, expectedRevision, confirmed);
   }
 }

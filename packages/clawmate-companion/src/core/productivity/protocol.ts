@@ -127,7 +127,7 @@ export type ObserverAction =
   }
   | { type: "task.complete"; taskId: string; expectedRevision?: number }
   | { type: "task.reopen"; taskId: string; expectedRevision?: number }
-  | { type: "task.delete"; taskId: string; expectedRevision?: number }
+  | { type: "task.delete"; taskId: string; expectedRevision?: number; confirmed: boolean }
   | {
     type: "daily_plan.update";
     date: string;
@@ -201,6 +201,14 @@ export interface ObserverAnalyzeScreenshotRequest extends ObserverSnapshotReques
 
 export interface ObserverImproveTaskDraftRequest extends ObserverSnapshotRequest {
   title: string;
+}
+
+export type ObserverCompanionTestRequest = ObserverSnapshotRequest;
+
+export interface ObserverCompanionTestResult {
+  generated: boolean;
+  message?: ObserverCompanionMessage;
+  companion?: ObserverCompanionSnapshot;
 }
 
 export interface ObserverTaskDraftImprovement {

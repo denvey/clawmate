@@ -36,7 +36,7 @@ export interface TaskProvider extends ProviderIdentity {
   updateTask(id: string, input: UpdateTaskInput): Promise<Task>;
   completeTask(id: string, expectedRevision?: number): Promise<Task>;
   reopenTask(id: string, expectedRevision?: number): Promise<Task>;
-  deleteTask(id: string, expectedRevision?: number): Promise<void>;
+  deleteTask(id: string, expectedRevision?: number, confirmed?: boolean): Promise<void>;
 }
 
 export interface TimeProvider extends ProviderIdentity {

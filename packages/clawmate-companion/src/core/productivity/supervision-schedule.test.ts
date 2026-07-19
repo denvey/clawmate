@@ -22,6 +22,9 @@ function fakeOpenClaw(): {
   const runner: JsonCommandRunner = async (command, args) => {
     assert.equal(command, "openclaw-test");
     calls.push([...args]);
+    if (args[0] === "agent") {
+      return { payloads: [{ text: "测试问候" }] };
+    }
     if (args[0] !== "cron") throw new Error("unexpected command");
     if (args[1] === "status") {
       return { enabled: true, nextWakeAtMs: Date.parse("2026-07-10T00:30:00.000Z"), sqlitePath: "/tmp/cron.sqlite3" };
@@ -178,6 +181,22 @@ test("companion slot deploys on demand and setSlotCron rewrites the managed job"
   const lastEdit = fake.calls.filter((args) => args[1] === "edit").pop();
   assert.equal(flag(lastEdit ?? [], "--cron"), "17 16 * * *");
 
+  const revisionBeforeTest = rolled.revision;
+  await service.runCompanionTest(
+    "调用测试 gate 后生成问候",
+    "agent:main:clawmate-companion-test:run-1",
+  );
+  const agentCall = fake.calls.find((args) => args[0] === "agent");
+  assert.ok(agentCall);
+  assert.equal(flag(agentCall!, "--agent"), "main");
+  assert.match(flag(agentCall!, "--session-key") ?? "", /^agent:main:clawmate-companion-test:/);
+  assert.equal(flag(agentCall!, "--message"), "调用测试 gate 后生成问候");
+  assert.equal(agentCall!.includes("--deliver"), false);
+  assert.equal(agentCall!.includes("--reply-channel"), false);
+  assert.equal(agentCall!.includes("--reply-to"), false);
+  assert.equal(agentCall!.includes("--reply-account"), false);
+  assert.equal((await service.getState()).revision, revisionBeforeTest);
+
   await assert.rejects(() => service.setSlotCron("companion", "99 99 * * *"), /Cron 表达式无效/);
 
   // Undeployed slot → setSlotCron is a silent no-op.
@@ -187,4 +206,12 @@ test("companion slot deploys on demand and setSlotCron rewrites the managed job"
   });
   const after = await service.setSlotCron("companion", "9 12 * * *");
   assert.equal(after.slots.find((slot) => slot.id === "companion")?.jobId, undefined);
+
+  // Desktop testing remains available without a deployed random-chat cron.
+  await service.runCompanionTest(
+    "再次调用测试 gate 后生成问候",
+    "agent:main:clawmate-companion-test:run-2",
+  );
+  const lastAgentCall = fake.calls.filter((args) => args[0] === "agent").pop();
+  assert.equal(flag(lastAgentCall ?? [], "--message"), "再次调用测试 gate 后生成问候");
 });

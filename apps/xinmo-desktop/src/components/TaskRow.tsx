@@ -1,6 +1,6 @@
 import { Check, Clock3, ExternalLink, Pause, Play } from "lucide-react";
 import { taskExternalTarget } from "../lib/external-links";
-import { dueLabel, priorityLabel } from "../lib/format";
+import { dueLabel, priorityLabel, taskTierMark } from "../lib/format";
 import type { DesktopTask } from "../types";
 
 export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen, onFocus, onOpenExternal }: {
@@ -19,16 +19,26 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
   const ended = completed || cancelled;
   const estimatedMinutes = task.estimatedPomodoros ? task.estimatedPomodoros * 25 : undefined;
   const externalTarget = taskExternalTarget(task);
+  const tierMark = taskTierMark(task.tier);
   return (
     <div className={`task-row ${active ? "is-active" : ""} ${ended ? "is-complete" : ""} ${externalTarget ? "has-external" : ""}`}>
-      <button className="task-check" onClick={() => onToggle(task)} disabled={busy} aria-label={ended ? "重开任务" : "完成任务"}>
+      <button
+        className="task-check"
+        onClick={() => onToggle(task)}
+        disabled={busy}
+        aria-label={`${ended ? "重开任务" : "完成任务"} ${task.title}`}
+        title={ended ? "重新打开任务" : "标记任务已完成"}
+      >
         {ended && <Check size={14} />}
       </button>
       <button className="task-main" onClick={() => onOpen(task.id)} disabled={busy} aria-label={`打开任务 ${task.title}`}>
-        <span className="task-title">{task.title}</span>
+        <span className="task-title">
+          {tierMark && <span className="task-tier-mark" aria-hidden="true">{tierMark}</span>}
+          {task.title}
+        </span>
         <span className="task-meta">
           {task.tier === "frog" && <span className="tier-label tier-frog" title="今日青蛙：当日主线要务">🐸 青蛙</span>}
-          {task.tier === "habit" && <span className="tier-label tier-habit" title="习惯：需要养成的作息">🔁 习惯</span>}
+          {task.tier === "habit" && <span className="tier-label tier-habit" title="蝌蚪：需要养成的作息或习惯">•〰 蝌蚪</span>}
           <span className={`priority priority-${task.priority}`}>{priorityLabel(task.priority)}</span>
           {cancelled && <span className="ended-label">已取消</span>}
           {planned && <span className="planned-label">今日</span>}

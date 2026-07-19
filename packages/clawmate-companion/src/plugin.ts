@@ -26,6 +26,11 @@ import { analyzeScreenshotWithOpenClaw } from "./core/productivity/screenshot-an
 import { resolveWorldState, buildWorldContextLine } from "./core/world-state";
 import { CompanionStateService, RELATIONSHIP_DIMENSIONS } from "./core/companion-state";
 import { CompanionPresenceService, dailyMood } from "./core/companion-presence";
+import {
+  CompanionTestAuthorization,
+  companionTestPrompt,
+  companionTestSessionKey,
+} from "./core/companion-test";
 import type { RelationshipDelta, RelationshipDimensionKey } from "./core/companion-state";
 import { searchAndPersistSticker } from "./core/sticker";
 import type {
@@ -1112,7 +1117,6 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
   const characterPrepareStates = new Map<string, CharacterPrepareSessionState>();
   const observerServices = new Map<string, ObserverSyncService>();
   const classificationWorkerSchedules = new Map<string, Promise<void>>();
-
   const ensureClassificationWorker = (config: ClawMateConfig): Promise<void> => {
     const key = `${config.productivity.workspaceId}:${config.productivity.planningAgentId}`;
     const pending = classificationWorkerSchedules.get(key);
@@ -1151,6 +1155,13 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
       config: config.companion.presence,
     });
 
+  const companionTestAuthorizationFor = (config: ClawMateConfig): CompanionTestAuthorization =>
+    new CompanionTestAuthorization({
+      rootDir: config.productivity.dataRoot
+        ? path.join(api.resolvePath(config.productivity.dataRoot), "agents")
+        : undefined,
+    });
+
   registerObserverGateway({
     api,
     analyzeScreenshot: (request) => {
@@ -1160,6 +1171,47 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
     improveTaskDraft: (request) => {
       const config = resolveRuntimeConfig(api, { agentId: request.agentId });
       return improveTaskDraftWithOpenClaw(api, request, config.productivity.planningAgentId);
+    },
+    testCompanionChat: async (request) => {
+      const config = resolveRuntimeConfig(api, { agentId: request.agentId });
+      if (!config.companion.presence.enabled) {
+        throw new ClawMateError("请先启用随机问候并确认部署", {
+          code: "XINMO_PRESENCE_DISABLED",
+        });
+      }
+      const presence = companionPresenceFor(config, request.agentId);
+      const previousMessageIds = new Set((await presence.listMessages(20)).map((message) => message.id));
+      const sessionKey = companionTestSessionKey(request.agentId);
+      const authorization = companionTestAuthorizationFor(config);
+      const token = await authorization.arm(request.agentId, sessionKey);
+      try {
+        const runtime = createProductivityRuntime({
+          agentId: request.agentId,
+          workspaceId: config.productivity.workspaceId,
+          planningAgentId: config.productivity.planningAgentId,
+          rootDir: config.productivity.dataRoot
+            ? api.resolvePath(config.productivity.dataRoot)
+            : undefined,
+          okrProvider: config.productivity.okrProvider,
+          taskProvider: config.productivity.taskProvider,
+          timeProvider: config.productivity.timeProvider,
+          providerConfigs: config.productivity.providers,
+        });
+        await runtime.supervisionSchedules.runCompanionTest(companionTestPrompt(token), sessionKey);
+        const message = (await presence.listMessages(20))
+          .slice()
+          .reverse()
+          .find((candidate) => !previousMessageIds.has(candidate.id));
+        if (!message) {
+          throw new ClawMateError("OpenClaw 已运行测试，但 Agent 没有记录陪伴消息，请检查模型与工具调用日志", {
+            code: "XINMO_COMPANION_TEST_NO_MESSAGE",
+            transient: true,
+          });
+        }
+        return { generated: true, message };
+      } finally {
+        await authorization.revoke(request.agentId, token);
+      }
     },
     getService(agentId) {
       const pluginConfig = toRecord(api.pluginConfig) as PluginConfigInput;
@@ -1537,7 +1589,7 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
       || initialConfig.companion.presence.enabled;
     const companionTool: OpenClawPluginToolLike<Record<string, unknown>> = {
       name: "clawmate_companion",
-      description: "维护角色陪伴状态：查询或用枚举增量结算关系维度、记录角色透露的事实（setting 不可改，experience 可修订）、按中文情绪关键词搜索表情包并返回本地图片路径、主动问候前用 presence_gate 判定是否允许打扰，并用 presence_message 记录实际发出的问候正文。",
+      description: "维护角色陪伴状态：查询或用枚举增量结算关系维度、记录角色透露的事实（setting 不可改，experience 可修订）、按中文情绪关键词搜索表情包并返回本地图片路径、主动问候前用 presence_gate 判定是否允许打扰，并用 presence_message 记录实际发出的问候正文。presence_test_gate 仅接受桌面测试入口签发的一次性授权。",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -1545,7 +1597,7 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         properties: {
           action: {
             type: "string",
-            enum: ["relationship_get", "relationship_update", "list_facts", "reveal_fact", "delete_fact", "sticker", "presence_gate", "presence_message"],
+            enum: ["relationship_get", "relationship_update", "list_facts", "reveal_fact", "delete_fact", "sticker", "presence_gate", "presence_test_gate", "presence_message"],
           },
           trust: { type: "string", enum: RELATIONSHIP_DELTA_ENUM, description: "信任维度枚举增量" },
           closeness: { type: "string", enum: RELATIONSHIP_DELTA_ENUM, description: "亲密维度枚举增量" },
@@ -1555,6 +1607,7 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
           id: { type: "string", description: "事实 ID（修订 experience 或删除时必填）" },
           keyword: { type: "string", description: "表情包中文情绪关键词，如：加油、抱抱、摸鱼" },
           source: { type: "string", enum: ["random", "break"], description: "主动问候来源" },
+          testToken: { type: "string", description: "随机问候测试入口签发的一次性授权；仅 presence_test_gate 使用" },
         },
       },
       async execute(_toolCallId: string, params: Record<string, unknown>) {
@@ -1620,7 +1673,25 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
             });
             return respond(result);
           }
+          if (action === "presence_test_gate") {
+            const authorization = companionTestAuthorizationFor(config);
+            const authorized = await authorization.consume(
+              toolScope.agentId,
+              toolScope.sessionKey,
+              params.testToken,
+            );
+            if (!authorized) {
+              return respond({ ok: true, allowed: false, reason: "invalid_test_authorization" });
+            }
+            if (!config.companion.presence.enabled) {
+              return respond({ ok: true, allowed: false, reason: "disabled" });
+            }
+            return respond({ ok: true, allowed: true, test: true });
+          }
           if (action === "presence_gate") {
+            if (await companionTestAuthorizationFor(config).isTestSession(toolScope.agentId, toolScope.sessionKey)) {
+              return respond({ ok: true, allowed: false, reason: "test_requires_test_gate" });
+            }
             const presence = companionPresenceFor(config, toolScope.agentId);
             let focusRunning = false;
             let breakContext: { taskDescription: string; focusedMinutes: number } | undefined;
@@ -1677,6 +1748,12 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
             if (!config.companion.presence.enabled) throw new Error("主动陪伴功能未启用");
             if (params.source !== "random" && params.source !== "break") {
               throw new Error("source 必须是 random 或 break");
+            }
+            if (
+              await companionTestAuthorizationFor(config).isTestSession(toolScope.agentId, toolScope.sessionKey)
+              && !await companionTestAuthorizationFor(config).consumeMessagePermit(toolScope.agentId, toolScope.sessionKey)
+            ) {
+              throw new Error("随机问候测试必须先通过一次性测试 gate，且只能记录一条消息");
             }
             const message = await companionPresenceFor(config, toolScope.agentId).recordMessage({
               id: _toolCallId,

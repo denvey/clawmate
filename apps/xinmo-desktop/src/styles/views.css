@@ -2,9 +2,7 @@
 .focus-card { display: grid; gap: var(--sp-2); }
 .focus-card.status-running { border-color: color-mix(in oklch, var(--accent) 28%, var(--line)); background: linear-gradient(160deg, color-mix(in oklch, var(--accent) 5%, var(--surface)), var(--surface) 55%); }
 
-.day-summary { display: grid; gap: 5px; margin: -4px -6px 4px; padding: 6px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; cursor: pointer; transition: background-color 140ms ease-out; }
-.day-summary:hover { background: var(--fill); }
-.day-summary:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.day-summary { display: grid; gap: 5px; margin: -4px -6px 4px; padding: 6px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; }
 .day-summary__main { display: flex; align-items: center; gap: var(--sp-2); color: var(--faint); }
 .day-summary__main strong { color: var(--ink); font-size: 13px; font-weight: 650; }
 .day-summary__meter { flex: 1; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
@@ -45,6 +43,14 @@
 
 /* ===== Today: tasks card ===== */
 .task-section .section-heading { margin-bottom: var(--sp-2); }
+.task-pool-entry { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); width: 100%; min-height: 50px; margin-top: var(--sp-2); padding: 8px 10px; border: 0; border-radius: 10px; background: var(--fill); color: var(--muted); text-align: left; cursor: pointer; transition: background-color 140ms ease-out; }
+.task-pool-entry:hover { background: var(--fill-2); }
+.task-pool-entry:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.task-pool-entry > svg { color: var(--accent); }
+.task-pool-entry > span { min-width: 0; display: grid; gap: 2px; }
+.task-pool-entry strong { color: var(--ink); font-size: 12px; }
+.task-pool-entry small { overflow: hidden; color: var(--faint); font-size: var(--fs-caption); text-overflow: ellipsis; white-space: nowrap; }
+.task-pool-entry .task-pool-entry__action { display: flex; grid-auto-flow: column; align-items: center; gap: 2px; color: var(--accent-strong); font-size: var(--fs-caption); font-weight: 650; white-space: nowrap; }
 .classification-entry { display: grid; grid-template-columns: 24px minmax(0, 1fr) 20px; align-items: center; gap: var(--sp-2); width: 100%; min-height: 48px; margin-top: var(--sp-2); padding: 8px 10px; border: 0; border-radius: 10px; background: color-mix(in oklch, var(--warning) 8%, transparent); color: var(--warning); text-align: left; cursor: pointer; transition: background-color 140ms ease-out; }
 .classification-entry:hover { background: color-mix(in oklch, var(--warning) 13%, transparent); }
 .classification-entry > span { display: grid; gap: 2px; }
@@ -300,7 +306,7 @@
 .schedule-slot > input[type="time"] { width: 92px; min-width: 0; height: 34px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-sm); outline: 0; background: var(--surface-2); color: var(--ink); font-variant-numeric: tabular-nums; }
 .schedule-slot > input[type="time"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 14%, transparent); }
 .schedule-slot > input[type="time"]:disabled { opacity: 0.42; }
-.schedule-slot-random { justify-self: center; padding: 4px 10px; border-radius: var(--r-sm); background: var(--fill); color: var(--faint); font-size: var(--fs-footnote); font-weight: 550; }
+.schedule-slot-test { justify-self: end; min-width: 58px; }
 .schedule-confirmation { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0 2px; color: var(--muted); font-size: var(--fs-footnote); line-height: 1.45; }
 .schedule-confirmation input { width: 15px; height: 15px; flex: none; margin: 1px 0 0; accent-color: var(--accent); }
 .deploy-schedule { background: var(--accent); color: oklch(0.99 0 0); }

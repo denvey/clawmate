@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
+import desktopPackage from "../../package.json";
 import {
   discardSyncConflicts,
   getScreenCapturePermission,
@@ -16,6 +18,7 @@ import {
   saveVisionConfig,
   setPetEnabled,
   syncNow,
+  testCompanionChat,
   testSupervisionCapture,
   updateSupervision,
   updateSupervisionSchedule,
@@ -34,7 +37,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   initialGroup?: SettingsGroup;
 }) {
   const confirm = useConfirmation();
-  const [openGroup, setOpenGroup] = useState<SettingsGroup>(initialGroup);
+  const [openGroup, setOpenGroup] = useState<SettingsGroup | undefined>(initialGroup);
   const [interval, setIntervalValue] = useState(dashboard.supervision.captureIntervalMinutes);
   const [syncConfig, setSyncConfig] = useState<SyncConfig>();
   const [dataSources, setDataSources] = useState<ProductivityDataSources>(dashboard.dataSources);
@@ -49,7 +52,25 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   const [capturePermission, setCapturePermission] = useState<"checking" | "granted" | "missing">(isTauri ? "checking" : "granted");
   const [captureTestActive, setCaptureTestActive] = useState(false);
   const [petEnabled, setPetEnabledState] = useState(false);
+  const [petTestActive, setPetTestActive] = useState(false);
+  const [petTestMessage, setPetTestMessage] = useState<string>();
+  const [appVersion, setAppVersion] = useState(desktopPackage.version);
   const supervision = supervisionCopy(dashboard);
+  const companionSlot = scheduleDraft.slots.find((slot) => slot.id === "companion");
+  const companionTestReady = Boolean(
+    petEnabled
+    && syncConfig?.enabled
+    && companionSlot?.enabled
+    && companionSlot.jobId
+    && companionSlot.status !== "disabled",
+  );
+  const companionTestHint = !petEnabled
+    ? "请先在“专注与监督”中开启桌宠常驻"
+    : !syncConfig?.enabled
+      ? "请先在“同步与数据”中连接 OpenClaw"
+      : !companionSlot?.enabled || !companionSlot.jobId || companionSlot.status === "disabled"
+        ? "请先启用随机问候并确认部署"
+        : "直接调用 OpenClaw 测试，不处理其他待同步修改";
 
   const refreshCapturePermission = useCallback(async () => {
     try {
@@ -65,6 +86,10 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
     if (!dataSourcesDirty) setDataSources(dashboard.dataSources);
   }, [dashboard.dataSources, dataSourcesDirty]);
   useEffect(() => { void getPetEnabled().then(setPetEnabledState).catch(() => undefined); }, []);
+  useEffect(() => {
+    if (!isTauri) return;
+    void getVersion().then(setAppVersion).catch(() => undefined);
+  }, []);
 
   const togglePet = async () => {
     const next = !petEnabled;
@@ -146,6 +171,22 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
       setSyncMessage(reason instanceof Error ? reason.message : String(reason));
     } finally {
       if (!started) setCaptureTestActive(false);
+    }
+  };
+  const runPetNotificationTest = async () => {
+    if (petTestActive || !companionTestReady) return;
+    setPetTestActive(true);
+    setPetTestMessage(undefined);
+    try {
+      const result = await testCompanionChat();
+      await refresh();
+      setPetTestMessage(result.generated
+        ? "OpenClaw 已生成并投递问候，请查看桌宠窗口"
+        : "OpenClaw 已完成测试，但没有返回可展示的陪伴消息");
+    } catch (reason) {
+      setPetTestMessage(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setPetTestActive(false);
     }
   };
   const changeSchedule = (updater: (current: DesktopSupervisionSchedule) => DesktopSupervisionSchedule) => {
@@ -313,12 +354,12 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
     <section className="settings-view">
       <header className="settings-header">
         <button className="icon-button" onClick={onBack} aria-label="返回"><ArrowLeft size={18} /></button>
-        <div><span className="section-kicker">本地控制</span><h1>设置</h1></div>
+        <div><span className="section-kicker">本地控制 · 版本 {appVersion}</span><h1>设置</h1></div>
       </header>
 
       <div className="settings-accordion">
         <section className={`settings-group ${openGroup === "focus" ? "is-open" : ""}`}>
-          <button className="settings-group__trigger" onClick={() => setOpenGroup("focus")} aria-expanded={openGroup === "focus"}>
+          <button className="settings-group__trigger" onClick={() => setOpenGroup((current) => current === "focus" ? undefined : "focus")} aria-expanded={openGroup === "focus"}>
             <ShieldCheck size={19} /><span><strong>专注与监督</strong><small>{supervision.title} · {dashboard.supervision.captureIntervalMinutes} 分钟检查</small></span><ChevronDown size={17} />
           </button>
           {openGroup === "focus" && <div className="settings-group__content">
@@ -377,7 +418,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
         </section>
 
         <section className={`settings-group ${openGroup === "schedule" ? "is-open" : ""}`}>
-          <button className="settings-group__trigger" onClick={() => setOpenGroup("schedule")} aria-expanded={openGroup === "schedule"}>
+          <button className="settings-group__trigger" onClick={() => setOpenGroup((current) => current === "schedule" ? undefined : "schedule")} aria-expanded={openGroup === "schedule"}>
             <BellRing size={19} /><span><strong>每日联系</strong><small>{scheduleDraft.slots.filter((slot) => slot.enabled).length} 个提醒 · {scheduleDraft.scheduler.available ? "已连接" : "等待连接"}</small></span><ChevronDown size={17} />
           </button>
           {openGroup === "schedule" && <div className="settings-group__content schedule-settings">
@@ -419,10 +460,18 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
               <div className="schedule-slot-copy">
                 <strong>{supervisionSlotLabel(slot.id)}</strong>
                 <span className={`schedule-status status-${slot.status}`}>{scheduleStatusLabel(slot.status)}</span>
-                <small>{slot.id === "companion" ? `每日随机 · 休息时也会来问候 · ${scheduleRunLabel(slot.nextRunAt)}` : scheduleRunLabel(slot.nextRunAt)}</small>
+                <small>{slot.id === "companion"
+                  ? petTestMessage ?? `每日随机 · 休息时也会来问候 · ${scheduleRunLabel(slot.nextRunAt)}`
+                  : scheduleRunLabel(slot.nextRunAt)}</small>
               </div>
               {slot.id === "companion" ? (
-                <span className="schedule-slot-random" aria-label="陪伴问候时间每日随机">随机</span>
+                <button
+                  className="text-button schedule-slot-test"
+                  onClick={() => void runPetNotificationTest()}
+                  disabled={petTestActive || !companionTestReady}
+                  aria-label="测试随机问候人物效果"
+                  title={companionTestHint}
+                >{petTestActive ? "测试中" : "测试"}</button>
               ) : (
                 <input
                   type="time"
@@ -481,7 +530,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
         </section>
 
         <section className={`settings-group ${openGroup === "data" ? "is-open" : ""}`}>
-          <button className="settings-group__trigger" onClick={() => setOpenGroup("data")} aria-expanded={openGroup === "data"}>
+          <button className="settings-group__trigger" onClick={() => setOpenGroup((current) => current === "data" ? undefined : "data")} aria-expanded={openGroup === "data"}>
             <Database size={19} /><span><strong>目标与任务数据</strong><small>OKR {dataSources.okrMode === "local" ? "仅本地" : dataSources.okrMode === "remote" ? "飞书覆盖" : "本地 + 飞书"} · 任务 {dataSources.taskMode === "local" ? "仅本地" : dataSources.taskMode === "remote" ? "飞书覆盖" : "合并"}</small></span><ChevronDown size={17} />
           </button>
           {openGroup === "data" && <div className="settings-group__content data-source-settings">
@@ -516,7 +565,7 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
         </section>
 
         <section className={`settings-group ${openGroup === "sync" ? "is-open" : ""}`}>
-          <button className="settings-group__trigger" onClick={() => setOpenGroup("sync")} aria-expanded={openGroup === "sync"}>
+          <button className="settings-group__trigger" onClick={() => setOpenGroup((current) => current === "sync" ? undefined : "sync")} aria-expanded={openGroup === "sync"}>
             <Cloud size={19} /><span><strong>同步与数据</strong><small>{dashboard.sync.conflictEvents ? `${dashboard.sync.conflictEvents} 个冲突` : dashboard.sync.pendingEvents ? `${dashboard.sync.pendingEvents} 项待同步` : "数据已同步"}</small></span><ChevronDown size={17} />
           </button>
           {openGroup === "sync" && <div className="settings-group__content">

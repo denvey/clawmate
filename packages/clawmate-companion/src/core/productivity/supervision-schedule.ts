@@ -322,6 +322,36 @@ export class SupervisionScheduleService {
   }
 
   /**
+   * Run an isolated, test-only Agent turn through OpenClaw. The Agent records
+   * its message through the private presence test gate, and the desktop RPC
+   * returns that record directly. This intentionally does not depend on a
+   * deployed cron job or an external delivery channel, and it never mutates
+   * the schedule revision.
+   */
+  async runCompanionTest(prompt: string, sessionKey: string): Promise<void> {
+    const message = prompt.trim();
+    if (!message) {
+      throw new ClawMateError("随机问候测试提示不能为空", { code: "INVALID_REQUEST" });
+    }
+    const state = await this.getState();
+    const expectedSessionPrefix = `agent:${state.agentId}:clawmate-companion-test:`;
+    if (!sessionKey.startsWith(expectedSessionPrefix) || sessionKey.length > 300) {
+      throw new ClawMateError("随机问候测试会话无效", { code: "INVALID_REQUEST" });
+    }
+    const args = [
+      "agent",
+      "--agent", state.agentId,
+      "--session-key", sessionKey,
+      "--message", message,
+      "--timeout", "75",
+      "--json",
+    ];
+    await this.runner(this.command, args, {
+      timeoutMs: Math.max(this.timeoutMs, 90_000),
+    });
+  }
+
+  /**
    * Rewrite one deployed slot's cron in place (used by the daily random
    * re-roll of the companion slot). No-op when the slot is not deployed.
    */

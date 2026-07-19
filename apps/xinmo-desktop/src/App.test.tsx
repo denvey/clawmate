@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
+import { DailyPlanEditor } from "./components/TaskEditor";
+import { ConfirmationContext } from "./components/Confirmation";
 import * as backend from "./lib/backend";
 import { endFocusSession, getDashboardState, toggleTask } from "./lib/backend";
 import { FEISHU_OKR_HOME_URL } from "./lib/external-links";
@@ -222,7 +224,7 @@ describe("desktop interaction model", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "完成任务" }));
+    await user.click(screen.getByRole("button", { name: "完成任务 完成交互重设计" }));
     expect(onToggle).toHaveBeenCalledWith(task);
     expect(onOpen).not.toHaveBeenCalled();
     expect(onFocus).not.toHaveBeenCalled();
@@ -238,6 +240,26 @@ describe("desktop interaction model", () => {
     screen.getByRole("button", { name: "打开任务 完成交互重设计" }).focus();
     await user.keyboard("{Enter}");
     expect(onOpen).toHaveBeenCalledWith(task.id);
+  });
+
+  it("shows frog and tadpole marks inline with task titles", () => {
+    const props = {
+      active: false,
+      paused: false,
+      planned: true,
+      busy: false,
+      onOpen: vi.fn(),
+      onFocus: vi.fn(),
+      onToggle: vi.fn(),
+    };
+    const { rerender } = render(<TaskRow {...props} task={{ ...task, tier: "frog" }} />);
+    expect(screen.getByRole("button", { name: "打开任务 完成交互重设计" }).querySelector(".task-title")?.textContent)
+      .toBe("🐸完成交互重设计");
+
+    rerender(<TaskRow {...props} task={{ ...task, tier: "habit" }} />);
+    expect(screen.getByRole("button", { name: "打开任务 完成交互重设计" }).querySelector(".task-title")?.textContent)
+      .toBe("•〰完成交互重设计");
+    expect(screen.getByText("•〰 蝌蚪")).toBeTruthy();
   });
 
   it("keeps internal task details separate from the Feishu link", async () => {
@@ -307,7 +329,7 @@ describe("desktop interaction model", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "重开任务" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重开任务 完成交互重设计" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /开始专注/ })).toBeNull();
     expect(screen.getByText("已取消")).toBeTruthy();
   });
@@ -336,15 +358,64 @@ describe("desktop interaction model", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
 
-    expect((await screen.findByRole("button", { name: /专注与监督/ })).getAttribute("aria-expanded")).toBe("true");
+    const focusGroup = await screen.findByRole("button", { name: /专注与监督/ });
+    expect(focusGroup.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByText("Gateway URL")).toBeNull();
     const interval = screen.getByRole("slider", { name: "截屏间隔" });
     expect(interval.getAttribute("min")).toBe("1");
     expect(interval.getAttribute("step")).toBe("1");
 
-    await user.click(screen.getByRole("button", { name: /同步与数据/ }));
+    await user.click(focusGroup);
+    expect(focusGroup.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("slider", { name: "截屏间隔" })).toBeNull();
+
+    const syncGroup = screen.getByRole("button", { name: /同步与数据/ });
+    await user.click(syncGroup);
     await waitFor(() => expect(screen.getByText("Gateway URL")).toBeTruthy());
-    expect(screen.getByRole("button", { name: /专注与监督/ }).getAttribute("aria-expanded")).toBe("false");
+    expect(focusGroup.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(syncGroup);
+    expect(syncGroup.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Gateway URL")).toBeNull();
+  });
+
+  it("runs a real OpenClaw random greeting to test the pet effect", async () => {
+    const user = userEvent.setup();
+    const loadDashboard = backend.getDashboardState;
+    vi.spyOn(backend, "getDashboardState").mockImplementation(async () => {
+      const dashboard = await loadDashboard();
+      dashboard.supervisionSchedule.slots = dashboard.supervisionSchedule.slots.map((slot) => slot.id === "companion"
+        ? { ...slot, enabled: true, jobId: "mock-companion", status: "idle" }
+        : slot);
+      return dashboard;
+    });
+    vi.spyOn(backend, "getPetEnabled").mockResolvedValue(true);
+    vi.spyOn(backend, "getSyncConfig").mockResolvedValue({
+      enabled: true,
+      gatewayUrl: "http://127.0.0.1:18789",
+      agentId: "main",
+      deviceId: "desktop-test",
+      deviceName: "Test Mac",
+      workspaceId: "personal",
+      hasToken: true,
+    });
+    const testCompanionChat = vi.spyOn(backend, "testCompanionChat").mockResolvedValue({
+      generated: true,
+      message: { source: "random", text: "今天想从哪件小事开始？" },
+    });
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(screen.getByRole("button", { name: /每日联系/ }));
+    const testButton = await screen.findByRole("button", { name: "测试随机问候人物效果" });
+    expect(testButton.closest(".schedule-slot")?.textContent).toContain("陪伴问候");
+    expect(screen.queryByText("测试随机问候")).toBeNull();
+    await waitFor(() => expect((testButton as HTMLButtonElement).disabled).toBe(false));
+    await user.click(testButton);
+
+    await waitFor(() => expect(testCompanionChat).toHaveBeenCalledOnce());
+    expect(screen.getByText("OpenClaw 已生成并投递问候，请查看桌宠窗口")).toBeTruthy();
+    expect(screen.queryByText("直接调用 OpenClaw 测试，不处理其他待同步修改")).toBeNull();
   });
 
   it("configures local, Feishu replacement, and merged data sources in Settings", async () => {
@@ -352,6 +423,7 @@ describe("desktop interaction model", () => {
     const save = vi.spyOn(backend, "saveDataSources");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    expect(screen.getByText("本地控制 · 版本 0.1.23")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
 
     const okrModes = screen.getByRole("group", { name: "OKR 数据来源" });
@@ -574,6 +646,84 @@ describe("desktop interaction model", () => {
     expect(create).toHaveBeenCalledWith("整理发布说明", { addToToday: true });
   });
 
+  it("surfaces unplanned work through one task-management entry", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const activeCount = dashboard.tasks.filter((item) => item.status !== "completed" && item.status !== "cancelled").length;
+    dashboard.dailyPlan = undefined;
+    dashboard.dailySummary = {
+      ...dashboard.dailySummary,
+      planned: 0,
+      completed: 0,
+      completionRate: 0,
+      unfinished: 0,
+      plannedTaskIds: [],
+      completedTaskIds: [],
+    };
+
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={async () => true}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    expect(screen.getByText("今天还没安排任务")).toBeTruthy();
+    expect(screen.getByText(`待办池还有 ${activeCount} 项未完成任务，可从下方选择加入今天。`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /等待确认目标路径/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "管理任务" }));
+    expect(screen.getByRole("dialog", { name: "管理任务" })).toBeTruthy();
+    expect(screen.getByText("在一处处理任务")).toBeTruthy();
+    expect(screen.getByText("勾选加入今天；完成、目标归属和删除都在对应任务行内处理。")).toBeTruthy();
+  });
+
+  it("separates plan selection from completion and folds completed history", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const completed = dashboard.tasks[0];
+    const active = dashboard.tasks[1];
+    completed.status = "completed";
+    active.status = "todo";
+    dashboard.tasks.push({
+      ...task,
+      id: "historical-completed",
+      title: "很久以前已经完成的任务",
+      status: "completed",
+    });
+    dashboard.dailyPlan = {
+      date: dashboard.dailySummary.date,
+      taskIds: [completed.id],
+      revision: 3,
+      syncState: "synced",
+    };
+    dashboard.dailySummary.plannedTaskIds = [completed.id];
+    dashboard.dailySummary.completedTaskIds = [completed.id];
+    const expectedTaskIds = dashboard.tasks
+      .filter((item) => item.status !== "cancelled" && (item.id === completed.id || item.status !== "completed"))
+      .map((item) => item.id);
+    const save = vi.spyOn(backend, "updateDailyPlan").mockResolvedValue(dashboard.dailyPlan);
+
+    render(<DailyPlanEditor dashboard={dashboard} onClose={vi.fn()} onSaved={vi.fn().mockResolvedValue(undefined)} onDeleted={vi.fn().mockResolvedValue(undefined)} onStatusChanged={vi.fn().mockResolvedValue(undefined)} />);
+
+    const completedSelection = screen.getByRole("checkbox", { name: `从今日移除 ${completed.title}` });
+    const completedRow = completedSelection.closest(".plan-task-option");
+    expect(completedRow).toBeTruthy();
+    expect(within(completedRow as HTMLElement).getAllByText("已完成").length).toBeGreaterThan(0);
+    await user.click(screen.getByText("历史已完成"));
+    expect(screen.getByText("很久以前已经完成的任务")).toBeTruthy();
+
+    const activeSelection = screen.getByRole("checkbox", { name: `加入今日 ${active.title}` });
+    const activeRow = activeSelection.closest(".plan-task-option");
+    expect(activeRow).toBeTruthy();
+    expect(within(activeRow as HTMLElement).getByText("待办")).toBeTruthy();
+    expect(within(activeRow as HTMLElement).getByText("未加入")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "全部加入" }));
+    expect(screen.getByRole("checkbox", { name: `从今日移除 ${active.title}` })).toBeTruthy();
+    expect(within(activeRow as HTMLElement).getByText("已加入今日")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+    expect(save).toHaveBeenCalledWith(expectedTaskIds, dashboard.dailyPlan.note);
+  });
+
   it("uses AI to polish the draft and waits for confirmation before creating a breakdown", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
@@ -651,15 +801,141 @@ describe("desktop interaction model", () => {
     expect(create).toHaveBeenCalledWith("新项目", "kr-sync");
   });
 
-  it("opens one compact classification entry and confirms selected paths in a batch", async () => {
+  it("confirms a task path from the unified task manager", async () => {
     const user = userEvent.setup();
     const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({ ...task, ...input }));
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: /等待确认目标路径/ }));
-    const dialog = await screen.findByRole("dialog", { name: "确认任务归属" });
+    await user.click(await screen.findByRole("button", { name: "管理任务" }));
+    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
     const select = within(dialog).getByRole("combobox");
     await user.selectOptions(select, "project:project-desktop");
-    await user.click(within(dialog).getByRole("button", { name: "确认所选" }));
+    await user.click(within(dialog).getByRole("button", { name: "保存更改" }));
     expect(update).toHaveBeenCalledWith("task-privacy", expect.objectContaining({ projectId: "project-desktop", keyResultId: "kr-native" }));
+  });
+
+  it("keeps earlier tasks removed while deleting more tasks from the manager", async () => {
+    const user = userEvent.setup();
+    const remove = vi.spyOn(backend, "deleteTask").mockResolvedValue();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "管理任务" }));
+    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
+    await user.click(within(dialog).getByRole("button", { name: "删除任务 补齐截图隐私设置" }));
+    await user.click(await screen.findByRole("button", { name: /^删除任务$/ }));
+
+    expect(remove).toHaveBeenCalledWith("task-privacy");
+    await waitFor(() => expect(within(dialog).queryByText("补齐截图隐私设置")).toBeNull());
+
+    await user.click(within(dialog).getByRole("button", { name: "删除任务 完成菜单栏番茄钟" }));
+    await user.click(await screen.findByRole("button", { name: /^删除任务$/ }));
+
+    expect(remove).toHaveBeenNthCalledWith(2, "task-desktop");
+    await waitFor(() => expect(within(dialog).queryByText("完成菜单栏番茄钟")).toBeNull());
+    expect(within(dialog).queryByText("补齐截图隐私设置")).toBeNull();
+  });
+
+  it("manually completes a task from the unified task manager", async () => {
+    const user = userEvent.setup();
+    const toggle = vi.spyOn(backend, "toggleTask").mockResolvedValue();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "管理任务" }));
+    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
+    await user.click(within(dialog).getByRole("button", { name: "标记任务已完成 补齐截图隐私设置" }));
+
+    expect(toggle).toHaveBeenCalledWith("task-privacy", true);
+    const activePool = within(dialog).getByLabelText("未完成任务待办池");
+    await waitFor(() => expect(within(activePool).queryByText("补齐截图隐私设置")).toBeNull());
+    await user.click(within(dialog).getByText("历史已完成"));
+    expect(within(dialog).getByRole("button", { name: "重新打开任务 补齐截图隐私设置" })).toBeTruthy();
+  });
+
+  it("permanently deletes a Feishu task after explicit confirmation and syncs immediately", async () => {
+    const user = userEvent.setup();
+    const remove = vi.spyOn(backend, "deleteTask").mockResolvedValue();
+    const sync = vi.spyOn(backend, "syncNow").mockResolvedValue();
+    render(<App />);
+
+    await user.click((await screen.findAllByRole("button", { name: "打开任务 验证飞书任务同步" }))[0]);
+    await user.click(await screen.findByRole("button", { name: "删除飞书任务" }));
+
+    const confirmation = await screen.findByRole("alertdialog");
+    expect(within(confirmation).getByText(/从飞书和心魔中永久删除，此操作不可撤销/)).toBeTruthy();
+    await user.click(within(confirmation).getByRole("button", { name: "删除飞书任务" }));
+
+    expect(remove).toHaveBeenCalledWith("task-provider");
+    await waitFor(() => expect(sync).toHaveBeenCalledOnce());
+  });
+
+  it("allows a conflicted task to be deleted while keeping ownership editing locked", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const conflictedTask: DesktopTask = {
+      ...dashboard.tasks[0],
+      id: "task-conflict",
+      title: "同步冲突任务",
+      provider: "feishu",
+      classificationStatus: "needs_confirmation",
+      syncState: "conflict",
+    };
+    dashboard.tasks = [conflictedTask];
+    dashboard.dailyPlan = {
+      date: dashboard.dailySummary.date,
+      taskIds: [conflictedTask.id],
+      revision: 4,
+      syncState: "conflict",
+    };
+    const remove = vi.spyOn(backend, "deleteTask").mockResolvedValue();
+    const onDeleted = vi.fn().mockResolvedValue(undefined);
+    let confirmAction: (() => void | Promise<void>) | undefined;
+    render(
+      <ConfirmationContext.Provider value={(options) => { confirmAction = options.action; }}>
+        <DailyPlanEditor
+          dashboard={dashboard}
+          onClose={vi.fn()}
+          onSaved={vi.fn().mockResolvedValue(undefined)}
+          onDeleted={onDeleted}
+          onStatusChanged={vi.fn().mockResolvedValue(undefined)}
+        />
+      </ConfirmationContext.Provider>,
+    );
+
+    expect(screen.getByText("同步冲突，目标归属暂不可修改；仍可删除任务")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "目标归属 同步冲突任务" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "删除飞书任务 同步冲突任务" }));
+    expect(confirmAction).toBeTypeOf("function");
+    await act(async () => { await confirmAction?.(); });
+
+    expect(remove).toHaveBeenCalledWith("task-conflict");
+    expect(onDeleted).toHaveBeenCalledWith(conflictedTask);
+    await waitFor(() => expect(screen.queryByText("同步冲突任务")).toBeNull());
+  });
+
+  it("keeps a task visible after adding it to Today and marking it complete", async () => {
+    const user = userEvent.setup();
+    const created = await backend.createTask("完成心魔应用");
+    try {
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: "管理任务" }));
+      const manager = await screen.findByRole("dialog", { name: "管理任务" });
+      await user.click(within(manager).getByRole("checkbox", { name: "加入今日 完成心魔应用" }));
+      await user.click(within(manager).getByRole("button", { name: "保存更改" }));
+
+      const taskButton = await screen.findByRole("button", { name: "打开任务 完成心魔应用" });
+      const taskRow = taskButton.closest(".task-row");
+      expect(taskRow).toBeTruthy();
+      await user.click(within(taskRow as HTMLElement).getByRole("button", { name: "完成任务 完成心魔应用" }));
+
+      await waitFor(() => {
+        const completedGroup = document.querySelector("details.completed-group") as HTMLDetailsElement | null;
+        expect(completedGroup?.open).toBe(true);
+        expect(within(completedGroup as HTMLElement).getByRole("button", { name: "打开任务 完成心魔应用" })).toBeTruthy();
+      });
+      const completedGroup = document.querySelector("details.completed-group") as HTMLDetailsElement;
+      expect(within(completedGroup).getByText("今日已完成 1")).toBeTruthy();
+    } finally {
+      await backend.deleteTask(created.id);
+    }
   });
 });

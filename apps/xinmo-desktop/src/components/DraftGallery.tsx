@@ -1,9 +1,16 @@
 import { CompanionCard } from "./CompanionCard";
-import { CompanionPet } from "./PetWindow";
+import { CompanionPet, type PetDialogMessage } from "./PetWindow";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
 import type { CompanionMode } from "../types";
 
 const MODES: CompanionMode[] = ["push", "care", "neutral"];
+const NOTIFICATION_PREVIEW: PetDialogMessage[] = [{
+  id: "draft-supervision-preview",
+  source: "supervision",
+  label: "注意力偏离",
+  text: "好像有点跑偏了，先回到当前任务吧。",
+  dismissible: true,
+}];
 
 /**
  * 阶段0 静态草稿画廊（纯前端 mock，不接真实数据）。
@@ -55,6 +62,10 @@ export function DraftGallery() {
           </div>
           <div className="draft-pet">
             <CompanionPet companion={COMPANION_FIXTURES.care} />
+          </div>
+          <small>监督通知 · 走近后切换高清半身提醒动作</small>
+          <div className="draft-pet is-notification-preview">
+            <CompanionPet companion={COMPANION_FIXTURES.push} dialogMessages={NOTIFICATION_PREVIEW} />
           </div>
         </div>
       </div>
