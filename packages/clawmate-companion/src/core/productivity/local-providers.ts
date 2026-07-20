@@ -85,8 +85,11 @@ function normalizedTask(task: Task): Task {
   return {
     ...task,
     tier: task.tier ?? (task.keyResultId ? "frog" : "side"),
+    completedPomodoros: task.completedPomodoros ?? 0,
     classification: normalizedClassification(task.classification, task.keyResultId ? "classified" : "unclassified"),
     origin: task.origin ?? { type: "migration", createdAt: task.createdAt },
+    acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
+    acceptanceEvidence: [...(task.acceptanceEvidence ?? [])],
   };
 }
 
@@ -164,6 +167,11 @@ export class LocalTaskProvider implements TaskProvider {
       estimatedPomodoros: input.estimatedPomodoros,
       completedPomodoros: 0,
       tags: [...(input.tags ?? [])],
+      codexThreadId: input.codexThreadId,
+      workflowState: input.workflowState,
+      acceptanceCriteria: [...(input.acceptanceCriteria ?? [])],
+      acceptanceEvidence: [...(input.acceptanceEvidence ?? [])],
+      reviewNote: input.reviewNote,
       providerRef: { provider: "local", externalId: "" },
     };
     task.providerRef!.externalId = task.id;
@@ -187,6 +195,8 @@ export class LocalTaskProvider implements TaskProvider {
         ...input,
         origin: current.origin,
         title: input.title?.trim() || current.title,
+        parentTaskId: input.parentTaskId ?? current.parentTaskId,
+        priority: input.priority ?? current.priority,
         tier: input.tier ?? current.tier,
         description: input.description === undefined
           ? current.description
@@ -206,6 +216,22 @@ export class LocalTaskProvider implements TaskProvider {
         estimatedPomodoros: input.estimatedPomodoros === undefined
           ? current.estimatedPomodoros
           : input.estimatedPomodoros ?? undefined,
+        completedPomodoros: input.completedPomodoros ?? current.completedPomodoros ?? 0,
+        codexThreadId: input.codexThreadId === undefined
+          ? current.codexThreadId
+          : input.codexThreadId ?? undefined,
+        workflowState: input.workflowState === undefined
+          ? current.workflowState
+          : input.workflowState ?? undefined,
+        acceptanceCriteria: input.acceptanceCriteria
+          ? [...input.acceptanceCriteria]
+          : [...(current.acceptanceCriteria ?? [])],
+        acceptanceEvidence: input.acceptanceEvidence
+          ? [...input.acceptanceEvidence]
+          : [...(current.acceptanceEvidence ?? [])],
+        reviewNote: input.reviewNote === undefined
+          ? current.reviewNote
+          : input.reviewNote ?? undefined,
         assigneeIds: input.assigneeIds ? [...input.assigneeIds] : current.assigneeIds,
         tags: input.tags ? [...input.tags] : current.tags,
         status,

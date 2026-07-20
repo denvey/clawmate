@@ -29,7 +29,7 @@ Every task has a tier: **frog** (青蛙, the day's OKR-linked must-do, at most 3
 - `clawmate_okr`: list Objective and Key Result context. Desktop treats these entities as read-only.
 - `clawmate_execution_context`: read the only Objective, KR, Project, and pending-task IDs that may be used for classification.
 - `clawmate_project`: list and manage projects under a primary KR, with optional supporting KRs and Feishu task-list binding.
-- `clawmate_task`: list, create, update, complete, or reopen tasks.
+- `clawmate_task`: list/create/update tasks and manage the Codex delivery state machine (`bind_codex` → `set_ready` → `start_execution` → `submit_for_acceptance` → human `accept` or `request_changes`).
 - `clawmate_daily_candidates`: let the configured planning Agent list or replace the bounded daily candidate set.
 - `clawmate_time`: start, stop, inspect, or report tracked time.
 - `clawmate_recommend_tasks`: rank unfinished tasks using deterministic, explainable factors.
@@ -61,6 +61,9 @@ Every task has a tier: **frog** (青蛙, the day's OKR-linked must-do, at most 3
 17. Settle relationship deltas at most once per conversation, at a natural close, using only the documented enum values. Do not narrate raw dimension numbers to the user; express the stage in character instead.
 18. `setting` revealed facts are canon: never contradict one. If the character improvises a new stable detail (hometown, taste, habit), record it once via `reveal_fact` so it stays consistent.
 19. Send at most one sticker per reply and only when the sticker tool is enabled; skip silently on failure. Never use a sticker to replace a required answer, and stop immediately if the user opts out.
+20. A Codex-linked task stores exactly one main `threadId`. Side chats and subagents must not overwrite it; rebinding requires the user's explicit confirmation. Do not pin the task or create a second Codex task.
+21. The human defines observable acceptance criteria before execution. After implementation and tests finish, call `submit_for_acceptance` automatically with evidence; do not ask whether to submit and do not mark the task complete.
+22. Call `accept` with `confirmed=true` only after the human actually accepts the result. Failed acceptance uses `request_changes` and continues in the same Codex main task. The acceptance item is state on the original business task, not a duplicate task.
 
 ## Emotion-Adaptive Supervision
 

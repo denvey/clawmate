@@ -17,6 +17,7 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
   const completed = task.status === "completed";
   const cancelled = task.status === "cancelled";
   const ended = completed || cancelled;
+  const acceptanceRequired = Boolean(task.codexThreadId && !ended && task.workflowState !== "accepted");
   const estimatedMinutes = task.estimatedPomodoros ? task.estimatedPomodoros * 25 : undefined;
   const externalTarget = taskExternalTarget(task);
   const tierMark = taskTierMark(task.tier);
@@ -25,9 +26,9 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
       <button
         className="task-check"
         onClick={() => onToggle(task)}
-        disabled={busy}
-        aria-label={`${ended ? "重开任务" : "完成任务"} ${task.title}`}
-        title={ended ? "重新打开任务" : "标记任务已完成"}
+        disabled={busy || acceptanceRequired}
+        aria-label={acceptanceRequired ? `${task.title} 需要先完成人工验收` : `${ended ? "重开任务" : "完成任务"} ${task.title}`}
+        title={acceptanceRequired ? "请先返回 Codex 完成人工验收" : ended ? "重新打开任务" : "标记任务已完成"}
       >
         {ended && <Check size={14} />}
       </button>
@@ -44,6 +45,12 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
           {planned && <span className="planned-label">今日</span>}
           {task.classificationStatus === "unclassified" || task.classificationStatus === "classifying" ? <span className="classification-label">AI 归类中</span> : null}
           {task.classificationStatus === "needs_confirmation" || task.classificationStatus === "failed" ? <span className="classification-label needs-confirmation">待确认路径</span> : null}
+          {task.workflowState === "defining" && <span className="workflow-label">定义中</span>}
+          {task.workflowState === "ready" && <span className="workflow-label">待执行</span>}
+          {task.workflowState === "executing" && <span className="workflow-label">AI 执行中</span>}
+          {task.workflowState === "awaiting_acceptance" && <span className="workflow-label awaiting">待验收</span>}
+          {task.workflowState === "changes_requested" && <span className="workflow-label changes">待返工</span>}
+          {task.workflowState === "accepted" && <span className="workflow-label accepted">已验收</span>}
           {dueLabel(task.dueAt) && <span>{dueLabel(task.dueAt)}</span>}
           {estimatedMinutes && <span className="task-estimate"><Clock3 size={11} />{estimatedMinutes} 分钟</span>}
         </span>

@@ -15,9 +15,52 @@ Xinmo Desktop (Tauri 2)
 ├── SQLite cache + outbox
 ├── privacy-controlled activity capture
 └── replaceable sync client to the Gateway/provider authority
+
+Codex App
+├── Streamable HTTP MCP → NAS Xinmo plugin
+└── codex://threads/<threadId> ← Xinmo Desktop
 ```
 
 The Desktop cache is not a second task authority. Feishu 茜茜, 微信 Clawbot and Desktop can resolve the same personal workspace, while an external 陶然 Agent must be configured with a separate workspace. Request parameters cannot switch that mapping.
+
+## Codex task delivery loop
+
+The plugin exposes an authenticated, stateless Streamable HTTP MCP endpoint at `POST /api/v1/xinmo/mcp`. It reuses OpenClaw Gateway authentication and exposes only the bounded execution tools needed by Codex. Configure Codex in `~/.codex/config.toml` (or a trusted project's `.codex/config.toml`):
+
+```toml
+[mcp_servers.xinmo]
+url = "https://your-nas.example.com/api/v1/xinmo/mcp"
+bearer_token_env_var = "XINMO_GATEWAY_TOKEN"
+required = true
+```
+
+`XINMO_GATEWAY_TOKEN` is the same Gateway bearer credential used by Desktop, but Codex receives it from its own environment; the plugin and repo never persist the secret. Codex App, the IDE extension, and CLI share these MCP configuration layers.
+
+Install the user-scoped Codex workflow skill on the computer that runs Codex (not on the NAS):
+
+```bash
+npx @clawmate/clawmate codex-skill
+```
+
+Codex can invoke it automatically when the request mentions Xinmo. In Codex App, enabled skills appear automatically after typing `/`; choose **心魔任务工作流** from that list. In CLI/IDE, use the built-in `/skills` picker or `$xinmo-workflow`. No separate custom slash command is required. The older `/prompts:*` custom-command mechanism is deprecated and is not used here.
+
+A task stores one optional `codexThreadId` plus `workflowState`, human-authored `acceptanceCriteria`, AI-authored `acceptanceEvidence`, and an optional `reviewNote`. The enforced state path is:
+
+```text
+bind_codex → defining → set_ready → ready
+                              ↓ user says execute
+                          executing
+                              ↓ AI automatically submits evidence
+                    awaiting_acceptance
+                       ↙             ↘
+       request_changes                 accept(confirmed=true)
+       changes_requested               accepted + completed
+              └──────── start_execution ────────┘
+```
+
+The acceptance item is state on the original task, not a second business task. AI cannot call the normal completion action for a bound task, and `accept` requires explicit human confirmation. Rebinding a different thread also requires confirmation, preventing a side chat or subagent from replacing the main task. No pinning, Sidecar, Executor, or worktree is involved in this loop.
+
+Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
 
 ## Observer synchronization
 

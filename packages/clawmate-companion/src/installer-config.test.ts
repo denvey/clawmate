@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const { alignGatewaySelfConnection, gatewayRemoteUsesSelfConnection } = require("../../../bin/clawmate.cjs").__testing as {
+const { alignGatewaySelfConnection, gatewayRemoteUsesSelfConnection, installCodexSkill } = require("../../../bin/clawmate.cjs").__testing as {
   alignGatewaySelfConnection: (config: Record<string, unknown>, commandToken?: string) => boolean;
   gatewayRemoteUsesSelfConnection: (remote: Record<string, unknown>) => boolean;
+  installCodexSkill: (targetRoot: string) => string;
 };
 
 test("installer preserves credentials for a distinct remote Gateway", () => {
@@ -29,4 +33,15 @@ test("installer aligns self-connection credentials only for local Gateway URLs",
     assert.equal(alignGatewaySelfConnection(config, "effective"), true);
     assert.equal(config.gateway.remote.token, "effective");
   }
+});
+
+test("installer copies the Xinmo workflow skill into a Codex user skill root", (t) => {
+  const targetRoot = fs.mkdtempSync(path.join(os.tmpdir(), "xinmo-codex-skills-"));
+  t.after(() => fs.rmSync(targetRoot, { recursive: true, force: true }));
+
+  const destination = installCodexSkill(targetRoot);
+
+  assert.equal(destination, path.join(targetRoot, "xinmo-workflow"));
+  assert.equal(fs.existsSync(path.join(destination, "SKILL.md")), true);
+  assert.equal(fs.existsSync(path.join(destination, "agents", "openai.yaml")), true);
 });

@@ -6,6 +6,7 @@ import {
   endFocusSession,
   getDashboardState,
   isTauri,
+  openCodexThread,
   openExternalUrl,
   pauseFocusSession,
   resumeFocusSession,
@@ -276,6 +277,14 @@ function MainApp() {
               `open-external-${task.id}`,
               () => openExternalUrl(target),
               task.externalUrl ? "已在飞书中打开" : "飞书未提供该任务的直达链接，已打开飞书任务",
+            );
+          }}
+          onOpenCodex={(task) => {
+            if (!task.codexThreadId) return;
+            void run(
+              `open-codex-${task.id}`,
+              () => openCodexThread(task.codexThreadId!),
+              "已返回关联的 Codex 主任务",
             );
           }}
         />

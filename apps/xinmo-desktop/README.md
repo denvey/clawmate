@@ -22,6 +22,7 @@ OpenClaw can run remotely and does not need to be installed on the user's Mac. A
 - When visual analysis explicitly reports a task deviation, send a non-blocking macOS notification and show an in-app warning with a direct return-to-task action; rate-limit repeated warnings per focus session.
 - Present today's focus sessions, time segments, and retained activity summaries as one local timeline.
 - Preserve provider-supplied Feishu links and offer a separate, always-visible “Open in Feishu” action for Feishu entities without replacing Xinmo's internal task-detail interaction.
+- Cache the Codex main-task association and enforced acceptance state, show human criteria and AI evidence, prioritize pending acceptance by Project/KR context, and return to the same local Codex task through `codex://threads/<threadId>` without pinning or creating another task.
 - Use app-only activity classification by default; OpenClaw AI analysis reuses the authenticated Gateway connection and still requires explicit screenshot-upload consent.
 - Keep small screenshots lossless; resize oversized Retina PNG captures in memory and encode a bounded JPEG before OpenClaw upload, without writing a second image to disk.
 

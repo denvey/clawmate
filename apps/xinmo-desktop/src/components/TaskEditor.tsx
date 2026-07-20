@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Compass, ExternalLink, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { deleteTask, endFocusSession, endLegacyTimeEntry, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
 import { useConfirmation } from "./Confirmation";
@@ -51,6 +51,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
     const selected = selectedTaskIds.has(task.id);
     const completed = task.status === "completed";
     const conflict = task.syncState === "conflict";
+    const acceptanceRequired = Boolean(task.codexThreadId && !completed && task.workflowState !== "accepted");
     const status = completed ? "已完成" : task.status === "in_progress" ? "进行中" : "待办";
     const provider = task.provider === "feishu" ? "飞书" : task.provider === "local" ? "本地" : task.provider;
     const tierMark = taskTierMark(task.tier);
@@ -118,9 +119,9 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
             type="button"
             className={`plan-task-status-action ${completed ? "is-completed" : ""}`}
             onClick={() => changeTaskStatus(task, !completed)}
-            disabled={busy}
-            aria-label={`${completed ? "重新打开任务" : "标记任务已完成"} ${task.title}`}
-            title={completed ? "重新打开任务" : "标记任务已完成"}
+            disabled={busy || acceptanceRequired}
+            aria-label={acceptanceRequired ? `${task.title} 需要先完成人工验收` : `${completed ? "重新打开任务" : "标记任务已完成"} ${task.title}`}
+            title={acceptanceRequired ? "请先返回 Codex 完成人工验收" : completed ? "重新打开任务" : "标记任务已完成"}
           >
             {completed ? <RotateCcw size={15} /> : <CircleCheck size={15} />}
           </button>
@@ -467,13 +468,23 @@ export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }:
   </div>;
 }
 
-export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpenExternal }: {
+const workflowCopy: Record<NonNullable<DesktopTask["workflowState"]>, string> = {
+  defining: "定义需求与验收标准",
+  ready: "已就绪，等待执行",
+  executing: "Codex 执行中",
+  awaiting_acceptance: "等待人工验收",
+  changes_requested: "验收退回，等待返工",
+  accepted: "已通过验收",
+};
+
+export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpenExternal, onOpenCodex }: {
   task: DesktopTask;
   dashboard: DashboardState;
   onClose: () => void;
   onSaved: (task: DesktopTask) => Promise<void>;
   onDeleted: (task: DesktopTask) => Promise<void>;
   onOpenExternal: (task: DesktopTask) => void;
+  onOpenCodex: (task: DesktopTask) => void;
 }) {
   const confirm = useConfirmation();
   const [title, setTitle] = useState(task.title);
@@ -486,6 +497,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
   const [projectId, setProjectId] = useState(task.projectId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [taskIdCopied, setTaskIdCopied] = useState(false);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
@@ -546,6 +558,15 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
     });
   };
 
+  const copyTaskId = async () => {
+    try {
+      await navigator.clipboard.writeText(task.id);
+      setTaskIdCopied(true);
+    } catch {
+      setError("无法自动复制，请手动选择 taskId");
+    }
+  };
+
   return (
     <div className="task-editor-backdrop">
       <section className="task-editor" role="dialog" aria-modal="true" aria-labelledby="task-editor-title">
@@ -555,6 +576,12 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
             <h2 id="task-editor-title">编辑任务</h2>
           </div>
           <div className="task-editor__header-actions">
+            {task.codexThreadId && (
+              <button className="text-button codex-detail-link" onClick={() => onOpenCodex(task)} disabled={busy}>
+                <Code2 size={14} />
+                <span>返回 Codex</span>
+              </button>
+            )}
             {task.provider === "feishu" && (
               <button className="text-button external-detail-link" onClick={() => onOpenExternal(task)} disabled={busy}>
                 <ExternalLink size={14} />
@@ -567,6 +594,13 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
           </div>
         </header>
         <form onSubmit={save}>
+          <div className="codex-binding-row">
+            <span><strong>心魔 taskId</strong><small>{task.codexThreadId ? "已关联 Codex 主任务" : "复制到新 Codex 任务以建立关联"}</small></span>
+            <code title={task.id}>{task.id}</code>
+            <button type="button" className="text-button" onClick={() => void copyTaskId()} disabled={busy} aria-label="复制心魔 taskId">
+              <Copy size={14} />{taskIdCopied ? "已复制" : "复制"}
+            </button>
+          </div>
           <label className="editor-field">
             <span>标题</span>
             <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={500} autoFocus />
@@ -633,6 +667,18 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
           <div className={`classification-note status-${task.classificationStatus}`}>
             <Compass size={15} /><span>{task.classificationStatus === "classified" ? "目标路径已确认" : task.classificationStatus === "classifying" ? "AI 正在归类" : task.classificationStatus === "failed" ? "AI 归类暂时失败，可手动选择" : "请选择对应的 KR 或项目"}{task.classificationReason ? ` · ${task.classificationReason}` : ""}</span>
           </div>
+          {task.workflowState && (
+            <section className={`codex-workflow-card state-${task.workflowState}`} aria-label="Codex 执行状态">
+              <header><Code2 size={16} /><strong>{workflowCopy[task.workflowState]}</strong></header>
+              {(task.acceptanceCriteria ?? []).length > 0 && (
+                <div><span>人工验收标准</span><ol>{task.acceptanceCriteria?.map((item) => <li key={item}>{item}</li>)}</ol></div>
+              )}
+              {(task.acceptanceEvidence ?? []).length > 0 && (
+                <div><span>AI 交付证据</span><ul>{task.acceptanceEvidence?.map((item) => <li key={item}>{item}</li>)}</ul></div>
+              )}
+              {task.reviewNote && <p><strong>验收反馈：</strong>{task.reviewNote}</p>}
+            </section>
+          )}
           {error && <div className="editor-error" role="alert">{error}</div>}
           <footer className="task-editor__actions">
             <button type="button" className="icon-button delete-task" onClick={remove} disabled={busy} aria-label={task.provider === "feishu" ? "删除飞书任务" : "删除任务"} title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}>

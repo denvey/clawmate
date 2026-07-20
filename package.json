@@ -18,6 +18,7 @@
   },
   "files": [
     "README.md",
+    ".agents/skills/xinmo-workflow",
     "bin",
     "packages/clawmate-companion/config",
     "packages/clawmate-companion/index.ts",

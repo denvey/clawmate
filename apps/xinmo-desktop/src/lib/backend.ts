@@ -316,6 +316,18 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+export async function openCodexThread(threadId: string): Promise<void> {
+  const normalized = threadId.trim().toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(normalized)) {
+    throw new Error("Codex 任务 ID 无效，请重新绑定");
+  }
+  if (isTauri) {
+    await call("open_codex_thread", { threadId: normalized });
+    return;
+  }
+  window.open(`codex://threads/${normalized}`, "_blank", "noopener,noreferrer");
+}
+
 export async function getDashboardState(): Promise<DashboardState> {
   if (!isTauri) {
     const now = Date.now();

@@ -111,6 +111,14 @@ npx @clawmate/clawmate
 
 安装完成后，可让 Agent 使用 `clawmate_supervision_schedule`，或在 Desktop 设置中确认并部署每日监督。Cron 由 Gateway 主机执行，Desktop 本机无需安装 OpenClaw。推荐规则见 [Xinmo Productivity Skill](packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md)。
 
+Codex 运行在另一台电脑时，在那台电脑额外安装一次心魔工作流 Skill：
+
+```bash
+npx @clawmate/clawmate codex-skill
+```
+
+之后在 Codex App 中输入 `/`，已启用的“心魔任务工作流”会自动出现在列表中；CLI/IDE 可用 `/skills` 选择或直接输入 `$xinmo-workflow`。日常自然语言提到心魔任务时也可自动触发，因此不需要另做自定义 `/xinmo`，也不依赖已弃用的 `/prompts:*` 快捷命令。
+
 ### 复刻音色安装说明（阿里云 CosyVoice Clone）
 
 如果你在安装向导中选择 [`复刻音色`](bin/clawmate.cjs:264)，建议先理解下面几个字段。

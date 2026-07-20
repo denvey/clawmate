@@ -89,6 +89,11 @@ struct DesktopTask {
     origin_type: String,
     origin_agent_id: Option<String>,
     origin_channel: Option<String>,
+    codex_thread_id: Option<String>,
+    workflow_state: Option<String>,
+    acceptance_criteria: Vec<String>,
+    acceptance_evidence: Vec<String>,
+    review_note: Option<String>,
     provider: String,
     external_url: Option<String>,
     revision: i64,
@@ -574,6 +579,33 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
 }
 
+fn codex_thread_url(value: &str) -> Result<String, String> {
+    let thread_id =
+        Uuid::parse_str(value.trim()).map_err(|_| "Codex 任务 ID 无效，请重新绑定".to_string())?;
+    Ok(format!("codex://threads/{thread_id}"))
+}
+
+#[tauri::command]
+fn open_codex_thread(thread_id: String) -> Result<(), String> {
+    let url = codex_thread_url(&thread_id)?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open")
+            .arg(&url)
+            .status()
+            .map_err(|error| format!("无法打开 Codex: {error}"))?;
+        if !status.success() {
+            return Err("无法打开 Codex，请确认本机已安装 Codex App".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = url;
+        Err("当前版本暂不支持在此系统打开 Codex 任务".into())
+    }
+}
+
 fn init_database(connection: &Connection) -> Result<(), String> {
     connection
         .execute_batch(include_str!("../migrations/0001_init.sql"))
@@ -608,6 +640,21 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     ensure_table_column(connection, "tasks", "origin_agent_id", "TEXT")?;
     ensure_table_column(connection, "tasks", "origin_channel", "TEXT")?;
     ensure_table_column(connection, "tasks", "origin_created_at", "TEXT")?;
+    ensure_table_column(connection, "tasks", "codex_thread_id", "TEXT")?;
+    ensure_table_column(connection, "tasks", "workflow_state", "TEXT")?;
+    ensure_table_column(
+        connection,
+        "tasks",
+        "acceptance_criteria",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    ensure_table_column(
+        connection,
+        "tasks",
+        "acceptance_evidence",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
+    ensure_table_column(connection, "tasks", "review_note", "TEXT")?;
     ensure_table_column(connection, "tasks", "external_url", "TEXT")?;
     ensure_table_column(connection, "objectives", "external_url", "TEXT")?;
     ensure_table_column(connection, "key_results", "external_url", "TEXT")?;
@@ -1527,6 +1574,8 @@ fn load_synced_recommendations(connection: &Connection) -> Result<Vec<Recommenda
 }
 
 fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
+    let acceptance_criteria: String = row.get(21)?;
+    let acceptance_evidence: String = row.get(22)?;
     Ok(DesktopTask {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -1547,17 +1596,22 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
         origin_type: row.get(16)?,
         origin_agent_id: row.get(17)?,
         origin_channel: row.get(18)?,
-        provider: row.get(19)?,
-        external_url: row.get(20)?,
-        revision: row.get(21)?,
-        sync_state: row.get(22)?,
+        codex_thread_id: row.get(19)?,
+        workflow_state: row.get(20)?,
+        acceptance_criteria: serde_json::from_str(&acceptance_criteria).unwrap_or_default(),
+        acceptance_evidence: serde_json::from_str(&acceptance_evidence).unwrap_or_default(),
+        review_note: row.get(23)?,
+        provider: row.get(24)?,
+        external_url: row.get(25)?,
+        revision: row.get(26)?,
+        sync_state: row.get(27)?,
     })
 }
 
 fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTask>, String> {
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, sync_state
              FROM tasks WHERE id = ?1",
             params![task_id],
             desktop_task_from_row,
@@ -1569,8 +1623,10 @@ fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTas
 fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, provider, external_url, revision, sync_state
-             FROM tasks ORDER BY CASE status WHEN 'completed' THEN 1 ELSE 0 END, priority DESC, due_at IS NULL, due_at, updated_at",
+            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, sync_state
+             FROM tasks ORDER BY CASE workflow_state WHEN 'awaiting_acceptance' THEN 0 WHEN 'changes_requested' THEN 1 ELSE 2 END,
+               COALESCE(project_id, key_result_id, ''), CASE status WHEN 'completed' THEN 1 ELSE 0 END,
+               priority DESC, due_at IS NULL, due_at, updated_at",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
@@ -2667,6 +2723,11 @@ fn create_task(
             }
             .into(),
         ),
+        codex_thread_id: None,
+        workflow_state: None,
+        acceptance_criteria: Vec::new(),
+        acceptance_evidence: Vec::new(),
+        review_note: None,
         provider: "local".into(),
         external_url: None,
         revision: 1,
@@ -3513,20 +3574,32 @@ fn delete_task(task_id: String, state: State<'_, AppState>) -> Result<(), String
 #[tauri::command]
 fn toggle_task(task_id: String, completed: bool, state: State<'_, AppState>) -> Result<(), String> {
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-    let expected_revision: i64 = connection
+    let (expected_revision, codex_thread_id, workflow_state): (
+        i64,
+        Option<String>,
+        Option<String>,
+    ) = connection
         .query_row(
-            "SELECT revision FROM tasks WHERE id = ?1",
+            "SELECT revision, codex_thread_id, workflow_state FROM tasks WHERE id = ?1",
             params![task_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "任务不存在".to_string())?;
+    if completed && codex_thread_id.is_some() && workflow_state.as_deref() != Some("accepted") {
+        return Err("这个 Codex 任务还没有通过人工验收，请先返回原 Codex 任务验收".into());
+    }
     let status = if completed { "completed" } else { "todo" };
+    let next_workflow_state = if !completed && codex_thread_id.is_some() {
+        Some("changes_requested")
+    } else {
+        workflow_state.as_deref()
+    };
     let changed = connection
         .execute(
-            "UPDATE tasks SET status = ?1, revision = revision + 1, updated_at = ?2, sync_state = 'pending' WHERE id = ?3",
-            params![status, now_iso(), task_id],
+            "UPDATE tasks SET status = ?1, workflow_state = ?2, revision = revision + 1, updated_at = ?3, sync_state = 'pending' WHERE id = ?4",
+            params![status, next_workflow_state, now_iso(), task_id],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
@@ -4977,7 +5050,7 @@ mod task_tests {
     }
 
     #[test]
-    fn existing_task_schema_adds_v3_columns_before_indexes() {
+    fn existing_task_schema_adds_workflow_columns_before_indexes() {
         let connection = Connection::open_in_memory().expect("open database");
         connection
             .execute_batch(
@@ -5007,6 +5080,22 @@ mod task_tests {
             )
             .expect("query migrated tier column");
         assert_eq!(tier_column_exists, 1);
+        for column in [
+            "codex_thread_id",
+            "workflow_state",
+            "acceptance_criteria",
+            "acceptance_evidence",
+            "review_note",
+        ] {
+            let exists: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('tasks') WHERE name = ?1",
+                    params![column],
+                    |row| row.get(0),
+                )
+                .expect("query Codex workflow column");
+            assert_eq!(exists, 1, "missing column {column}");
+        }
         let index_exists: i64 = connection.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_project'", [], |row| row.get(0),
         ).expect("query index");
@@ -5072,6 +5161,16 @@ mod task_tests {
         assert!(!allowed_feishu_url("http://applink.feishu.cn/task/1"));
         assert!(!allowed_feishu_url("https://feishu.cn.evil.example/task/1"));
         assert!(!allowed_feishu_url("file:///tmp/private"));
+    }
+
+    #[test]
+    fn codex_deep_links_only_accept_technical_thread_ids() {
+        assert_eq!(
+            codex_thread_url("019f7487-788d-71c1-b883-2a65c3c78274").expect("valid thread"),
+            "codex://threads/019f7487-788d-71c1-b883-2a65c3c78274",
+        );
+        assert!(codex_thread_url("../../settings").is_err());
+        assert!(codex_thread_url("codex://threads/new").is_err());
     }
 
     #[test]
@@ -5735,11 +5834,13 @@ mod task_tests {
                 params![task_id],
             )
             .expect("mark task conflicted");
+        let plan_date = today_key();
         connection
             .execute(
                 "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
-                 VALUES ('2026-07-19', ?1, '冲突计划', 4, ?2, 'conflict')",
+                 VALUES (?1, ?2, '冲突计划', 4, ?3, 'conflict')",
                 params![
+                    plan_date,
                     serde_json::to_string(&vec![task_id.clone()]).unwrap(),
                     now_iso()
                 ],
@@ -6015,6 +6116,7 @@ pub fn run() {
             request_screen_capture_permission,
             open_screen_capture_settings,
             open_external_url,
+            open_codex_thread,
             sync::get_sync_config,
             sync::save_sync_config,
             sync::test_companion_chat,

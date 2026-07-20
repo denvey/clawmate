@@ -6,7 +6,7 @@ import type { TaskProvider } from "./ports";
 import type { CreateTaskInput, Task, TaskPriority, TaskQuery, TaskStatus, TaskTier, UpdateTaskInput } from "./types";
 
 interface XinmoTaskMetadata {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   status?: TaskStatus;
   priority?: TaskPriority;
   tier?: TaskTier;
@@ -19,6 +19,11 @@ interface XinmoTaskMetadata {
   estimatedPomodoros?: number;
   completedPomodoros?: number;
   tags?: string[];
+  codexThreadId?: string;
+  workflowState?: Task["workflowState"];
+  acceptanceCriteria?: string[];
+  acceptanceEvidence?: string[];
+  reviewNote?: string;
 }
 
 export interface FeishuTaskProviderOptions {
@@ -58,7 +63,9 @@ function decodeMetadata(value: unknown): XinmoTaskMetadata {
   if (typeof value !== "string" || !value.trim()) return { schemaVersion: 1 };
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64").toString("utf8")) as Partial<XinmoTaskMetadata>;
-    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 ? parsed as XinmoTaskMetadata : { schemaVersion: 1 };
+    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3
+      ? parsed as XinmoTaskMetadata
+      : { schemaVersion: 1 };
   } catch {
     return { schemaVersion: 1 };
   }
@@ -136,6 +143,11 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     estimatedPomodoros: metadata.estimatedPomodoros,
     completedPomodoros: metadata.completedPomodoros ?? 0,
     tags: [...(metadata.tags ?? [])],
+    codexThreadId: metadata.codexThreadId,
+    workflowState: metadata.workflowState,
+    acceptanceCriteria: [...(metadata.acceptanceCriteria ?? [])],
+    acceptanceEvidence: [...(metadata.acceptanceEvidence ?? [])],
+    reviewNote: metadata.reviewNote,
     providerRef: { provider: "feishu", externalId: id, externalUrl: url },
   };
 }
@@ -148,7 +160,7 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     ? current?.estimatedPomodoros
     : input.estimatedPomodoros ?? undefined;
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     status: "status" in input ? input.status ?? current?.status : current?.status,
     priority: input.priority ?? current?.priority ?? 1,
     tier: input.tier ?? current?.tier ?? (keyResultId ? "frog" : "side"),
@@ -172,6 +184,21 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
       ? input.completedPomodoros ?? current?.completedPomodoros ?? 0
       : current?.completedPomodoros ?? 0,
     tags: input.tags ? [...input.tags] : [...(current?.tags ?? [])],
+    codexThreadId: input.codexThreadId === undefined
+      ? current?.codexThreadId
+      : input.codexThreadId ?? undefined,
+    workflowState: input.workflowState === undefined
+      ? current?.workflowState
+      : input.workflowState ?? undefined,
+    acceptanceCriteria: input.acceptanceCriteria
+      ? [...input.acceptanceCriteria]
+      : [...(current?.acceptanceCriteria ?? [])],
+    acceptanceEvidence: input.acceptanceEvidence
+      ? [...input.acceptanceEvidence]
+      : [...(current?.acceptanceEvidence ?? [])],
+    reviewNote: input.reviewNote === undefined
+      ? current?.reviewNote
+      : input.reviewNote ?? undefined,
   };
 }
 

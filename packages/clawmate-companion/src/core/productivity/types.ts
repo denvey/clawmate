@@ -38,6 +38,13 @@ export type ObjectiveStatus = "draft" | "active" | "completed" | "paused" | "can
 export type KeyResultStatus = "active" | "completed" | "paused" | "cancelled";
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskPriority = 0 | 1 | 2 | 3;
+export type TaskWorkflowState =
+  | "defining"
+  | "ready"
+  | "executing"
+  | "awaiting_acceptance"
+  | "changes_requested"
+  | "accepted";
 /**
  * 任务分层（借鉴心魔任务体系的「三青蛙」结构）：
  * - `frog` 青蛙：与 OKR/KR 关联的当日主线要务，每天最多 3 只，越早完成越好；
@@ -132,6 +139,16 @@ export interface Task extends VersionedEntity {
   estimatedPomodoros?: number;
   completedPomodoros: number;
   tags: string[];
+  /** Codex 主任务的技术 thread ID；侧边聊天和子 Agent 不得覆盖。 */
+  codexThreadId?: string;
+  /** AI 任务的人机协作阶段。普通人工任务可以不设置。 */
+  workflowState?: TaskWorkflowState;
+  /** 人先定义的、可观察的验收标准。 */
+  acceptanceCriteria?: string[];
+  /** AI 提交待验收时附带的测试、构建或演示证据。 */
+  acceptanceEvidence?: string[];
+  /** 人工验收不通过时留给同一 Codex 主任务的反馈。 */
+  reviewNote?: string;
 }
 
 export type DailyCandidateKind = "existing_task" | "new_action";
@@ -311,6 +328,11 @@ export interface CreateTaskInput {
   origin?: Partial<TaskOrigin>;
   estimatedPomodoros?: number;
   tags?: string[];
+  codexThreadId?: string;
+  workflowState?: TaskWorkflowState;
+  acceptanceCriteria?: string[];
+  acceptanceEvidence?: string[];
+  reviewNote?: string;
 }
 
 export interface UpdateTaskInput extends Partial<Omit<
@@ -328,6 +350,11 @@ export interface UpdateTaskInput extends Partial<Omit<
   estimatedPomodoros?: number | null;
   status?: TaskStatus;
   completedPomodoros?: number;
+  codexThreadId?: string | null;
+  workflowState?: TaskWorkflowState | null;
+  acceptanceCriteria?: string[];
+  acceptanceEvidence?: string[];
+  reviewNote?: string | null;
   expectedRevision?: number;
 }
 

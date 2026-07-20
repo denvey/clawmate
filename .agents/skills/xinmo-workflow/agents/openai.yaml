@@ -1,0 +1,4 @@
+interface:
+  display_name: "心魔任务工作流"
+  short_description: "在 Codex 中同步心魔任务、实现、测试与人工验收闭环"
+  default_prompt: "Use $xinmo-workflow to continue this Xinmo task through definition, execution, and human acceptance."

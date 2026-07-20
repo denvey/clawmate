@@ -321,6 +321,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .priority-2 { color: var(--warning); }
 .classification-label { color: var(--accent); }
 .classification-label.needs-confirmation { color: var(--warning); }
+.workflow-label { color: var(--blue); font-weight: 600; }
+.workflow-label.awaiting { color: var(--warning); }
+.workflow-label.changes { color: var(--danger); }
+.workflow-label.accepted { color: var(--accent); }
 .tier-label { font-weight: 600; letter-spacing: 0.01em; }
 .tier-frog { color: var(--accent-strong); }
 .tier-habit { color: var(--blue); }
@@ -376,8 +380,24 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .text-button.is-destructive:hover { background: color-mix(in oklch, var(--danger) 10%, transparent); }
 .external-detail-link { display: inline-flex; align-items: center; gap: 6px; color: var(--blue); background: color-mix(in oklch, var(--blue) 8%, transparent); }
 .external-detail-link:hover { background: color-mix(in oklch, var(--blue) 14%, transparent); }
+.codex-detail-link { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-strong); background: color-mix(in oklch, var(--accent) 9%, transparent); }
+.codex-detail-link:hover { background: color-mix(in oklch, var(--accent) 15%, transparent); }
+.codex-binding-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px; align-items: center; padding: 10px; border-radius: var(--r-sm); background: var(--fill); }
+.codex-binding-row > span { display: grid; gap: 2px; min-width: 0; }
+.codex-binding-row > span strong { font-size: 12px; }
+.codex-binding-row > span small { color: var(--faint); font-size: var(--fs-caption); }
+.codex-binding-row code { grid-column: 1 / -1; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.codex-binding-row button { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 4px; }
 .classification-note { display: flex; align-items: center; gap: 7px; padding: 10px; border-radius: var(--r-sm); background: var(--fill); color: var(--muted); font-size: 12px; }
 .classification-note.status-needs_confirmation, .classification-note.status-failed { color: var(--warning); }
+.codex-workflow-card { display: grid; gap: 10px; padding: 12px; border: 1px solid color-mix(in oklch, var(--blue) 18%, var(--line)); border-radius: var(--r-md); background: color-mix(in oklch, var(--blue) 5%, var(--surface)); }
+.codex-workflow-card.state-awaiting_acceptance { border-color: color-mix(in oklch, var(--warning) 35%, var(--line)); background: color-mix(in oklch, var(--warning) 6%, var(--surface)); }
+.codex-workflow-card.state-changes_requested { border-color: color-mix(in oklch, var(--danger) 28%, var(--line)); }
+.codex-workflow-card > header { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 13px; }
+.codex-workflow-card > div { display: grid; gap: 5px; }
+.codex-workflow-card > div > span { color: var(--muted); font-size: var(--fs-caption); font-weight: 700; }
+.codex-workflow-card ol, .codex-workflow-card ul { display: grid; gap: 4px; margin: 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.codex-workflow-card p { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.5; }
 .priority-field legend { padding: 0 0 6px; }
 
 .inline-add-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 18px; background: color-mix(in oklch, var(--ink) 24%, transparent); backdrop-filter: blur(4px); animation: fade-in 140ms ease-out; }

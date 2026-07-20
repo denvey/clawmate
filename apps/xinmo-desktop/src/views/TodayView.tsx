@@ -78,7 +78,22 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const plannedIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
   const candidateIdsKey = dashboard.dailyCandidates.map((candidate) => candidate.id).sort().join("\u0000");
   const todayTasks = plannedIds.map((id) => dashboard.tasks.find((task) => task.id === id)).filter((task): task is DesktopTask => Boolean(task));
-  const activeTodayTasks = todayTasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
+  const activeTodayTasks = todayTasks
+    .filter((task) => task.status !== "completed" && task.status !== "cancelled")
+    .sort((left, right) => {
+      const rank = (task: DesktopTask) => task.workflowState === "awaiting_acceptance"
+        ? 0
+        : task.workflowState === "changes_requested" ? 1 : 2;
+      const rankDelta = rank(left) - rank(right);
+      if (rankDelta !== 0) return rankDelta;
+      if (rank(left) < 2) {
+        const leftContext = left.projectId ?? left.keyResultId ?? left.objectiveId ?? left.id;
+        const rightContext = right.projectId ?? right.keyResultId ?? right.objectiveId ?? right.id;
+        const contextDelta = leftContext.localeCompare(rightContext);
+        if (contextDelta !== 0) return contextDelta;
+      }
+      return plannedIds.indexOf(left.id) - plannedIds.indexOf(right.id);
+    });
   const endedTasks = todayTasks.filter((task) => task.status === "completed" || task.status === "cancelled");
   const completedTodayCount = endedTasks.filter((task) => task.status === "completed").length;
   const cancelledTodayCount = endedTasks.length - completedTodayCount;
@@ -98,6 +113,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     ? dashboard.activitySummaries.find((summary) => summary.focusSessionId === focus.id)
     : undefined;
   const pendingClassificationCount = dashboard.tasks.filter((task) => task.status !== "cancelled" && ["unclassified", "classifying", "needs_confirmation", "failed"].includes(task.classificationStatus)).length;
+  const pendingAcceptanceCount = dashboard.tasks.filter((task) => task.workflowState === "awaiting_acceptance").length;
 
   useEffect(() => {
     const availableIds = new Set(dashboard.dailyCandidates.map((candidate) => candidate.id));
@@ -284,7 +300,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       </section>
 
       <section className="card task-section" aria-labelledby="tasks-heading">
-        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{activeFrogCount > 0 ? `${activeFrogCount} 只青蛙 · ` : ""}{activeTodayTasks.length} 未完成</span></div>
+        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{pendingAcceptanceCount > 0 ? `${pendingAcceptanceCount} 待验收 · ` : ""}{activeFrogCount > 0 ? `${activeFrogCount} 只青蛙 · ` : ""}{activeTodayTasks.length} 未完成</span></div>
         <form className="quick-add" onSubmit={submitTask}>
           <Plus size={16} />
           <input
@@ -373,8 +389,8 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
           <ListTodo size={17} />
           <span>
             <strong>管理任务</strong>
-            <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0
-              ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount}`
+            <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0 || pendingAcceptanceCount > 0
+              ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount} · 待验收 ${pendingAcceptanceCount}`
               : dashboard.tasks.length === 0
                 ? "编辑今日计划备注，或先添加第一项任务"
                 : "调整今日计划、查看历史或清理任务"}</small>

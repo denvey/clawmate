@@ -18,6 +18,7 @@ import {
   ClassificationWorkerScheduleService,
   LocalMemoryService,
   ObserverSyncService,
+  registerCodexMcp,
   registerObserverGateway,
   improveTaskDraftWithOpenClaw,
 } from "./core/productivity";
@@ -1163,6 +1164,41 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         : undefined,
     });
 
+  let codexProductivityTools: ReturnType<typeof createProductivityTools> | undefined;
+  registerCodexMcp({
+    api,
+    getTools() {
+      if (codexProductivityTools) return codexProductivityTools;
+      const baseConfig = resolveRuntimeConfig(api, { agentId: "main" });
+      const agentId = baseConfig.productivity.planningAgentId;
+      const pluginConfig = toRecord(api.pluginConfig) as PluginConfigInput;
+      if (!isAgentEnabledForRuntime(pluginConfig, agentId)) {
+        throw new ClawMateError("心魔未对规划 Agent 启用", { code: "XINMO_AGENT_DISABLED" });
+      }
+      const config = resolveRuntimeConfig(api, { agentId });
+      if (!config.productivity.enabled) {
+        throw new ClawMateError("心魔生产力功能未启用", { code: "XINMO_PRODUCTIVITY_DISABLED" });
+      }
+      const runtime = createProductivityRuntime({
+        agentId,
+        workspaceId: config.productivity.workspaceId,
+        planningAgentId: config.productivity.planningAgentId,
+        rootDir: config.productivity.dataRoot ? api.resolvePath(config.productivity.dataRoot) : undefined,
+        okrProvider: config.productivity.okrProvider,
+        taskProvider: config.productivity.taskProvider,
+        timeProvider: config.productivity.timeProvider,
+        providerConfigs: config.productivity.providers,
+      });
+      codexProductivityTools = createProductivityTools({
+        agentId,
+        getRuntime: () => runtime,
+        defaultRecommendationLimit: config.productivity.recommendationLimit,
+        logger,
+      });
+      return codexProductivityTools;
+    },
+  });
+
   registerObserverGateway({
     api,
     analyzeScreenshot: (request) => {
@@ -1302,6 +1338,9 @@ export default function registerClawMateCompanion(api: OpenClawPluginApiLike): v
         );
         prependContexts.push(
           "心魔是双面的：会 push 也会疼你。任务分层为青蛙(frog,当日OKR要务,每天最多3只)、习惯(habit)、支线(side,默认)——创建任务传 tier，引导用户每天最多3只青蛙，工具返回 frogNotice 时传达其精神但不硬性拦截。奖惩由代码按分层结算(青蛙完成重奖、逾期咬意志、支线轻放)，你只叙述工具返回的结果与含义，绝不播报或臆造原始数值。clawmate_daily_review 返回的 companionMode 决定面孔：push 时点名逾期青蛙施压，care 时点名完成的青蛙给暖意并链接到意志成长。世界观是「你 vs 心魔」——每天吃掉青蛙、意志升满即战胜自己。",
+        );
+        prependContexts.push(
+          "Codex 任务闭环使用原任务而不是复制验收任务：主任务先 bind_codex，再由人确认验收标准并 set_ready；用户明确说执行才 start_execution；实现和测试完成后自动 submit_for_acceptance，不询问是否提交；只有人实际验收通过才能 accept confirmed=true，不通过则 request_changes 并回到同一 Codex 主任务。侧边聊天和子 Agent 不得覆盖主 threadId，不使用置顶。",
         );
         const memory = new LocalMemoryService({
           agentId: ctx.agentId,

@@ -33,6 +33,33 @@ test("local task provider isolates agents and enforces revisions", async () => {
   await assert.rejects(() => first.reopenTask(created.id, 1), /数据已被其他客户端更新/);
 });
 
+test("local task provider defaults missing legacy completed pomodoros to zero", async () => {
+  const rootDir = await tempRoot();
+  const scopeDir = path.join(rootDir, "legacy-agent");
+  await fs.mkdir(scopeDir, { recursive: true });
+  await fs.writeFile(path.join(scopeDir, "tasks.json"), JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: "2026-07-17T07:39:04.605Z",
+    items: [{
+      id: "legacy-task",
+      revision: 1,
+      createdAt: "2026-07-17T07:39:04.605Z",
+      updatedAt: "2026-07-17T07:39:04.605Z",
+      title: "Legacy task",
+      status: "todo",
+      priority: 1,
+      assigneeIds: [],
+      tags: [],
+    }],
+  }));
+
+  const provider = new LocalTaskProvider({ rootDir, agentId: "legacy-agent" });
+  const [task] = await provider.listTasks();
+
+  assert.equal(task.completedPomodoros, 0);
+  assert.equal((await provider.updateTask(task.id, { title: "Normalized legacy task" })).completedPomodoros, 0);
+});
+
 test("local time provider stops the previous entry and reports duration", async () => {
   const rootDir = await tempRoot();
   let current = new Date("2026-07-10T09:00:00.000Z");
@@ -115,6 +142,16 @@ test("productivity tools expose a complete local task and recommendation flow", 
   assert.equal(createdPayload.ok, true);
   assert.equal(createdPayload.task.title, "Finish Xinmo tool integration");
 
+  const updatedResult = await taskTool.execute("call-update-pomodoros", {
+    action: "update",
+    id: createdPayload.task.id,
+    completedPomodoros: 0,
+  });
+  const updatedPayload = JSON.parse(updatedResult.content[0].text);
+  assert.equal(updatedPayload.ok, true);
+  assert.equal(updatedPayload.task.priority, 3);
+  assert.equal(updatedPayload.task.completedPomodoros, 0);
+
   const recommendationsResult = await recommendationTool.execute("call-recommend", { availableMinutes: 25 });
   const recommendationsPayload = JSON.parse(recommendationsResult.content[0].text);
   assert.equal(recommendationsPayload.ok, true);
@@ -141,6 +178,69 @@ test("productivity tools expose a complete local task and recommendation flow", 
   assert.equal(reviewPayload.ok, true);
   assert.equal(reviewPayload.summary.planned, 1);
   assert.equal(reviewPayload.summary.unfinished, 1);
+});
+
+test("Codex-linked tasks require an explicit ready, execution and human acceptance flow", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "codex-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const call = async (params: Record<string, unknown>) => {
+    const response = await taskTool.execute("codex-flow", params);
+    return JSON.parse(response.content[0].text) as Record<string, any>;
+  };
+
+  const created = await call({ action: "create", title: "实现 Codex 返回链路" });
+  const taskId = created.task.id as string;
+  const threadId = "019f7487-788d-71c1-b883-2a65c3c78274";
+  const otherThreadId = "019f7487-788d-71c1-b883-2a65c3c78275";
+
+  const linked = await call({ action: "bind_codex", id: taskId, threadId });
+  assert.equal(linked.ok, true);
+  assert.equal(linked.task.codexThreadId, threadId);
+  assert.equal(linked.task.workflowState, "defining");
+
+  const accidentalRebind = await call({ action: "bind_codex", id: taskId, threadId: otherThreadId });
+  assert.equal(accidentalRebind.ok, false);
+  assert.match(accidentalRebind.error, /已经绑定其他 Codex 主任务/);
+
+  const ready = await call({
+    action: "set_ready",
+    id: taskId,
+    acceptanceCriteria: ["从心魔点击后回到原 Codex 主任务", "AI 交付后任务保持未完成并进入待验收"],
+  });
+  assert.equal(ready.task.workflowState, "ready");
+
+  const started = await call({ action: "start_execution", id: taskId });
+  assert.equal(started.task.status, "in_progress");
+  assert.equal(started.task.workflowState, "executing");
+
+  const directCompletion = await call({ action: "complete", id: taskId });
+  assert.equal(directCompletion.ok, false);
+  assert.match(directCompletion.error, /必须先经过人工验收/);
+
+  const submitted = await call({
+    action: "submit_for_acceptance",
+    id: taskId,
+    acceptanceEvidence: ["npm run typecheck 通过", "Codex 深链单元测试通过"],
+  });
+  assert.equal(submitted.task.status, "in_progress");
+  assert.equal(submitted.task.workflowState, "awaiting_acceptance");
+
+  const selfAccepted = await call({ action: "accept", id: taskId });
+  assert.equal(selfAccepted.ok, false);
+  assert.match(selfAccepted.error, /实际验收通过/);
+
+  const changes = await call({ action: "request_changes", id: taskId, reviewNote: "无效 threadId 需要给出重新绑定提示" });
+  assert.equal(changes.task.workflowState, "changes_requested");
+  const restarted = await call({ action: "start_execution", id: taskId });
+  assert.equal(restarted.task.workflowState, "executing");
+  await call({ action: "submit_for_acceptance", id: taskId, acceptanceEvidence: ["错误提示回归通过"] });
+
+  const accepted = await call({ action: "accept", id: taskId, confirmed: true });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.task.workflowState, "accepted");
+  assert.equal(accepted.task.status, "completed");
 });
 
 test("productivity config defaults to enabled local providers and supports overrides", () => {

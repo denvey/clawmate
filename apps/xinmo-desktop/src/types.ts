@@ -1,5 +1,6 @@
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskTier = "frog" | "habit" | "side";
+export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_acceptance" | "changes_requested" | "accepted";
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
 export type FeishuTaskScope = "assigned" | "related";
 
@@ -31,6 +32,11 @@ export interface DesktopTask {
   originType: "desktop" | "feishu" | "agent" | "migration" | "unknown" | string;
   originAgentId?: string;
   originChannel?: string;
+  codexThreadId?: string;
+  workflowState?: TaskWorkflowState;
+  acceptanceCriteria?: string[];
+  acceptanceEvidence?: string[];
+  reviewNote?: string;
   provider: string;
   externalUrl?: string;
   revision: number;

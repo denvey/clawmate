@@ -58,7 +58,7 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
     "xinmo.observer.improveTaskDraft",
     "xinmo.companion.test",
   ]);
-  assert.deepEqual(httpRoutes, ["/api/v1/xinmo/rpc"]);
+  assert.deepEqual(httpRoutes, ["/api/v1/xinmo/mcp", "/api/v1/xinmo/rpc"]);
 
   const companion = tools.find((tool) => tool.name === "clawmate_companion") as unknown as
     | { execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }> }

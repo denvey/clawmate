@@ -25,13 +25,17 @@ function content(text: string): string {
 
 test("Feishu task provider maps Xinmo metadata without leaking Feishu fields", async () => {
   const metadata = Buffer.from(JSON.stringify({
-    schemaVersion: 1,
+    schemaVersion: 3,
     priority: 3,
     objectiveId: "objective-1",
     keyResultId: "kr-1",
     estimatedPomodoros: 2,
     completedPomodoros: 1,
     tags: ["deep-work"],
+    codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+    workflowState: "awaiting_acceptance",
+    acceptanceCriteria: ["打开原 Codex 主任务"],
+    acceptanceEvidence: ["深链回归通过"],
   })).toString("base64");
   const runner: JsonCommandRunner = async (_command, args) => {
     assert.deepEqual(args.slice(0, 3), ["task", "tasks", "list"]);
@@ -60,6 +64,10 @@ test("Feishu task provider maps Xinmo metadata without leaking Feishu fields", a
   assert.equal(tasks[0].assigneeIds[0], "ou_owner");
   assert.equal(tasks[0].providerRef?.provider, "feishu");
   assert.equal(tasks[0].providerRef?.externalUrl, "https://applink.feishu.cn/client/todo/detail?guid=task-guid");
+  assert.equal(tasks[0].codexThreadId, "019f7487-788d-71c1-b883-2a65c3c78274");
+  assert.equal(tasks[0].workflowState, "awaiting_acceptance");
+  assert.deepEqual(tasks[0].acceptanceCriteria, ["打开原 Codex 主任务"]);
+  assert.deepEqual(tasks[0].acceptanceEvidence, ["深链回归通过"]);
   assert.equal(tasks[0].revision, 1_783_658_400_000);
 });
 

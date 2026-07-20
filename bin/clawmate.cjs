@@ -76,6 +76,8 @@ const OPENCLAW_CONFIG = path.join(OPENCLAW_DIR, "openclaw.json");
 const OPENCLAW_PLUGINS_DIR = path.join(OPENCLAW_DIR, "plugins");
 const PLUGIN_PACKAGE_ROOT = path.resolve(__dirname, "..", "packages", "clawmate-companion");
 const PLUGIN_ID = "clawmate-companion";
+const CODEX_SKILL_NAME = "xinmo-workflow";
+const CODEX_SKILL_SOURCE = path.resolve(__dirname, "..", ".agents", "skills", CODEX_SKILL_NAME);
 const TTS_DEFAULT_MODEL = "qwen3-tts-flash";
 const TTS_DEFAULT_VOICE = "Chelsie";
 const TTS_DEFAULT_LANGUAGE = "Chinese";
@@ -1321,6 +1323,26 @@ function copyDir(src, dest) {
   }
 }
 
+function resolveCodexSkillsRoot() {
+  const codexHome = process.env.CODEX_HOME?.trim();
+  return codexHome
+    ? path.join(codexHome, "skills")
+    : path.join(os.homedir(), ".agents", "skills");
+}
+
+function installCodexSkill(targetRoot = resolveCodexSkillsRoot()) {
+  const sourceSkill = path.join(CODEX_SKILL_SOURCE, "SKILL.md");
+  if (!fs.existsSync(sourceSkill)) {
+    throw new Error(`Codex skill source is missing: ${sourceSkill}`);
+  }
+  const destination = path.join(targetRoot, CODEX_SKILL_NAME);
+  if (fs.existsSync(destination)) {
+    fs.rmSync(destination, { recursive: true, force: true });
+  }
+  copyDir(CODEX_SKILL_SOURCE, destination);
+  return destination;
+}
+
 // Detect if running from a temporary npx directory (not a persistent local clone)
 function isNpxTempDir() {
   const root = PLUGIN_PACKAGE_ROOT;
@@ -2278,6 +2300,15 @@ ${c("yellow", t("summary_create_char"))}
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main() {
   try {
+    const command = process.argv[2]?.trim().toLowerCase();
+    if (["codex-skill", "install-codex-skill", "--codex-skill"].includes(command)) {
+      const destination = installCodexSkill();
+      console.log(`${c("green", "✓")} 心魔 Codex Skill 已安装: ${destination}`);
+      console.log(`  Codex App：输入 ${c("cyan", "/")} 后选择“心魔任务工作流”。`);
+      console.log(`  CLI/IDE：使用 ${c("cyan", "/skills")} 选择，或直接输入 ${c("cyan", "$xinmo-workflow")}。`);
+      console.log(`  若当前任务未显示，请新建 Codex 任务或重启 Codex。`);
+      return;
+    }
     printBanner();
 
     // Step 0: Language selection (before banner re-render)
@@ -2393,6 +2424,8 @@ module.exports = {
     pollAliyunCloneVoiceModel,
     alignGatewaySelfConnection,
     gatewayRemoteUsesSelfConnection,
+    installCodexSkill,
+    resolveCodexSkillsRoot,
     setLang(nextLang) {
       lang = nextLang;
     },

@@ -13,6 +13,7 @@ import {
   getSyncConfig,
   getVisionConfig,
   improveTaskDraft,
+  openCodexThread,
   openExternalUrl,
   endFocusSession,
   pauseFocusSession,
@@ -45,6 +46,17 @@ describe("browser fallback state", () => {
       "noopener,noreferrer",
     );
     await expect(openExternalUrl("https://feishu.cn.evil.example/task/1")).rejects.toThrow(/无法安全打开/);
+  });
+
+  it("opens only validated Codex technical thread deep links", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    await openCodexThread("019f7487-788d-71c1-b883-2a65c3c78274");
+    expect(open).toHaveBeenCalledWith(
+      "codex://threads/019f7487-788d-71c1-b883-2a65c3c78274",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    await expect(openCodexThread("../../settings")).rejects.toThrow(/ID 无效/);
   });
 
   it("supports an atomic offline focus session flow", async () => {

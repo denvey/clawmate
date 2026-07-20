@@ -105,6 +105,16 @@ export async function applyObserverTaskAction(
     case "task.reopen": {
       const current = await provider.getTask(action.taskId);
       if (current?.status === "todo") return { task: current };
+      if (current?.codexThreadId) {
+        return {
+          task: await provider.updateTask(action.taskId, {
+            status: "in_progress",
+            workflowState: "changes_requested",
+            reviewNote: "任务已从心魔重新打开，需要在原 Codex 主任务中回归检查",
+            expectedRevision: action.expectedRevision,
+          }),
+        };
+      }
       return { task: await provider.reopenTask(action.taskId, action.expectedRevision) };
     }
     case "task.delete": {

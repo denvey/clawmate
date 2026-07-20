@@ -116,6 +116,7 @@ struct GatewayTask {
     tier: Option<String>,
     due_at: Option<String>,
     estimated_pomodoros: Option<i64>,
+    #[serde(default)]
     completed_pomodoros: i64,
     objective_id: Option<String>,
     key_result_id: Option<String>,
@@ -125,6 +126,16 @@ struct GatewayTask {
     classification: Option<GatewayTaskClassification>,
     #[serde(default)]
     origin: Option<GatewayTaskOrigin>,
+    #[serde(default)]
+    codex_thread_id: Option<String>,
+    #[serde(default)]
+    workflow_state: Option<String>,
+    #[serde(default)]
+    acceptance_criteria: Vec<String>,
+    #[serde(default)]
+    acceptance_evidence: Vec<String>,
+    #[serde(default)]
+    review_note: Option<String>,
     revision: i64,
     updated_at: String,
     provider_ref: Option<GatewayProviderRef>,
@@ -1601,7 +1612,19 @@ fn apply_snapshot(
         rows.collect::<Result<HashSet<_>, _>>()
             .map_err(|error| error.to_string())?
     };
-    hidden_task_ids.extend(task_delete_intent_ids(&transaction)?);
+    let delete_intent_ids = task_delete_intent_ids(&transaction)?;
+    for task_id in &delete_intent_ids {
+        transaction
+            .execute(
+                "DELETE FROM recommendations WHERE task_id = ?1",
+                params![task_id],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
+            .map_err(|error| error.to_string())?;
+    }
+    hidden_task_ids.extend(delete_intent_ids);
     let task_intent_ids = task_intent_ids(&transaction)?;
     let mut server_ids = HashSet::new();
     for task in &snapshot.tasks {
@@ -1623,8 +1646,8 @@ fn apply_snapshot(
                 "side"
             });
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, provider, external_url, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, 'synced')
+            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, 'synced')
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
                status = excluded.status, priority = excluded.priority, tier = excluded.tier,
                due_at = excluded.due_at, estimated_pomodoros = excluded.estimated_pomodoros,
@@ -1636,6 +1659,9 @@ fn apply_snapshot(
                classification_locked = excluded.classification_locked,
                origin_type = excluded.origin_type, origin_agent_id = excluded.origin_agent_id,
                origin_channel = excluded.origin_channel, origin_created_at = excluded.origin_created_at,
+               codex_thread_id = excluded.codex_thread_id, workflow_state = excluded.workflow_state,
+               acceptance_criteria = excluded.acceptance_criteria,
+               acceptance_evidence = excluded.acceptance_evidence, review_note = excluded.review_note,
                provider = excluded.provider,
                external_url = excluded.external_url,
                revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'",
@@ -1649,7 +1675,11 @@ fn apply_snapshot(
                 task.origin.as_ref().map(|item| item.kind.as_str()).unwrap_or("migration"),
                 task.origin.as_ref().and_then(|item| item.agent_id.as_deref()),
                 task.origin.as_ref().and_then(|item| item.channel.as_deref()),
-                task.updated_at, provider, task.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), task.revision, task.updated_at],
+                task.updated_at, task.codex_thread_id, task.workflow_state,
+                serde_json::to_string(&task.acceptance_criteria).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&task.acceptance_evidence).unwrap_or_else(|_| "[]".into()),
+                task.review_note, provider,
+                task.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), task.revision, task.updated_at],
         ).map_err(|error| error.to_string())?;
     }
     let local_ids = {
@@ -2607,6 +2637,10 @@ mod tests {
                 "projectId": "project-1",
                 "classification": { "status": "classified", "confidence": 0.9, "reason": "匹配项目", "locked": false },
                 "origin": { "type": "feishu", "channel": "task" },
+                "codexThreadId": "019f7487-788d-71c1-b883-2a65c3c78274",
+                "workflowState": "awaiting_acceptance",
+                "acceptanceCriteria": ["从心魔返回原 Codex 主任务"],
+                "acceptanceEvidence": ["深链回归通过"],
                 "revision": 5,
                 "updatedAt": "2026-07-10T10:00:00Z",
                 "providerRef": { "provider": "feishu", "externalUrl": "https://applink.feishu.cn/client/todo/detail?guid=task-1" }
@@ -2730,6 +2764,13 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             )
             .expect("load task links");
+        let codex_workflow: (Option<String>, Option<String>, String, String) = connection
+            .query_row(
+                "SELECT codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence FROM tasks WHERE id = 'task-1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("load Codex workflow");
         let objective_url: Option<String> = connection
             .query_row(
                 "SELECT external_url FROM objectives WHERE id = 'objective-1'",
@@ -2773,6 +2814,13 @@ mod tests {
         assert_eq!(links.2.as_deref(), Some("project-1"));
         assert_eq!(links.4, "classified");
         assert_eq!(links.5, "frog");
+        assert_eq!(
+            codex_workflow.0.as_deref(),
+            Some("019f7487-788d-71c1-b883-2a65c3c78274")
+        );
+        assert_eq!(codex_workflow.1.as_deref(), Some("awaiting_acceptance"));
+        assert_eq!(codex_workflow.2, "[\"从心魔返回原 Codex 主任务\"]");
+        assert_eq!(codex_workflow.3, "[\"深链回归通过\"]");
         assert_eq!(
             links.3.as_deref(),
             Some("https://applink.feishu.cn/client/todo/detail?guid=task-1")
@@ -3401,6 +3449,10 @@ mod tests {
             .as_object_mut()
             .expect("snapshot object")
             .remove("supervisionSchedule");
+        payload["tasks"][0]
+            .as_object_mut()
+            .expect("snapshot task")
+            .remove("completedPomodoros");
 
         let snapshot: GatewaySnapshot =
             serde_json::from_value(payload).expect("deserialize legacy snapshot");
@@ -3414,6 +3466,7 @@ mod tests {
         assert!(snapshot.daily_summary.is_none());
         assert!(snapshot.activity_summaries.is_empty());
         assert!(snapshot.supervision_schedule.is_none());
+        assert_eq!(snapshot.tasks[0].completed_pomodoros, 0);
     }
 
     #[test]

@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
-import { DailyPlanEditor } from "./components/TaskEditor";
+import { DailyPlanEditor, TaskEditor } from "./components/TaskEditor";
 import { ConfirmationContext } from "./components/Confirmation";
 import * as backend from "./lib/backend";
 import { endFocusSession, getDashboardState, toggleTask } from "./lib/backend";
@@ -353,6 +353,66 @@ describe("desktop interaction model", () => {
     expect(screen.getByText("飞书")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "在飞书中打开 完成交互重设计" }));
     expect(onOpenExternal).toHaveBeenCalledWith(feishuTask);
+  });
+
+  it("shows a pending-acceptance Codex task without allowing direct completion", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    const codexTask: DesktopTask = {
+      ...task,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "awaiting_acceptance",
+      acceptanceCriteria: ["从心魔返回原 Codex 主任务"],
+      acceptanceEvidence: ["深链回归通过"],
+    };
+    render(
+      <TaskRow
+        task={codexTask}
+        active={false}
+        paused={false}
+        planned
+        busy={false}
+        onOpen={vi.fn()}
+        onFocus={vi.fn()}
+        onToggle={onToggle}
+      />,
+    );
+
+    expect(screen.getByText("待验收")).toBeTruthy();
+    const completion = screen.getByRole("button", { name: /需要先完成人工验收/ });
+    expect((completion as HTMLButtonElement).disabled).toBe(true);
+    await user.click(completion);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("opens the bound Codex main task from task details and shows acceptance evidence", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const onOpenCodex = vi.fn();
+    const codexTask: DesktopTask = {
+      ...task,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "awaiting_acceptance",
+      acceptanceCriteria: ["从心魔返回原 Codex 主任务"],
+      acceptanceEvidence: ["深链回归通过"],
+    };
+    render(
+      <TaskEditor
+        task={codexTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={onOpenCodex}
+      />,
+    );
+
+    expect(screen.getByText("等待人工验收")).toBeTruthy();
+    expect(screen.getByText("从心魔返回原 Codex 主任务")).toBeTruthy();
+    expect(screen.getByText("深链回归通过")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "返回 Codex" }));
+    expect(onOpenCodex).toHaveBeenCalledWith(codexTask);
   });
 
   it("treats cancelled tasks as ended and gives them a reopen action", () => {
