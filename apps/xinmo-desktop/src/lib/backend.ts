@@ -13,6 +13,11 @@ import type {
   ProductivityDataSources,
   SupervisionScheduleUpdate,
   SyncConfig,
+  SyncIssue,
+  SyncIssueResolution,
+  SyncIssueResolutionResult,
+  SyncRecoveryEntry,
+  TaskDeleteScope,
   TaskDraftImprovement,
   VisionConfig,
 } from "../types";
@@ -248,6 +253,8 @@ const mockState: DashboardState = {
   },
   sync: { provider: "Local", pendingEvents: 1, conflictEvents: 0, lastSyncedAt: new Date().toISOString() },
 };
+let mockSyncIssues: SyncIssue[] = [];
+let mockSyncRecovery: SyncRecoveryEntry[] = [];
 let mockLastTick = Date.now();
 let mockSyncConfig: SyncConfig = {
   enabled: false,
@@ -585,6 +592,7 @@ export async function updateTask(taskId: string, input: DesktopTaskUpdate): Prom
   if (!isTauri) {
     const task = mockState.tasks.find((item) => item.id === taskId);
     if (!task) throw new Error("任务不存在");
+    if (task.revision !== input.expectedRevision) throw new Error("任务已更新，请重新打开后再保存");
     Object.assign(task, {
       title: input.title.trim(),
       description: input.description?.trim() || undefined,
@@ -607,7 +615,7 @@ export async function updateTask(taskId: string, input: DesktopTaskUpdate): Prom
   return call<DesktopTask>("update_task", { taskId, input });
 }
 
-export async function deleteTask(taskId: string): Promise<void> {
+export async function deleteTask(taskId: string, scope?: TaskDeleteScope): Promise<void> {
   if (!isTauri) {
     if (mockState.focusSession.taskId === taskId && mockState.focusSession.status !== "idle") {
       throw new Error("请先结束该任务的专注会话");
@@ -629,16 +637,85 @@ export async function deleteTask(taskId: string): Promise<void> {
     mockState.sync.pendingEvents += 1;
     return;
   }
-  await call("delete_task", { taskId });
+  await call("delete_task", { taskId, scope });
 }
 
-export async function toggleTask(taskId: string, completed: boolean): Promise<void> {
+export async function toggleTask(
+  taskId: string,
+  completed: boolean,
+  expectedRevision: number,
+  finishFocus = false,
+): Promise<void> {
   if (!isTauri) {
     const task = mockState.tasks.find((item) => item.id === taskId);
-    if (task) task.status = completed ? "completed" : "todo";
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    if (completed && task.codexThreadId && task.workflowState !== "accepted") {
+      throw new Error("这个 Codex 任务还没有通过人工验收，请先返回原 Codex 任务验收");
+    }
+    task.status = completed ? "completed" : "todo";
+    if (!completed && task.codexThreadId) task.workflowState = "changes_requested";
+    else if (!completed && task.workflowState === "accepted") delete task.workflowState;
+    task.revision += 1;
+    if (finishFocus) await endFocusSession("completed");
     return;
   }
-  await call("toggle_task", { taskId, completed });
+  await call("toggle_task", { taskId, completed, expectedRevision, finishFocus });
+}
+
+export async function acceptTask(
+  taskId: string,
+  acceptanceNote: string | undefined,
+  manual: boolean,
+  expectedRevision: number,
+  finishFocus = false,
+): Promise<DesktopTask> {
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.status === "cancelled") throw new Error("已取消的任务不能直接验收通过；请先重开任务");
+    if (task.workflowState === "accepted" && task.status === "completed") return structuredClone(task);
+    if (task.revision !== expectedRevision) throw new Error("任务交付状态已更新，请重新检查后验收");
+    if (!manual && task.workflowState !== "awaiting_acceptance" && task.workflowState !== "accepted") {
+      throw new Error("只有待验收任务才能确认通过");
+    }
+    if (manual && ![undefined, "defining", "ready", "executing", "changes_requested", "awaiting_acceptance", "accepted"].includes(task.workflowState)) {
+      throw new Error(`当前阶段 ${task.workflowState} 不能补录人工验收`);
+    }
+    const acceptedAt = new Date().toISOString();
+    const note = acceptanceNote?.trim() || undefined;
+    const alreadyAccepted = task.workflowState === "accepted";
+    if (!alreadyAccepted) {
+      task.acceptanceHistory = [
+        ...(task.acceptanceHistory ?? []),
+        {
+          id: `acceptance_${crypto.randomUUID()}`,
+          acceptedAt,
+          acceptedBy: "desktop-user",
+          source: manual ? "manual" : "workflow",
+          previousWorkflowState: task.workflowState ?? "legacy",
+          ...(note ? { note } : {}),
+        },
+      ];
+    }
+    task.status = "completed";
+    task.workflowState = "accepted";
+    task.completedAt = task.completedAt ?? task.acceptedAt ?? acceptedAt;
+    task.acceptedAt = alreadyAccepted ? task.acceptedAt ?? acceptedAt : acceptedAt;
+    task.acceptedBy = alreadyAccepted ? task.acceptedBy ?? "desktop-user" : "desktop-user";
+    task.acceptanceSource = alreadyAccepted ? task.acceptanceSource ?? (manual ? "manual" : "workflow") : manual ? "manual" : "workflow";
+    task.acceptanceNote = alreadyAccepted ? task.acceptanceNote ?? note : note;
+    delete task.reviewNote;
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    refreshMockDailySummary();
+    if (finishFocus) await endFocusSession("completed");
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("accept_task", {
+    taskId, acceptanceNote, manual, confirmed: true, expectedRevision, finishFocus,
+  });
 }
 
 export async function startFocusSession(taskId: string, replaceCurrent = false): Promise<void> {
@@ -886,12 +963,38 @@ export async function syncNow(): Promise<void> {
   await call("sync_now");
 }
 
-export async function discardSyncConflicts(): Promise<void> {
+export async function listSyncIssues(): Promise<SyncIssue[]> {
+  if (!isTauri) return structuredClone(mockSyncIssues);
+  return call<SyncIssue[]>("list_sync_issues");
+}
+
+export async function resolveSyncIssue(
+  eventId: string,
+  strategy: SyncIssueResolution,
+): Promise<SyncIssueResolutionResult> {
   if (!isTauri) {
-    mockState.sync.conflictEvents = 0;
-    return;
+    const index = mockSyncIssues.findIndex((issue) => issue.eventId === eventId);
+    if (index < 0) throw new Error("同步冲突不存在或已处理");
+    const [issue] = mockSyncIssues.splice(index, 1);
+    mockSyncRecovery.unshift({
+      id: `recovery-${eventId}`,
+      eventId,
+      eventType: issue.eventType,
+      entityId: issue.entityId,
+      error: issue.error,
+      resolution: strategy,
+      archivedAt: new Date().toISOString(),
+    });
+    mockState.sync.conflictEvents = mockSyncIssues.length;
+    if (strategy === "retry_local") mockState.sync.pendingEvents += 1;
+    return {};
   }
-  await call("discard_sync_conflicts");
+  return call<SyncIssueResolutionResult>("resolve_sync_issue", { eventId, strategy });
+}
+
+export async function listSyncRecovery(): Promise<SyncRecoveryEntry[]> {
+  if (!isTauri) return structuredClone(mockSyncRecovery);
+  return call<SyncRecoveryEntry[]>("list_sync_recovery");
 }
 
 export async function getVisionConfig(): Promise<VisionConfig> {

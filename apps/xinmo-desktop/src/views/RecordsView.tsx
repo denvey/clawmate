@@ -179,7 +179,7 @@ function FocusSessionRow({ session }: { session: DesktopFocusSession }) {
       <summary>
         <span className="history-status"><Clock3 size={16} /></span>
         <span><strong>{session.taskTitle}</strong><small>{new Date(session.startedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} · {formatTrackedTime(session.accumulatedSeconds)}</small></span>
-        <span className="history-outcome">{session.status === "running" ? "进行中" : session.status === "paused" ? "已暂停" : session.outcome === "completed" ? "已完成" : "已结束"}</span>
+        <span className="history-outcome">{session.status === "running" ? "进行中" : session.status === "paused" ? "已暂停" : session.outcome === "completed" || session.outcome === "pomodoro_completed" || session.outcome === "task_completed" ? "已完成" : "已结束"}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </summary>
       <div className="focus-history-detail">

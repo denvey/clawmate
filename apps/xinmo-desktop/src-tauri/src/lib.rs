@@ -48,6 +48,7 @@ tauri_panel! {
 
 pub(crate) struct AppState {
     pub(crate) db: Mutex<Connection>,
+    pub(crate) sync_gate: tokio::sync::Mutex<()>,
     pomodoro: Mutex<PomodoroRuntime>,
     capture_generation: AtomicU64,
     capture_active: AtomicBool,
@@ -77,6 +78,7 @@ struct DesktopTask {
     priority: i64,
     tier: String,
     due_at: Option<String>,
+    completed_at: Option<String>,
     estimated_pomodoros: Option<i64>,
     completed_pomodoros: i64,
     objective_id: Option<String>,
@@ -94,8 +96,14 @@ struct DesktopTask {
     acceptance_criteria: Vec<String>,
     acceptance_evidence: Vec<String>,
     review_note: Option<String>,
+    accepted_at: Option<String>,
+    accepted_by: Option<String>,
+    acceptance_source: Option<String>,
+    acceptance_note: Option<String>,
+    acceptance_history: Vec<Value>,
     provider: String,
     external_url: Option<String>,
+    linked_provider: Option<String>,
     revision: i64,
     sync_state: String,
 }
@@ -103,6 +111,7 @@ struct DesktopTask {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DesktopTaskUpdate {
+    expected_revision: i64,
     title: String,
     description: Option<String>,
     priority: i64,
@@ -496,6 +505,7 @@ struct SyncState {
     pending_events: i64,
     conflict_events: i64,
     last_synced_at: Option<String>,
+    coverage: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -642,6 +652,7 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     ensure_table_column(connection, "tasks", "origin_created_at", "TEXT")?;
     ensure_table_column(connection, "tasks", "codex_thread_id", "TEXT")?;
     ensure_table_column(connection, "tasks", "workflow_state", "TEXT")?;
+    ensure_table_column(connection, "tasks", "completed_at", "TEXT")?;
     ensure_table_column(
         connection,
         "tasks",
@@ -655,7 +666,18 @@ fn init_database(connection: &Connection) -> Result<(), String> {
         "TEXT NOT NULL DEFAULT '[]'",
     )?;
     ensure_table_column(connection, "tasks", "review_note", "TEXT")?;
+    ensure_table_column(connection, "tasks", "accepted_at", "TEXT")?;
+    ensure_table_column(connection, "tasks", "accepted_by", "TEXT")?;
+    ensure_table_column(connection, "tasks", "acceptance_source", "TEXT")?;
+    ensure_table_column(connection, "tasks", "acceptance_note", "TEXT")?;
+    ensure_table_column(
+        connection,
+        "tasks",
+        "acceptance_history",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )?;
     ensure_table_column(connection, "tasks", "external_url", "TEXT")?;
+    ensure_table_column(connection, "tasks", "linked_provider", "TEXT")?;
     ensure_table_column(connection, "objectives", "external_url", "TEXT")?;
     ensure_table_column(connection, "key_results", "external_url", "TEXT")?;
     ensure_table_column(connection, "time_entries", "focus_session_id", "TEXT")?;
@@ -673,7 +695,17 @@ fn init_database(connection: &Connection) -> Result<(), String> {
                provider TEXT NOT NULL,
                hidden_at TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS sync_recovery (
+               id TEXT PRIMARY KEY,
+               event_id TEXT,
+               event_type TEXT NOT NULL,
+               payload TEXT NOT NULL,
+               error TEXT,
+               resolution TEXT NOT NULL,
+               archived_at TEXT NOT NULL
+             );
              CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, created_at);
+             CREATE INDEX IF NOT EXISTS idx_sync_recovery_event ON sync_recovery(event_id, archived_at);
              CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
              CREATE INDEX IF NOT EXISTS idx_tasks_classification ON tasks(classification_status);
              CREATE INDEX IF NOT EXISTS idx_projects_primary_kr ON projects(primary_key_result_id);
@@ -725,7 +757,140 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     set_setting_default(connection, "vision.provider", "app-only")?;
     set_setting_default(connection, "vision.remote_url", "")?;
     set_setting_default(connection, "vision.upload_screenshots", "false")?;
+    migrate_v3_sync_recovery(connection)?;
     Ok(())
+}
+
+pub(crate) fn archive_sync_recovery(
+    connection: &Connection,
+    event_id: Option<&str>,
+    event_type: &str,
+    payload: &str,
+    error: Option<&str>,
+    resolution: &str,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT INTO sync_recovery
+               (id, event_id, event_type, payload, error, resolution, archived_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                Uuid::new_v4().to_string(),
+                event_id,
+                event_type,
+                payload,
+                error,
+                resolution,
+                now_iso(),
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn migrate_v3_sync_recovery(connection: &Connection) -> Result<(), String> {
+    if setting(connection, "sync.enabled")?.as_deref() != Some("true")
+        || setting(connection, "sync.v3_recovery_migrated")?.as_deref() == Some("true")
+    {
+        return Ok(());
+    }
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let conflicts = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT event_id, event_type, payload, last_error FROM outbox WHERE status = 'conflict'",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    for (event_id, event_type, payload, error) in conflicts {
+        archive_sync_recovery(
+            &transaction,
+            Some(&event_id),
+            &event_type,
+            &payload,
+            error.as_deref(),
+            "v3_lossless_archive",
+        )?;
+    }
+    transaction
+        .execute("DELETE FROM outbox WHERE status = 'conflict'", [])
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "UPDATE tasks SET sync_state = 'synced' WHERE sync_state = 'conflict'",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "UPDATE supervision_schedules SET sync_state = 'synced' WHERE sync_state = 'conflict'",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+
+    let orphan_plans = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT date, task_ids, note, revision, updated_at FROM daily_plans
+                 WHERE sync_state = 'pending'
+                   AND NOT EXISTS (
+                     SELECT 1 FROM outbox
+                     WHERE event_type IN ('daily_plan.update', 'daily_candidates.accept')
+                       AND status IN ('pending', 'conflict')
+                       AND json_extract(payload, '$.date') = daily_plans.date
+                   )",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(json!({
+                    "date": row.get::<_, String>(0)?,
+                    "taskIds": serde_json::from_str::<Value>(&row.get::<_, String>(1)?).unwrap_or(Value::Array(Vec::new())),
+                    "note": row.get::<_, Option<String>>(2)?,
+                    "revision": row.get::<_, i64>(3)?,
+                    "updatedAt": row.get::<_, String>(4)?,
+                }))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    for payload in orphan_plans {
+        archive_sync_recovery(
+            &transaction,
+            None,
+            "daily_plan.orphan_pending",
+            &payload.to_string(),
+            None,
+            "v3_orphan_reconciled",
+        )?;
+        if let Some(date) = payload.get("date").and_then(Value::as_str) {
+            transaction
+                .execute(
+                    "UPDATE daily_plans SET sync_state = 'synced' WHERE date = ?1",
+                    params![date],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    write_setting(&transaction, "sync.v3_recovery_migrated", "true")?;
+    transaction.commit().map_err(|error| error.to_string())
 }
 
 fn ensure_outbox_column(
@@ -882,7 +1047,7 @@ fn enqueue(
     // unrelated task, companion, or summary update advances the snapshot.
     let base_revision = if matches!(
         event_type,
-        "supervision_schedule.apply" | "daily_plan.update"
+        "supervision_schedule.apply" | "daily_plan.update" | "daily_candidates.accept"
     ) {
         0
     } else {
@@ -900,6 +1065,8 @@ fn enqueue(
 }
 
 const FOCUS_RUNTIME_SETTING: &str = "focus.runtime";
+const POMODORO_COMPLETED_OUTCOME: &str = "pomodoro_completed";
+const TASK_COMPLETED_OUTCOME: &str = "task_completed";
 
 /// Whether the companion slot is deployed and enabled in the cached schedule.
 /// Pure over the schedule so the break-trigger decision is unit-testable.
@@ -1227,12 +1394,13 @@ fn start_focus_segment(
         return Err("另一条计时仍在运行，请先保存或结束它再继续".into());
     }
     let id = Uuid::new_v4().to_string();
+    let started_at = now_iso();
     connection
         .execute(
             "INSERT INTO time_entries
              (id, focus_session_id, task_id, description, project, started_at, provider, sync_state)
              VALUES (?1, ?2, ?3, ?4, 'Xinmo', ?5, 'local', 'pending')",
-            params![id, session_id, task_id, description, now_iso()],
+            params![id, session_id, task_id, description, started_at],
         )
         .map_err(|error| error.to_string())?;
     enqueue(
@@ -1243,6 +1411,7 @@ fn start_focus_segment(
             "taskId": task_id,
             "description": description,
             "project": "Xinmo",
+            "startedAt": started_at,
         }),
     )?;
     Ok(id)
@@ -1381,25 +1550,115 @@ fn finish_focus_session_at(
     Ok(())
 }
 
-fn restore_pomodoro_runtime(connection: &Connection) -> Result<PomodoroRuntime, String> {
-    let mut runtime = load_pomodoro_runtime(connection)?;
-    let now = unix_seconds();
-    if runtime.status == "running" {
-        let planned_end = runtime.last_tick_at.unwrap_or(now) + runtime.remaining_seconds.max(0);
-        let session_id = runtime.session_id.clone();
-        let finished_phase = runtime.refresh(now);
-        if finished_phase.as_deref() == Some("focus") {
-            if let Some(session_id) = session_id {
-                let stopped_at = Utc
-                    .timestamp_opt(planned_end.min(now), 0)
-                    .single()
-                    .unwrap_or_else(Utc::now)
-                    .to_rfc3339();
-                finish_focus_session_at(connection, &session_id, "completed", &stopped_at)?;
-            }
+fn finished_focus_runtime(current: &PomodoroRuntime) -> PomodoroRuntime {
+    PomodoroRuntime {
+        completed_focus_sessions: current.completed_focus_sessions,
+        ..PomodoroRuntime::default()
+    }
+}
+
+fn finish_bound_focus_for_task(
+    connection: &Connection,
+    current: &PomodoroRuntime,
+    task_id: &str,
+    stopped_at: &str,
+) -> Result<Option<PomodoroRuntime>, String> {
+    if current.task_id.as_deref() != Some(task_id) || current.status == "idle" {
+        return Ok(None);
+    }
+    if let Some(session_id) = current.session_id.as_deref() {
+        finish_focus_session_at(connection, session_id, TASK_COMPLETED_OUTCOME, stopped_at)?;
+    }
+    let next = finished_focus_runtime(current);
+    persist_pomodoro_runtime(connection, &next)?;
+    Ok(Some(next))
+}
+
+fn record_completed_task_pomodoro(
+    connection: &Connection,
+    task_id: &str,
+    completed_at: &str,
+) -> Result<(), String> {
+    let task_revision = connection
+        .query_row(
+            "SELECT revision FROM tasks WHERE id = ?1",
+            params![task_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(task_revision) = task_revision else {
+        return Ok(());
+    };
+    connection
+        .execute(
+            "UPDATE tasks SET completed_pomodoros = completed_pomodoros + 1,
+               revision = revision + 1, updated_at = ?1, sync_state = 'pending' WHERE id = ?2",
+            params![completed_at, task_id],
+        )
+        .map_err(|error| error.to_string())?;
+    enqueue(
+        connection,
+        "task.record_pomodoro",
+        json!({
+            "taskId": task_id,
+            "completedAt": completed_at,
+            "expectedRevision": task_revision,
+        }),
+    )
+}
+
+fn finish_natural_pomodoro(
+    connection: &Connection,
+    session_id: Option<&str>,
+    task_id: Option<&str>,
+    stopped_at: &str,
+) -> Result<(), String> {
+    if let Some(session_id) = session_id {
+        finish_focus_session_at(
+            connection,
+            session_id,
+            POMODORO_COMPLETED_OUTCOME,
+            stopped_at,
+        )?;
+        if let Some(task_id) = task_id {
+            record_completed_task_pomodoro(connection, task_id, stopped_at)?;
         }
     }
-    persist_pomodoro_runtime(connection, &runtime)?;
+    Ok(())
+}
+
+fn restore_pomodoro_runtime(connection: &mut Connection) -> Result<PomodoroRuntime, String> {
+    let mut runtime = load_pomodoro_runtime(connection)?;
+    let now = unix_seconds();
+    let session_id = runtime.session_id.clone();
+    let task_id = runtime.task_id.clone();
+    let mut stopped_at = None;
+    if runtime.status == "running" {
+        let planned_end = runtime.last_tick_at.unwrap_or(now) + runtime.remaining_seconds.max(0);
+        let finished_phase = runtime.refresh(now);
+        if finished_phase.as_deref() == Some("focus") {
+            stopped_at = Some(
+                Utc.timestamp_opt(planned_end.min(now), 0)
+                    .single()
+                    .unwrap_or_else(Utc::now)
+                    .to_rfc3339(),
+            );
+        }
+    }
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    if let (Some(session_id), Some(stopped_at)) = (session_id.as_deref(), stopped_at.as_deref()) {
+        finish_natural_pomodoro(
+            &transaction,
+            Some(session_id),
+            task_id.as_deref(),
+            stopped_at,
+        )?;
+    }
+    persist_pomodoro_runtime(&transaction, &runtime)?;
+    transaction.commit().map_err(|error| error.to_string())?;
     Ok(runtime)
 }
 
@@ -1574,8 +1833,9 @@ fn load_synced_recommendations(connection: &Connection) -> Result<Vec<Recommenda
 }
 
 fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
-    let acceptance_criteria: String = row.get(21)?;
-    let acceptance_evidence: String = row.get(22)?;
+    let acceptance_criteria: String = row.get(22)?;
+    let acceptance_evidence: String = row.get(23)?;
+    let acceptance_history: String = row.get(29)?;
     Ok(DesktopTask {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -1584,34 +1844,41 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
         priority: row.get(4)?,
         tier: row.get(5)?,
         due_at: row.get(6)?,
-        estimated_pomodoros: row.get(7)?,
-        completed_pomodoros: row.get(8)?,
-        objective_id: row.get(9)?,
-        key_result_id: row.get(10)?,
-        project_id: row.get(11)?,
-        classification_status: row.get(12)?,
-        classification_confidence: row.get(13)?,
-        classification_reason: row.get(14)?,
-        classification_locked: row.get(15)?,
-        origin_type: row.get(16)?,
-        origin_agent_id: row.get(17)?,
-        origin_channel: row.get(18)?,
-        codex_thread_id: row.get(19)?,
-        workflow_state: row.get(20)?,
+        completed_at: row.get(7)?,
+        estimated_pomodoros: row.get(8)?,
+        completed_pomodoros: row.get(9)?,
+        objective_id: row.get(10)?,
+        key_result_id: row.get(11)?,
+        project_id: row.get(12)?,
+        classification_status: row.get(13)?,
+        classification_confidence: row.get(14)?,
+        classification_reason: row.get(15)?,
+        classification_locked: row.get(16)?,
+        origin_type: row.get(17)?,
+        origin_agent_id: row.get(18)?,
+        origin_channel: row.get(19)?,
+        codex_thread_id: row.get(20)?,
+        workflow_state: row.get(21)?,
         acceptance_criteria: serde_json::from_str(&acceptance_criteria).unwrap_or_default(),
         acceptance_evidence: serde_json::from_str(&acceptance_evidence).unwrap_or_default(),
-        review_note: row.get(23)?,
-        provider: row.get(24)?,
-        external_url: row.get(25)?,
-        revision: row.get(26)?,
-        sync_state: row.get(27)?,
+        review_note: row.get(24)?,
+        accepted_at: row.get(25)?,
+        accepted_by: row.get(26)?,
+        acceptance_source: row.get(27)?,
+        acceptance_note: row.get(28)?,
+        acceptance_history: serde_json::from_str(&acceptance_history).unwrap_or_default(),
+        provider: row.get(30)?,
+        external_url: row.get(31)?,
+        linked_provider: row.get(32)?,
+        revision: row.get(33)?,
+        sync_state: row.get(34)?,
     })
 }
 
 fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTask>, String> {
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, sync_state
              FROM tasks WHERE id = ?1",
             params![task_id],
             desktop_task_from_row,
@@ -1623,7 +1890,7 @@ fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTas
 fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, sync_state
              FROM tasks ORDER BY CASE workflow_state WHEN 'awaiting_acceptance' THEN 0 WHEN 'changes_requested' THEN 1 ELSE 2 END,
                COALESCE(project_id, key_result_id, ''), CASE status WHEN 'completed' THEN 1 ELSE 0 END,
                priority DESC, due_at IS NULL, due_at, updated_at",
@@ -2077,6 +2344,18 @@ fn load_recent_focus_sessions(
     Ok(sessions)
 }
 
+fn completed_focus_sessions_today(connection: &Connection) -> Result<i64, String> {
+    connection
+        .query_row(
+            "SELECT COUNT(*) FROM focus_sessions
+             WHERE (outcome = ?1 OR (outcome = 'completed' AND accumulated_seconds >= 1500))
+               AND date(ended_at, 'localtime') = date('now', 'localtime')",
+            params![POMODORO_COMPLETED_OUTCOME],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|error| error.to_string())
+}
+
 fn recommendations(tasks: &[DesktopTask]) -> Vec<Recommendation> {
     let now = Utc::now();
     let mut ranked = tasks
@@ -2475,6 +2754,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let daily_summary = load_daily_summary(&connection, &tasks, daily_plan.as_ref())?;
     let activity_summaries = load_activity_summaries(&connection)?;
     let recent_focus_sessions = load_recent_focus_sessions(&connection, &activity_summaries)?;
+    let completed_focus_sessions_today = completed_focus_sessions_today(&connection)?;
     let supervision_schedule = load_supervision_schedule(&connection)?;
     let gamification = load_gamification(&connection)?;
     let companion = load_companion(&connection)?;
@@ -2514,6 +2794,8 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let provider = setting(&connection, "sync.provider")?.unwrap_or_else(|| "Local".into());
     let data_sources = load_data_sources(&connection)?;
     let last_synced_at = setting(&connection, "sync.last_synced_at")?;
+    let coverage = setting(&connection, "sync.coverage")?
+        .and_then(|value| serde_json::from_str::<Value>(&value).ok());
     let workspace_id =
         setting(&connection, "sync.workspace_id")?.unwrap_or_else(|| "personal".into());
     let planning_agent_id =
@@ -2609,7 +2891,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
             task_id: snapshot.task_id,
             task_title,
             elapsed_seconds: session_elapsed,
-            completed_focus_sessions: snapshot.completed_focus_sessions,
+            completed_focus_sessions: completed_focus_sessions_today,
             supervision_status,
             next_capture_at: next_capture_at.clone(),
         },
@@ -2633,6 +2915,7 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
             pending_events,
             conflict_events,
             last_synced_at,
+            coverage,
         },
     })
 }
@@ -2690,6 +2973,7 @@ fn create_task(
         priority: 1,
         tier: if has_context { "frog" } else { "side" }.into(),
         due_at: None,
+        completed_at: None,
         estimated_pomodoros: None,
         completed_pomodoros: 0,
         objective_id,
@@ -2728,8 +3012,14 @@ fn create_task(
         acceptance_criteria: Vec::new(),
         acceptance_evidence: Vec::new(),
         review_note: None,
+        accepted_at: None,
+        accepted_by: None,
+        acceptance_source: None,
+        acceptance_note: None,
+        acceptance_history: Vec::new(),
         provider: "local".into(),
         external_url: None,
+        linked_provider: None,
         revision: 1,
         sync_state: "pending".into(),
     };
@@ -2898,6 +3188,7 @@ fn accept_daily_candidates(
         return Ok(());
     }
     let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let date = today_key();
     let current_plan = load_daily_plan(&connection)?;
     let expected_plan_revision = current_plan.as_ref().map(|plan| plan.revision).unwrap_or(0);
     let mut planned_task_ids = current_plan
@@ -2950,6 +3241,7 @@ fn accept_daily_candidates(
         json!({
             "candidateIds": candidate_ids,
             "expectedPlanRevision": expected_plan_revision,
+            "date": date,
         }),
     )?;
     transaction.commit().map_err(|error| error.to_string())
@@ -3243,7 +3535,10 @@ fn update_task_record(
 ) -> Result<DesktopTask, String> {
     let existing = load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
     if existing.sync_state == "conflict" {
-        return Err("该任务存在同步冲突，请先在设置中采用服务端状态".into());
+        return Err("该任务存在同步冲突，请先在设置中逐条处理冲突".into());
+    }
+    if existing.revision != input.expected_revision {
+        return Err("任务已更新，请重新打开后再保存".into());
     }
     let title = input.title.trim();
     if title.is_empty() {
@@ -3407,6 +3702,7 @@ fn update_task_record(
                 "keyResultId": key_result_id,
                 "projectId": project_id,
                 "reason": "用户在桌面端确认目标路径",
+                "expectedRevision": existing.revision + 1,
             }),
         )?;
     }
@@ -3415,11 +3711,14 @@ fn update_task_record(
 }
 
 fn remove_stale_task_outbox_events(connection: &Connection, task_id: &str) -> Result<(), String> {
-    const TASK_EVENT_TYPES: [&str; 6] = [
+    const TASK_EVENT_TYPES: [&str; 9] = [
         "task.create",
         "task.update",
         "task.complete",
         "task.reopen",
+        "task.accept",
+        "task.record_manual_acceptance",
+        "task.record_pomodoro",
         "task.delete",
         "classification.correct",
     ];
@@ -3459,7 +3758,11 @@ fn remove_stale_task_outbox_events(connection: &Connection, task_id: &str) -> Re
     Ok(())
 }
 
-fn delete_task_record(connection: &mut Connection, task_id: &str) -> Result<(), String> {
+fn delete_task_record(
+    connection: &mut Connection,
+    task_id: &str,
+    scope: Option<&str>,
+) -> Result<(), String> {
     let existing = load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
     let deleting_conflict = existing.sync_state == "conflict";
     let daily_plan = load_daily_plan(connection)?
@@ -3486,12 +3789,13 @@ fn delete_task_record(connection: &mut Connection, task_id: &str) -> Result<(), 
         .execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
         .map_err(|error| error.to_string())?;
     let delete_payload = if deleting_conflict {
-        json!({ "taskId": task_id, "confirmed": true })
+        json!({ "taskId": task_id, "confirmed": true, "scope": scope })
     } else {
         json!({
             "taskId": task_id,
             "expectedRevision": existing.revision,
             "confirmed": true,
+            "scope": scope,
         })
     };
     enqueue(&transaction, "task.delete", delete_payload)?;
@@ -3543,7 +3847,22 @@ fn update_task(
 }
 
 #[tauri::command]
-fn delete_task(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+fn delete_task(
+    task_id: String,
+    scope: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if scope
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "local" | "feishu" | "all"))
+    {
+        return Err("任务删除范围无效".into());
+    }
+    // Global lock order for focus/task commands is Pomodoro -> DB.
+    let mut pomodoro = state
+        .pomodoro
+        .lock()
+        .map_err(|_| "番茄钟状态锁已损坏".to_string())?;
     let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     let active_time_entry = connection
         .query_row(
@@ -3557,48 +3876,269 @@ fn delete_task(task_id: String, state: State<'_, AppState>) -> Result<(), String
     if active_time_entry {
         return Err("请先停止该任务的时间记录".into());
     }
-    let mut pomodoro = state
-        .pomodoro
-        .lock()
-        .map_err(|_| "番茄钟状态锁已损坏".to_string())?;
     if pomodoro.task_id.as_deref() == Some(task_id.as_str()) && pomodoro.status != "idle" {
         return Err("请先重置该任务的番茄钟".into());
     }
-    delete_task_record(&mut connection, &task_id)?;
+    delete_task_record(&mut connection, &task_id, scope.as_deref())?;
     if pomodoro.task_id.as_deref() == Some(task_id.as_str()) {
         pomodoro.task_id = None;
     }
     Ok(())
 }
 
-#[tauri::command]
-fn toggle_task(task_id: String, completed: bool, state: State<'_, AppState>) -> Result<(), String> {
-    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-    let (expected_revision, codex_thread_id, workflow_state): (
-        i64,
-        Option<String>,
-        Option<String>,
-    ) = connection
-        .query_row(
-            "SELECT revision, codex_thread_id, workflow_state FROM tasks WHERE id = ?1",
-            params![task_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+fn accept_task_record(
+    connection: &mut Connection,
+    task_id: &str,
+    acceptance_note: Option<String>,
+    manual: bool,
+    confirmed: bool,
+    expected_revision: Option<i64>,
+    focus_to_finish: Option<&PomodoroRuntime>,
+) -> Result<DesktopTask, String> {
+    if !confirmed {
+        return Err("必须由人明确确认后才能记录验收通过".into());
+    }
+    let task = load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if task.status == "cancelled" {
+        return Err("已取消的任务不能直接验收通过；请先重开任务".into());
+    }
+    if task.workflow_state.as_deref() == Some("accepted") && task.status == "completed" {
+        if let Some(focus) = focus_to_finish {
+            let transaction = connection
+                .transaction()
+                .map_err(|error| error.to_string())?;
+            finish_bound_focus_for_task(&transaction, focus, task_id, &now_iso())?;
+            transaction.commit().map_err(|error| error.to_string())?;
+        }
+        return Ok(task);
+    }
+    if expected_revision.is_some_and(|revision| revision != task.revision) {
+        return Err("任务交付状态已更新，请重新检查后验收".into());
+    }
+    if manual {
+        let allowed = matches!(
+            task.workflow_state.as_deref(),
+            None | Some("defining")
+                | Some("ready")
+                | Some("executing")
+                | Some("changes_requested")
+                | Some("awaiting_acceptance")
+        );
+        if !allowed && task.workflow_state.as_deref() != Some("accepted") {
+            return Err(format!(
+                "当前阶段 {} 不能补录人工验收",
+                task.workflow_state.as_deref().unwrap_or("legacy")
+            ));
+        }
+    } else if task.codex_thread_id.is_none() && task.workflow_state.as_deref() != Some("accepted") {
+        return Err("任务尚未绑定 Codex 主任务".into());
+    } else if !matches!(
+        task.workflow_state.as_deref(),
+        Some("awaiting_acceptance") | Some("accepted")
+    ) {
+        return Err("只有待验收任务才能确认通过".into());
+    }
+
+    let accepted_at = now_iso();
+    let source = if manual { "manual" } else { "workflow" };
+    let accepted_by = setting(connection, "sync.device_id")?
+        .map(|device_id| format!("observer:{device_id}"))
+        .unwrap_or_else(|| "desktop-user".into());
+    let note = acceptance_note.and_then(|value| {
+        let trimmed = value.trim().to_string();
+        (!trimmed.is_empty()).then_some(trimmed)
+    });
+    let already_accepted = task.workflow_state.as_deref() == Some("accepted");
+    let mut history = task.acceptance_history.clone();
+    if !already_accepted {
+        history.push(json!({
+            "id": format!("acceptance_{}", Uuid::new_v4()),
+            "acceptedAt": accepted_at.clone(),
+            "acceptedBy": accepted_by.clone(),
+            "source": source,
+            "previousWorkflowState": task.workflow_state.as_deref().unwrap_or("legacy"),
+            "note": note.clone(),
+        }));
+    }
+    let latest_accepted_at = if already_accepted {
+        task.accepted_at
+            .clone()
+            .unwrap_or_else(|| accepted_at.clone())
+    } else {
+        accepted_at.clone()
+    };
+    let latest_accepted_by = if already_accepted {
+        task.accepted_by
+            .clone()
+            .unwrap_or_else(|| accepted_by.clone())
+    } else {
+        accepted_by
+    };
+    let latest_source = if already_accepted {
+        task.acceptance_source
+            .clone()
+            .unwrap_or_else(|| source.into())
+    } else {
+        source.into()
+    };
+    let latest_note = if already_accepted {
+        task.acceptance_note.clone().or(note.clone())
+    } else {
+        note.clone()
+    };
+    let completed_at = if already_accepted {
+        task.completed_at
+            .clone()
+            .or_else(|| task.accepted_at.clone())
+            .unwrap_or_else(|| accepted_at.clone())
+    } else {
+        accepted_at.clone()
+    };
+    let history_json = serde_json::to_string(&history).map_err(|error| error.to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction
+        .execute(
+            "UPDATE tasks SET status = 'completed', workflow_state = 'accepted', completed_at = ?1,
+               accepted_at = ?2, accepted_by = ?3, acceptance_source = ?4, acceptance_note = ?5,
+               acceptance_history = ?6, review_note = NULL, revision = revision + 1,
+               updated_at = ?2, sync_state = 'pending' WHERE id = ?7",
+            params![
+                completed_at,
+                latest_accepted_at,
+                latest_accepted_by,
+                latest_source,
+                latest_note,
+                history_json,
+                task_id
+            ],
         )
-        .optional()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "任务不存在".to_string())?;
+        .map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        if manual {
+            "task.record_manual_acceptance"
+        } else {
+            "task.accept"
+        },
+        json!({
+            "taskId": task_id,
+            "confirmed": true,
+            "acceptanceNote": note,
+            "expectedRevision": task.revision,
+        }),
+    )?;
+    if let Some(focus) = focus_to_finish {
+        finish_bound_focus_for_task(&transaction, focus, task_id, &accepted_at)?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())
+}
+
+#[tauri::command]
+fn accept_task(
+    task_id: String,
+    acceptance_note: Option<String>,
+    manual: bool,
+    confirmed: bool,
+    expected_revision: i64,
+    finish_focus: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let mut pomodoro = state
+        .pomodoro
+        .lock()
+        .map_err(|_| "专注状态锁已损坏".to_string())?;
+    let current_focus = pomodoro.clone();
+    let has_bound_focus = current_focus.task_id.as_deref() == Some(task_id.as_str())
+        && current_focus.status != "idle";
+    if has_bound_focus && !finish_focus {
+        return Err("验收当前专注任务需要确认同时结束本轮专注".into());
+    }
+    let should_finish = finish_focus && has_bound_focus;
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let task = accept_task_record(
+        &mut connection,
+        &task_id,
+        acceptance_note,
+        manual,
+        confirmed,
+        Some(expected_revision),
+        should_finish.then_some(&current_focus),
+    )?;
+    if should_finish {
+        *pomodoro = finished_focus_runtime(&current_focus);
+        drop(connection);
+        drop(pomodoro);
+        cancel_capture_state(&app, &state);
+    }
+    Ok(task)
+}
+
+#[tauri::command]
+fn toggle_task(
+    task_id: String,
+    completed: bool,
+    expected_revision: i64,
+    finish_focus: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut pomodoro = state
+        .pomodoro
+        .lock()
+        .map_err(|_| "专注状态锁已损坏".to_string())?;
+    let current_focus = pomodoro.clone();
+    let should_finish = completed
+        && finish_focus
+        && current_focus.task_id.as_deref() == Some(task_id.as_str())
+        && current_focus.status != "idle";
+    if completed
+        && !finish_focus
+        && current_focus.task_id.as_deref() == Some(task_id.as_str())
+        && current_focus.status != "idle"
+    {
+        return Err("完成当前专注任务需要确认同时结束本轮专注".into());
+    }
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let (current_revision, codex_thread_id, workflow_state): (i64, Option<String>, Option<String>) =
+        connection
+            .query_row(
+                "SELECT revision, codex_thread_id, workflow_state FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "任务不存在".to_string())?;
+    if current_revision != expected_revision {
+        return Err("任务已更新，请刷新后重试".into());
+    }
     if completed && codex_thread_id.is_some() && workflow_state.as_deref() != Some("accepted") {
         return Err("这个 Codex 任务还没有通过人工验收，请先返回原 Codex 任务验收".into());
     }
     let status = if completed { "completed" } else { "todo" };
-    let next_workflow_state = if !completed && codex_thread_id.is_some() {
-        Some("changes_requested")
+    let next_workflow_state = if !completed {
+        if codex_thread_id.is_some() {
+            Some("changes_requested")
+        } else if workflow_state.as_deref() == Some("accepted") {
+            None
+        } else {
+            workflow_state.as_deref()
+        }
     } else {
         workflow_state.as_deref()
     };
-    let changed = connection
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
         .execute(
-            "UPDATE tasks SET status = ?1, workflow_state = ?2, revision = revision + 1, updated_at = ?3, sync_state = 'pending' WHERE id = ?4",
+            "UPDATE tasks SET status = ?1, workflow_state = ?2,
+               completed_at = CASE WHEN ?1 = 'completed' THEN COALESCE(completed_at, ?3) ELSE NULL END,
+               revision = revision + 1, updated_at = ?3, sync_state = 'pending' WHERE id = ?4",
             params![status, next_workflow_state, now_iso(), task_id],
         )
         .map_err(|error| error.to_string())?;
@@ -3606,14 +4146,25 @@ fn toggle_task(task_id: String, completed: bool, state: State<'_, AppState>) -> 
         return Err("任务不存在".into());
     }
     enqueue(
-        &connection,
+        &transaction,
         if completed {
             "task.complete"
         } else {
             "task.reopen"
         },
-        json!({ "taskId": task_id, "expectedRevision": expected_revision }),
-    )
+        json!({ "taskId": task_id, "expectedRevision": current_revision }),
+    )?;
+    if should_finish {
+        finish_bound_focus_for_task(&transaction, &current_focus, &task_id, &now_iso())?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    if should_finish {
+        *pomodoro = finished_focus_runtime(&current_focus);
+        drop(connection);
+        drop(pomodoro);
+        cancel_capture_state(&app, &state);
+    }
+    Ok(())
 }
 
 fn cancel_capture_state(app: &AppHandle, state: &AppState) {
@@ -3632,14 +4183,9 @@ fn start_focus_session_impl(
     task_id: &str,
     replace_current: bool,
 ) -> Result<(), String> {
-    let task = {
-        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-        load_task(&connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?
-    };
-    if task.status == "completed" || task.status == "cancelled" {
-        return Err("请先重开任务再开始专注".into());
-    }
-
+    // Keep the global Pomodoro -> DB order and validate the task while both
+    // locks are held, so a concurrent completion cannot create a focus session
+    // for an already-ended task between an optimistic read and the write.
     let mut pomodoro = state
         .pomodoro
         .lock()
@@ -3656,6 +4202,11 @@ fn start_focus_session_impl(
 
     let session_id = Uuid::new_v4().to_string();
     let started_at = now_iso();
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let task = load_task(&connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if task.status == "completed" || task.status == "cancelled" {
+        return Err("请先重开任务再开始专注".into());
+    }
     let runtime = PomodoroRuntime {
         session_id: Some(session_id.clone()),
         phase: "focus".into(),
@@ -3667,7 +4218,6 @@ fn start_focus_session_impl(
         last_tick_at: Some(unix_seconds()),
     };
     {
-        let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         let transaction = connection
             .transaction()
             .map_err(|error| error.to_string())?;
@@ -3717,6 +4267,7 @@ fn pause_focus_session(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     let now = unix_seconds();
     let planned_end = runtime.last_tick_at.unwrap_or(now) + runtime.remaining_seconds.max(0);
     let session_id = runtime.session_id.clone();
+    let task_id = runtime.task_id.clone();
     let finished_phase = runtime.refresh(now);
     if runtime.status == "idle" {
         let stopped_at = Utc
@@ -3729,9 +4280,12 @@ fn pause_focus_session(app: AppHandle, state: State<'_, AppState>) -> Result<(),
             .transaction()
             .map_err(|error| error.to_string())?;
         if finished_phase.as_deref() == Some("focus") {
-            if let Some(session_id) = session_id.as_deref() {
-                finish_focus_session_at(&transaction, session_id, "completed", &stopped_at)?;
-            }
+            finish_natural_pomodoro(
+                &transaction,
+                session_id.as_deref(),
+                task_id.as_deref(),
+                &stopped_at,
+            )?;
         }
         persist_pomodoro_runtime(&transaction, &runtime)?;
         transaction.commit().map_err(|error| error.to_string())?;
@@ -4100,7 +4654,7 @@ fn update_supervision_schedule_record(
 
     let current = load_supervision_schedule(connection)?;
     if current.sync_state == "conflict" {
-        return Err("监督日程存在同步冲突，请先采用服务端状态".into());
+        return Err("监督日程存在同步冲突，请先在设置中逐条处理冲突".into());
     }
     let expected_revision = current.revision;
     let slots = input
@@ -4794,6 +5348,7 @@ fn spawn_pomodoro_ticker(app: AppHandle) {
                 let now = unix_seconds();
                 let planned_end = next.last_tick_at.unwrap_or(now) + next.remaining_seconds.max(0);
                 let finished_session_id = next.session_id.clone();
+                let finished_task_id = next.task_id.clone();
                 let finished_phase = next.refresh(now);
                 if let Some(finished_phase) = finished_phase.as_deref() {
                     let mut connection =
@@ -4808,10 +5363,10 @@ fn spawn_pomodoro_ticker(app: AppHandle) {
                                 .single()
                                 .unwrap_or_else(Utc::now)
                                 .to_rfc3339();
-                            finish_focus_session_at(
+                            finish_natural_pomodoro(
                                 &transaction,
-                                session_id,
-                                "completed",
+                                Some(session_id),
+                                finished_task_id.as_deref(),
                                 &stopped_at,
                             )?;
                         }
@@ -4964,6 +5519,52 @@ mod task_tests {
     }
 
     #[test]
+    fn completed_focus_count_is_scoped_to_today_and_full_pomodoros() {
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("load task");
+        let today = now_iso();
+        let yesterday = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+        for (id, ended_at, seconds, outcome) in [
+            (
+                "today-natural",
+                today.as_str(),
+                1499_i64,
+                POMODORO_COMPLETED_OUTCOME,
+            ),
+            (
+                "today-manual",
+                today.as_str(),
+                1500_i64,
+                TASK_COMPLETED_OUTCOME,
+            ),
+            (
+                "yesterday-natural",
+                yesterday.as_str(),
+                1500_i64,
+                POMODORO_COMPLETED_OUTCOME,
+            ),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO focus_sessions
+                     (id, task_id, task_title, started_at, ended_at, status, outcome,
+                      accumulated_seconds, last_capture_elapsed_seconds, updated_at)
+                     VALUES (?1, ?2, '番茄统计', ?3, ?3, 'completed', ?4, ?5, 0, ?3)",
+                    params![id, task_id, ended_at, outcome, seconds],
+                )
+                .expect("insert focus session");
+        }
+
+        assert_eq!(
+            completed_focus_sessions_today(&connection).expect("count today's Pomodoros"),
+            1,
+        );
+    }
+
+    #[test]
     fn companion_break_chat_requires_deployed_enabled_slot() {
         let slot =
             |enabled: bool, job_id: Option<&str>, status: &str| DesktopSupervisionScheduleSlot {
@@ -5086,6 +5687,7 @@ mod task_tests {
             "acceptance_criteria",
             "acceptance_evidence",
             "review_note",
+            "linked_provider",
         ] {
             let exists: i64 = connection
                 .query_row(
@@ -5100,6 +5702,57 @@ mod task_tests {
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_tasks_project'", [], |row| row.get(0),
         ).expect("query index");
         assert_eq!(index_exists, 1);
+    }
+
+    #[test]
+    fn v3_migration_archives_conflicts_and_orphan_pending_plans_losslessly() {
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        write_setting(&connection, "sync.enabled", "true").expect("enable sync");
+        connection
+            .execute(
+                "INSERT INTO outbox
+                   (event_id, event_type, payload, created_at, last_error, base_revision, status)
+                 VALUES ('legacy-conflict', 'task.delete', ?1, ?2, 'revision conflict', 1, 'conflict')",
+                params![json!({ "taskId": "task-legacy", "confirmed": true }).to_string(), now_iso()],
+            )
+            .expect("seed conflict");
+        connection
+            .execute(
+                "INSERT INTO daily_plans (date, task_ids, note, revision, updated_at, sync_state)
+                 VALUES ('2026-07-21', '[\"task-legacy\"]', '旧今日计划', 2, ?1, 'pending')",
+                params![now_iso()],
+            )
+            .expect("seed orphan plan");
+
+        migrate_v3_sync_recovery(&connection).expect("migrate v3 recovery");
+
+        let recovery_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM sync_recovery", [], |row| row.get(0))
+            .expect("count recovery rows");
+        let conflicts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM outbox WHERE status = 'conflict'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count conflicts");
+        let plan_state: String = connection
+            .query_row(
+                "SELECT sync_state FROM daily_plans WHERE date = '2026-07-21'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load plan state");
+        assert_eq!(recovery_count, 2);
+        assert_eq!(conflicts, 0);
+        assert_eq!(plan_state, "synced");
+        assert_eq!(
+            setting(&connection, "sync.v3_recovery_migrated")
+                .expect("read migration marker")
+                .as_deref(),
+            Some("true"),
+        );
     }
 
     #[test]
@@ -5507,11 +6160,18 @@ mod task_tests {
 
     #[test]
     fn restoring_an_expired_focus_finishes_its_segment_and_enters_break() {
-        let connection = Connection::open_in_memory().expect("open database");
+        let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
         let task_id: String = connection
             .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
             .expect("load task");
+        connection
+            .execute(
+                "UPDATE tasks SET codex_thread_id = '019f7487-788d-71c1-b883-2a65c3c78274',
+                   workflow_state = 'ready' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("prepare workflow task");
         let session_id = "focus-session-restore";
         let now = unix_seconds();
         let started_at = Utc
@@ -5544,14 +6204,14 @@ mod task_tests {
                 status: "running".into(),
                 remaining_seconds: 60,
                 total_seconds: 25 * 60,
-                task_id: Some(task_id),
+                task_id: Some(task_id.clone()),
                 completed_focus_sessions: 0,
                 last_tick_at: Some(now - 120),
             },
         )
         .expect("persist runtime");
 
-        let restored = restore_pomodoro_runtime(&connection).expect("restore runtime");
+        let restored = restore_pomodoro_runtime(&mut connection).expect("restore runtime");
         let (status, outcome, accumulated): (String, Option<String>, i64) = connection
             .query_row(
                 "SELECT status, outcome, accumulated_seconds FROM focus_sessions WHERE id = ?1",
@@ -5564,11 +6224,62 @@ mod task_tests {
         assert_eq!(restored.status, "idle");
         assert!(restored.session_id.is_none());
         assert_eq!(status, "completed");
-        assert_eq!(outcome.as_deref(), Some("completed"));
+        assert_eq!(outcome.as_deref(), Some(POMODORO_COMPLETED_OUTCOME));
         assert!((59..=61).contains(&accumulated));
         assert!(active_time_entry(&connection)
             .expect("active time entry")
             .is_none());
+        let (completed_pomodoros, workflow_state): (i64, Option<String>) = connection
+            .query_row(
+                "SELECT completed_pomodoros, workflow_state FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("load task after Pomodoro completion");
+        assert_eq!(completed_pomodoros, 1);
+        assert_eq!(workflow_state.as_deref(), Some("ready"));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'task.record_pomodoro'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1,
+        );
+
+        let active_focus = PomodoroRuntime {
+            status: "running".into(),
+            task_id: Some(task_id.clone()),
+            ..PomodoroRuntime::default()
+        };
+        accept_task_record(
+            &mut connection,
+            &task_id,
+            None,
+            true,
+            true,
+            None,
+            Some(&active_focus),
+        )
+        .expect("idempotent acceptance also finishes the persisted bound focus");
+        assert_eq!(
+            load_pomodoro_runtime(&connection)
+                .expect("load persisted focus")
+                .status,
+            "idle"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'task.record_manual_acceptance'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1,
+        );
     }
 
     #[test]
@@ -5638,6 +6349,7 @@ mod task_tests {
             &mut connection,
             &task_id,
             DesktopTaskUpdate {
+                expected_revision: 1,
                 title: "完成任务编辑闭环".into(),
                 description: Some("支持离线修改".into()),
                 priority: 3,
@@ -5682,7 +6394,7 @@ mod task_tests {
             .expect("count plan events");
         assert_eq!(plan_events, 1);
 
-        delete_task_record(&mut connection, &task_id).expect("delete task");
+        delete_task_record(&mut connection, &task_id, None).expect("delete task");
         assert!(load_task(&connection, &task_id)
             .expect("query task")
             .is_none());
@@ -5782,7 +6494,7 @@ mod task_tests {
             )
             .expect("mark task as Feishu-owned");
 
-        delete_task_record(&mut connection, &task_id).expect("delete Feishu task");
+        delete_task_record(&mut connection, &task_id, None).expect("delete Feishu task");
 
         assert!(load_task(&connection, &task_id)
             .expect("query task")
@@ -5881,7 +6593,7 @@ mod task_tests {
                 .expect("insert old outbox event");
         }
 
-        delete_task_record(&mut connection, &task_id).expect("delete conflicted task");
+        delete_task_record(&mut connection, &task_id, None).expect("delete conflicted task");
 
         assert!(load_task(&connection, &task_id)
             .expect("query deleted task")
@@ -5995,6 +6707,104 @@ mod task_tests {
     }
 
     #[test]
+    fn manual_acceptance_atomically_updates_task_and_queues_audited_event() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("seeded task");
+        connection
+            .execute(
+                "UPDATE tasks SET codex_thread_id = '019f7487-788d-71c1-b883-2a65c3c78274',
+                   workflow_state = 'defining', sync_state = 'synced' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("prepare workflow task");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+
+        let unconfirmed = accept_task_record(
+            &mut connection,
+            &task_id,
+            Some("线下验收".into()),
+            true,
+            false,
+            None,
+            None,
+        );
+        assert!(matches!(unconfirmed, Err(ref message) if message.contains("明确确认")));
+
+        let stale = accept_task_record(
+            &mut connection,
+            &task_id,
+            Some("旧确认框".into()),
+            true,
+            true,
+            Some(999),
+            None,
+        );
+        assert!(matches!(stale, Err(ref message) if message.contains("重新检查")));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'task.record_manual_acceptance'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0,
+        );
+
+        let accepted = accept_task_record(
+            &mut connection,
+            &task_id,
+            Some("线下验收".into()),
+            true,
+            true,
+            None,
+            None,
+        )
+        .expect("record manual acceptance");
+        assert_eq!(accepted.status, "completed");
+        assert_eq!(accepted.workflow_state.as_deref(), Some("accepted"));
+        assert_eq!(accepted.completed_at, accepted.accepted_at);
+        assert_eq!(accepted.acceptance_source.as_deref(), Some("manual"));
+        assert_eq!(accepted.acceptance_note.as_deref(), Some("线下验收"));
+        assert_eq!(accepted.acceptance_history.len(), 1);
+        assert_eq!(
+            accepted.acceptance_history[0]["previousWorkflowState"],
+            "defining"
+        );
+        let (event_type, payload): (String, String) = connection
+            .query_row(
+                "SELECT event_type, payload FROM outbox WHERE event_type = 'task.record_manual_acceptance'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("queued acceptance event");
+        let payload = serde_json::from_str::<Value>(&payload).expect("parse acceptance event");
+        assert_eq!(event_type, "task.record_manual_acceptance");
+        assert_eq!(payload["confirmed"], true);
+        assert_eq!(payload["acceptanceNote"], "线下验收");
+
+        let duplicate = accept_task_record(&mut connection, &task_id, None, true, true, None, None)
+            .expect("duplicate acceptance is idempotent");
+        assert_eq!(duplicate.revision, accepted.revision);
+        assert_eq!(duplicate.acceptance_history.len(), 1);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox WHERE event_type = 'task.record_manual_acceptance'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1,
+        );
+    }
+
+    #[test]
     fn legacy_three_slot_schedule_gains_a_disabled_companion_slot() {
         let connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -6022,6 +6832,28 @@ mod task_tests {
     }
 }
 
+fn backup_database_before_v3(data_dir: &PathBuf) -> std::io::Result<()> {
+    let marker = data_dir.join("sync-v3-backup.done");
+    if marker.exists() {
+        return Ok(());
+    }
+    let database = data_dir.join("xinmo.sqlite3");
+    if !database.exists() {
+        fs::write(marker, "fresh-database")?;
+        return Ok(());
+    }
+    let timestamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_name = format!("xinmo.sqlite3.pre-v3-{timestamp}.bak");
+    fs::copy(&database, data_dir.join(&backup_name))?;
+    for suffix in ["-wal", "-shm"] {
+        let source = PathBuf::from(format!("{}{}", database.display(), suffix));
+        if source.exists() {
+            fs::copy(&source, data_dir.join(format!("{backup_name}{suffix}")))?;
+        }
+    }
+    fs::write(marker, backup_name)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -6040,15 +6872,18 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;
+            backup_database_before_v3(&data_dir)?;
             let stale_captures = app.path().app_cache_dir()?.join("captures");
             if stale_captures.exists() {
                 fs::remove_dir_all(&stale_captures)?;
             }
-            let connection = Connection::open(data_dir.join("xinmo.sqlite3"))?;
+            let mut connection = Connection::open(data_dir.join("xinmo.sqlite3"))?;
             init_database(&connection).map_err(std::io::Error::other)?;
-            let pomodoro = restore_pomodoro_runtime(&connection).map_err(std::io::Error::other)?;
+            let pomodoro =
+                restore_pomodoro_runtime(&mut connection).map_err(std::io::Error::other)?;
             app.manage(AppState {
                 db: Mutex::new(connection),
+                sync_gate: tokio::sync::Mutex::new(()),
                 pomodoro: Mutex::new(pomodoro),
                 capture_generation: AtomicU64::new(0),
                 capture_active: AtomicBool::new(false),
@@ -6098,6 +6933,7 @@ pub fn run() {
             update_task,
             delete_task,
             toggle_task,
+            accept_task,
             start_focus_session,
             pause_focus_session,
             resume_focus_session,
@@ -6121,7 +6957,9 @@ pub fn run() {
             sync::save_sync_config,
             sync::test_companion_chat,
             sync::sync_now,
-            sync::discard_sync_conflicts,
+            sync::list_sync_issues,
+            sync::list_sync_recovery,
+            sync::resolve_sync_issue,
             sync::improve_task_draft,
             vision::get_vision_config,
             vision::save_vision_config,

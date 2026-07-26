@@ -4,6 +4,22 @@
 
 ClawMate is an OpenClaw companion plugin distributed via the npm package `@clawmate/clawmate`.
 
+## NAS OpenClaw Deployment
+
+The user's permanent NAS deployment target is:
+
+- SSH: `admin@192.168.1.14`
+- Verified ED25519 host fingerprint: `SHA256:ooHvGDdUjdqXqKPmNScHrl8bLdFcJAaEi5SSNeMoxYU`
+- Docker container: `openclaw`
+- Compose project: `/home/admin/apps/openclaw/docker-compose.yml`
+- Host config mount: `/home/admin/apps/openclaw/config` → `/root/.openclaw`
+- Installed plugin: `/root/.openclaw/plugins/clawmate-companion`
+- Backup directory: `/home/admin/apps/openclaw/backups`
+
+Use this LAN SSH target directly for future NAS deployment and inspection work; do not ask the user for the host again unless the connection fails or the verified host identity changes. Keep SSH host-key checking enabled and never bypass a mismatch with `StrictHostKeyChecking=no`.
+
+The Gateway token is currently present in the container command line. Never print the full process command, token, environment, or unredacted configuration. Restart with `docker restart -t 30 openclaw`, allow roughly 70–90 seconds for startup, and require `docker inspect` to report `running` and `healthy` before declaring deployment successful.
+
 ## Common Commands
 
 ### Install

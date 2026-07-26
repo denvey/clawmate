@@ -1,8 +1,11 @@
 import { localDateKey } from "./daily-plan";
+import { ClawMateError } from "../errors";
 import { buildDailyAccountability } from "./daily-review";
 import type { ProductivityRuntime } from "./runtime";
 import { rankTaskRecommendations } from "./recommendation";
 import { createSupervisionScheduleTool } from "./supervision-schedule-tool";
+import { recordTaskAcceptance } from "./task-acceptance";
+import { assertWorkflowTaskIsActive } from "./task-state";
 import type {
   CreateKeyResultInput,
   CreateObjectiveInput,
@@ -96,6 +99,10 @@ function requireCodexBinding(task: Task): string {
   return task.codexThreadId;
 }
 
+function taskRevisionParam(params: Params, current: Task): number {
+  return numberParam(params, "expectedRevision") ?? current.revision;
+}
+
 function tierParam(params: Params, name = "tier"): TaskTier | undefined {
   const value = params[name];
   return value === "frog" || value === "habit" || value === "side" ? value : undefined;
@@ -117,17 +124,23 @@ function frogWarning(plannedTasks: Array<{ tier: TaskTier; status: string } | nu
 function withErrors(
   toolName: string,
   logger: CreateProductivityToolsOptions["logger"],
-  handler: (params: Params) => Promise<unknown>,
+  handler: (params: Params, toolCallId: string) => Promise<unknown>,
 ): ProductivityTool["execute"] {
-  return async (_toolCallId, params) => {
+  return async (toolCallId, params) => {
     try {
-      const payload = await handler(params);
+      const payload = await handler(params, toolCallId);
       logger?.info?.("心魔生产力工具执行成功", { tool: toolName });
       return result({ ok: true, ...((payload && typeof payload === "object") ? payload : { result: payload }) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger?.error?.("心魔生产力工具执行失败", { tool: toolName, message });
-      return result({ ok: false, error: message });
+      return result({
+        ok: false,
+        error: message,
+        ...(error instanceof ClawMateError
+          ? { code: error.code, retryable: error.transient, details: error.details }
+          : {}),
+      });
     }
   };
 }
@@ -142,10 +155,11 @@ const TASK_PARAMETERS = {
       enum: [
         "list", "get", "create", "update", "complete", "reopen", "delete",
         "bind_codex", "set_ready", "start_execution", "submit_for_acceptance",
-        "request_changes", "accept",
+        "request_changes", "accept", "record_manual_acceptance",
       ],
     },
     id: { type: "string", description: "任务 ID" },
+    idempotencyKey: { type: "string", description: "创建任务的幂等键；重试同一次创建时必须复用" },
     title: { type: "string" },
     description: { anyOf: [{ type: "string" }, { type: "null" }] },
     listId: { type: "string" },
@@ -170,13 +184,13 @@ const TASK_PARAMETERS = {
     sourceChannel: { type: "string" },
     addToToday: { type: "boolean" },
     estimatedPomodoros: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
-    completedPomodoros: { type: "integer", minimum: 0 },
     tags: { type: "array", items: { type: "string" } },
     threadId: { type: "string", description: "Codex 主任务的技术 thread ID；不得使用侧边聊天或子 Agent ID" },
     workflowState: { type: "string", enum: ["defining", "ready", "executing", "awaiting_acceptance", "changes_requested", "accepted"] },
     acceptanceCriteria: { type: "array", minItems: 1, items: { type: "string" }, description: "由人先确认的可观察验收标准" },
     acceptanceEvidence: { type: "array", minItems: 1, items: { type: "string" }, description: "测试、构建、演示或交付证据" },
     reviewNote: { type: "string", description: "人工验收未通过时的具体反馈" },
+    acceptanceNote: { type: "string", description: "人工验收说明；不得伪造自动化测试证据" },
     confirmed: { type: "boolean", description: "仅重绑主任务、人工验收通过等不可自动推断动作需要 true" },
     expectedRevision: { type: "integer", minimum: 1 },
     limit: { type: "integer", minimum: 1, maximum: 100 },
@@ -243,9 +257,9 @@ const PROJECT_PARAMETERS = {
 export function createProductivityTools(options: CreateProductivityToolsOptions): ProductivityTool[] {
   const taskTool: ProductivityTool = {
     name: "clawmate_task",
-    description: "管理心魔任务及 Codex 交付闭环：查询/创建任务，绑定 Codex 主 thread，保存人工验收标准，开始执行，自动提交待验收，按人的验收结果返工或完成。AI 交付后直接 submit_for_acceptance，绝不能自行 accept。",
+    description: "管理心魔任务及 Codex 交付闭环：正常交付按 set_ready → start_execution → submit_for_acceptance → accept；已在线下人工验收或需补录历史验收时使用 record_manual_acceptance。两种验收都必须由人明确确认 confirmed=true；新的 record_manual_acceptance 必须传入人实际审阅状态的 expectedRevision，accept 省略 revision 仅用于兼容旧调用并以调用时最新状态为准。AI 不得自行验收，也不得伪造执行阶段或测试证据。创建重试应复用 idempotencyKey。",
     parameters: TASK_PARAMETERS,
-    execute: withErrors("clawmate_task", options.logger, async (params) => {
+    execute: withErrors("clawmate_task", options.logger, async (params, toolCallId) => {
       const provider = options.getRuntime().tasks;
       const runtime = options.getRuntime();
       const requestedWorkspaceId = textParam(params, "workspaceId");
@@ -275,9 +289,13 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         };
       }
       const id = action === "create" ? undefined : requiredText(params, "id");
-      if (action === "get") return { provider: provider.name, task: await provider.getTask(id!) };
+      if (action === "get") {
+        const task = await provider.getTask(id!);
+        return { provider: provider.name, task };
+      }
       if (action === "create") {
         const input: CreateTaskInput = {
+          idempotencyKey: textParam(params, "idempotencyKey") ?? `tool:${runtime.workspaceId}:${toolCallId}`,
           title: requiredText(params, "title"),
           description: textParam(params, "description"),
           listId: textParam(params, "listId"),
@@ -330,12 +348,26 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           const date = localDateKey();
           const current = await runtime.dailyPlans.getPlan(date);
           const nextTaskIds = [...new Set([...(current?.taskIds ?? []), task.id])];
-          await runtime.dailyPlans.setPlan({
-            date,
-            taskIds: nextTaskIds,
-            note: current?.note,
-            expectedRevision: current?.revision ?? 0,
-          });
+          try {
+            await runtime.dailyPlans.setPlan({
+              date,
+              taskIds: nextTaskIds,
+              note: current?.note,
+              expectedRevision: current?.revision ?? 0,
+            });
+          } catch (error) {
+            throw new ClawMateError("任务已创建，但加入今日失败；请使用同一幂等键重试", {
+              code: "XINMO_TASK_PLAN_PARTIAL_WRITE",
+              transient: true,
+              details: {
+                taskCreated: true,
+                taskId: task.id,
+                idempotencyKey: input.idempotencyKey,
+                addedToToday: false,
+                cause: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
           const planned = await Promise.all(nextTaskIds.map((taskId) => provider.getTask(taskId)));
           frogNotice = frogWarning(planned);
         } else if (task.tier === "frog") {
@@ -358,12 +390,13 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         const task = await provider.updateTask(id!, {
           codexThreadId: threadId,
           workflowState: current.workflowState ?? "defining",
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, linked: true, nextAction: "与用户定义需求、方案和人工验收标准" };
       }
       if (action === "set_ready") {
         const current = requireTask(await provider.getTask(id!), id!);
+        assertWorkflowTaskIsActive(current);
         requireCodexBinding(current);
         if (current.workflowState && !["defining", "ready", "changes_requested"].includes(current.workflowState)) {
           throw new Error(`当前阶段 ${current.workflowState} 不能重新定义验收标准`);
@@ -374,12 +407,13 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           acceptanceCriteria,
           acceptanceEvidence: [],
           reviewNote: null,
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, ready: true, nextAction: "等待用户明确说执行" };
       }
       if (action === "start_execution") {
         const current = requireTask(await provider.getTask(id!), id!);
+        assertWorkflowTaskIsActive(current);
         requireCodexBinding(current);
         if (current.workflowState !== "ready" && current.workflowState !== "changes_requested") {
           throw new Error("只有已就绪或验收退回的任务才能开始执行");
@@ -390,12 +424,13 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           workflowState: "executing",
           acceptanceEvidence: [],
           reviewNote: null,
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, started: true, nextAction: "执行实现与测试；完成后自动提交待验收，不再询问是否提交" };
       }
       if (action === "submit_for_acceptance") {
         const current = requireTask(await provider.getTask(id!), id!);
+        assertWorkflowTaskIsActive(current);
         requireCodexBinding(current);
         if (current.workflowState !== "executing") throw new Error("只有执行中的任务才能提交验收");
         const acceptanceEvidence = requiredStringArray(params, "acceptanceEvidence");
@@ -404,12 +439,13 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           workflowState: "awaiting_acceptance",
           acceptanceEvidence,
           reviewNote: null,
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, awaitingAcceptance: true, nextAction: "等待人按既定场景验收；不要把原任务标记完成" };
       }
       if (action === "request_changes") {
         const current = requireTask(await provider.getTask(id!), id!);
+        assertWorkflowTaskIsActive(current);
         requireCodexBinding(current);
         if (current.workflowState !== "awaiting_acceptance") throw new Error("只有待验收任务才能退回修改");
         const reviewNote = requiredText(params, "reviewNote");
@@ -417,26 +453,57 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           status: "in_progress",
           workflowState: "changes_requested",
           reviewNote,
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, changesRequested: true, nextAction: "在同一 Codex 主任务中按反馈返工" };
       }
       if (action === "accept") {
-        if (params.confirmed !== true) throw new Error("只有人在实际验收通过后才能 confirmed=true 完成任务");
-        const current = requireTask(await provider.getTask(id!), id!);
-        requireCodexBinding(current);
-        if (current.workflowState !== "awaiting_acceptance") throw new Error("只有待验收任务才能确认通过");
-        const task = await provider.updateTask(id!, {
-          status: "completed",
-          workflowState: "accepted",
-          reviewNote: textParam(params, "reviewNote") ?? null,
-          expectedRevision: numberParam(params, "expectedRevision"),
+        const expectedRevision = numberParam(params, "expectedRevision");
+        const task = await recordTaskAcceptance(provider, id!, {
+          source: "workflow",
+          confirmed: params.confirmed === true,
+          acceptedBy: `human-confirmed-via:${options.agentId ?? "clawmate"}`,
+          note: textParam(params, "acceptanceNote") ?? textParam(params, "reviewNote"),
+          expectedRevision,
+          auditId: expectedRevision === undefined ? undefined : `mcp:workflow:${id}:revision:${expectedRevision}`,
         });
-        return { provider: provider.name, task, accepted: true, completed: true };
+        return { provider: provider.name, task, accepted: true, completed: true, acceptanceSource: task.acceptanceSource };
+      }
+      if (action === "record_manual_acceptance") {
+        if (params.confirmed !== true) {
+          throw new Error("必须由人明确确认 confirmed=true 后才能记录验收通过");
+        }
+        const expectedRevision = numberParam(params, "expectedRevision");
+        if (expectedRevision === undefined) {
+          throw new Error("record_manual_acceptance 必须传入人实际审阅状态的 expectedRevision");
+        }
+        const before = requireTask(await provider.getTask(id!), id!);
+        const previousAuditIds = new Set((before.acceptanceHistory ?? []).map((event) => event.id));
+        const task = await recordTaskAcceptance(provider, id!, {
+          source: "manual",
+          confirmed: params.confirmed === true,
+          acceptedBy: `human-confirmed-via:${options.agentId ?? "clawmate"}`,
+          note: textParam(params, "acceptanceNote") ?? textParam(params, "reviewNote"),
+          expectedRevision,
+          auditId: expectedRevision === undefined ? undefined : `mcp:manual:${id}:revision:${expectedRevision}`,
+        });
+        return {
+          provider: provider.name,
+          task,
+          accepted: true,
+          completed: true,
+          manualAcceptanceRecorded: (task.acceptanceHistory ?? []).some((event) => (
+            event.source === "manual" && !previousAuditIds.has(event.id)
+          )),
+          acceptanceSource: task.acceptanceSource,
+        };
       }
       if (action === "update") {
         const current = await provider.getTask(id!);
         if (!current) throw new Error(`任务不存在: ${id}`);
+        if (current.codexThreadId && textParam(params, "status") && textParam(params, "status") !== "cancelled") {
+          throw new Error("已绑定 Codex 的任务不能通过 update 改状态；请使用工作流动作、人工验收或 reopen");
+        }
         const input: UpdateTaskInput = {
           title: textParam(params, "title"),
           description: params.description === null ? null : params.description === "" ? "" : textParam(params, "description"),
@@ -462,10 +529,9 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           estimatedPomodoros: params.estimatedPomodoros === null
             ? null
             : numberParam(params, "estimatedPomodoros"),
-          completedPomodoros: numberParam(params, "completedPomodoros"),
           tags: stringArrayParam(params, "tags"),
           status: textParam(params, "status") as UpdateTaskInput["status"],
-          expectedRevision: numberParam(params, "expectedRevision"),
+          expectedRevision: numberParam(params, "expectedRevision") ?? current.revision,
         };
         if (current.classification.locked && input.classification && params.classificationLocked !== true) {
           throw new Error("该任务的目标路径已由用户锁定，AI 不能自动覆盖");
@@ -495,7 +561,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         if (current.codexThreadId && current.workflowState !== "accepted") {
           throw new Error("已绑定 Codex 的任务必须先经过人工验收，不能直接标记完成");
         }
-        return { provider: provider.name, task: await provider.completeTask(id!, numberParam(params, "expectedRevision")) };
+        return { provider: provider.name, task: await provider.completeTask(id!, taskRevisionParam(params, current)) };
       }
       if (action === "reopen") {
         const current = requireTask(await provider.getTask(id!), id!);
@@ -506,11 +572,11 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
               status: "in_progress",
               workflowState: "changes_requested",
               reviewNote: textParam(params, "reviewNote") ?? "任务已重新打开，需要回归检查",
-              expectedRevision: numberParam(params, "expectedRevision"),
+              expectedRevision: taskRevisionParam(params, current),
             }),
           };
         }
-        return { provider: provider.name, task: await provider.reopenTask(id!, numberParam(params, "expectedRevision")) };
+        return { provider: provider.name, task: await provider.reopenTask(id!, taskRevisionParam(params, current)) };
       }
       if (action === "delete") {
         await provider.deleteTask(id!, numberParam(params, "expectedRevision"));

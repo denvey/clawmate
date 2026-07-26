@@ -3,6 +3,7 @@ export type TaskTier = "frog" | "habit" | "side";
 export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_acceptance" | "changes_requested" | "accepted";
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
 export type FeishuTaskScope = "assigned" | "related";
+export type TaskDeleteScope = "local" | "feishu" | "all";
 
 export interface ProductivityDataSources {
   revision: number;
@@ -20,6 +21,7 @@ export interface DesktopTask {
   priority: number;
   tier: TaskTier;
   dueAt?: string;
+  completedAt?: string;
   estimatedPomodoros?: number;
   completedPomodoros: number;
   objectiveId?: string;
@@ -37,13 +39,27 @@ export interface DesktopTask {
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
   reviewNote?: string;
+  acceptedAt?: string;
+  acceptedBy?: string;
+  acceptanceSource?: "workflow" | "manual";
+  acceptanceNote?: string;
+  acceptanceHistory?: Array<{
+    id: string;
+    acceptedAt: string;
+    acceptedBy: string;
+    source: "workflow" | "manual";
+    previousWorkflowState: TaskWorkflowState | "legacy";
+    note?: string;
+  }>;
   provider: string;
+  linkedProvider?: "feishu" | string;
   externalUrl?: string;
   revision: number;
   syncState: "synced" | "pending" | "conflict";
 }
 
 export interface DesktopTaskUpdate {
+  expectedRevision: number;
   title: string;
   description?: string;
   priority: number;
@@ -312,6 +328,52 @@ export interface DesktopTrendPoint {
   completed?: number | null;
 }
 
+export type SyncIssueResolution = "retry_local" | "accept_server" | "preserve_recovery";
+
+export interface SyncIssueResolutionResult {
+  syncError?: string;
+}
+
+export interface SyncIssue {
+  eventId: string;
+  eventType: string;
+  entityId?: string;
+  createdAt: string;
+  error?: string;
+}
+
+export interface SyncRecoveryEntry {
+  id: string;
+  eventId?: string;
+  eventType: string;
+  entityId?: string;
+  error?: string;
+  resolution: string;
+  archivedAt: string;
+}
+
+export interface SyncProviderReadError {
+  provider: string;
+  code: string;
+  message: string;
+}
+
+export interface SyncCollectionCoverage {
+  status: "complete" | "partial" | "unavailable";
+  providerErrors?: SyncProviderReadError[];
+}
+
+export interface SyncSnapshotCoverage {
+  objectives: SyncCollectionCoverage;
+  keyResults: SyncCollectionCoverage;
+  projects: SyncCollectionCoverage;
+  tasks: SyncCollectionCoverage;
+  dailyCandidates: SyncCollectionCoverage;
+  classificationJobs: SyncCollectionCoverage;
+  recommendations: SyncCollectionCoverage;
+  currentTimeEntry: SyncCollectionCoverage;
+}
+
 export interface DashboardState {
   workspaceId: string;
   planningAgentId: string;
@@ -337,6 +399,7 @@ export interface DashboardState {
     pendingEvents: number;
     conflictEvents: number;
     lastSyncedAt?: string;
+    coverage?: SyncSnapshotCoverage;
   };
 }
 

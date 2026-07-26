@@ -5,7 +5,6 @@ import {
   convertLegacyTimeEntry,
   createTask,
   dismissDailyCandidates,
-  endFocusSession,
   endLegacyTimeEntry,
   improveTaskDraft,
   openExternalUrl,
@@ -154,8 +153,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     const execute = () => void run(
       `${completed ? "complete" : "reopen"}-${task.id}`,
       async () => {
-        if (completingActive) await endFocusSession("completed");
-        await toggleTask(task.id, completed);
+        await toggleTask(task.id, completed, task.revision, completingActive);
       },
       completed ? "任务已完成" : "任务已重开",
     );
@@ -241,7 +239,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       <section className={`card focus-card status-${focus.status} ${isBreak ? "is-break" : ""}`} aria-labelledby="focus-heading">
         <DailyProgress dashboard={dashboard} />
         <div className="focus-status">
-          <span id="focus-heading">{isBreak ? (focus.status === "running" ? "休息中" : "准备休息") : focus.status === "running" ? "专注中" : focus.status === "paused" ? "专注已暂停" : "准备专注"}</span>
+          <span id="focus-heading">{isBreak ? (focus.status === "running" ? "休息中" : focus.status === "paused" ? "休息已暂停" : "准备休息") : focus.status === "running" ? "专注中" : focus.status === "paused" ? "专注已暂停" : "准备专注"}</span>
           <i aria-hidden="true" />
           <span className={`phase phase-${focus.phase}`}>{isBreak ? (focus.phase === "long_break" ? "长休息" : "短休息") : "专注"}</span>
         </div>
@@ -283,7 +281,11 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
             : focus.status !== "idle"
               ? focus.taskTitle ?? "原专注任务已移除"
               : fallbackTask?.title ?? "添加一项任务开始"}</strong>
-          <span>{focusTaskMissing
+          <span>{isBreak
+            ? focus.status === "idle"
+              ? "准备好后开始休息"
+              : `本轮已休息 ${formatTrackedTime(focus.totalSeconds - focus.remainingSeconds)}`
+            : focusTaskMissing
             ? "原任务已从任务列表移除，可结束本轮或开始下一项"
             : focus.status === "idle" && !isBreak
               ? `今日已完成 ${focus.completedFocusSessions} 个番茄`
@@ -365,7 +367,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
             <div className="empty-state">
               <strong>{unplannedActiveTasks.length > 0 ? "今天还没安排任务" : "今天还没有待执行任务"}</strong>
               <span>{unplannedActiveTasks.length > 0
-                ? `待办池还有 ${unplannedActiveTasks.length} 项未完成任务，可从下方选择加入今天。`
+                ? `待办池还有 ${unplannedActiveTasks.length} 项未完成任务，选好后即可开始。`
                 : "直接在上方添加任务，保存后会自动加入今天。"}</span>
             </div>
           )}
@@ -385,17 +387,22 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
             ))}
           </details>
         )}
-        <button className="task-pool-entry" type="button" onClick={() => setPlanEditorOpen(true)} aria-label="管理任务">
+        <button
+          className="task-pool-entry"
+          type="button"
+          onClick={() => setPlanEditorOpen(true)}
+          aria-label={activeTodayTasks.length === 0 && unplannedActiveTasks.length > 0 ? "选择任务加入今天" : "管理任务"}
+        >
           <ListTodo size={17} />
           <span>
-            <strong>管理任务</strong>
+            <strong>{activeTodayTasks.length === 0 && unplannedActiveTasks.length > 0 ? "选择任务加入今天" : "管理任务"}</strong>
             <small>{unplannedActiveTasks.length > 0 || pendingClassificationCount > 0 || pendingAcceptanceCount > 0
               ? `未加入今日 ${unplannedActiveTasks.length} · 待确认归属 ${pendingClassificationCount} · 待验收 ${pendingAcceptanceCount}`
               : dashboard.tasks.length === 0
                 ? "编辑今日计划备注，或先添加第一项任务"
                 : "调整今日计划、查看历史或清理任务"}</small>
           </span>
-          <span className="task-pool-entry__action">管理<ChevronRight size={15} /></span>
+          <span className="task-pool-entry__action">{activeTodayTasks.length === 0 && unplannedActiveTasks.length > 0 ? "选择" : "管理"}<ChevronRight size={15} /></span>
         </button>
       </section>
 

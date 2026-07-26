@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration as StdDuration;
 
 use chrono::{Duration, Local, Utc};
@@ -11,16 +11,17 @@ use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 use super::{
-    normalize_capture_interval_minutes, now_iso, remap_task_references, setting, write_setting,
-    AppState, DesktopCompanion, DesktopCompanionMessage, DesktopGamification,
-    DesktopGamificationAchievement, DesktopSupervisionSchedule, DesktopSupervisionScheduleSlot,
-    DesktopSupervisionScheduler, ProductivityDataSources, TaskIdAlias,
+    archive_sync_recovery, normalize_capture_interval_minutes, now_iso, remap_task_references,
+    setting, write_setting, AppState, DesktopCompanion, DesktopCompanionMessage,
+    DesktopGamification, DesktopGamificationAchievement, DesktopSupervisionSchedule,
+    DesktopSupervisionScheduleSlot, DesktopSupervisionScheduler, ProductivityDataSources,
+    TaskIdAlias,
 };
 
 const KEYRING_SERVICE: &str = "ai.xinmo.desktop.gateway";
 const TOKEN_SAVED_SETTING: &str = "sync.token_saved";
 const TOKEN_PREVIEW_SETTING: &str = "sync.token_preview";
-const OBSERVER_PROTOCOL_VERSION: &str = "2";
+const OBSERVER_PROTOCOL_VERSION: &str = "3";
 const MAX_OUTBOX_BATCH: usize = 100;
 const SYNC_REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const COMPANION_TEST_REQUEST_TIMEOUT_SECONDS: u64 = 120;
@@ -69,10 +70,12 @@ struct OutboxEvent {
     base_revision: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GatewayProviderRef {
     provider: String,
+    #[serde(default)]
+    external_id: String,
     external_url: Option<String>,
 }
 
@@ -104,17 +107,22 @@ struct GatewayKeyResult {
     provider_ref: Option<GatewayProviderRef>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GatewayTask {
     id: String,
+    #[serde(default)]
+    created_at: Option<String>,
     title: String,
     description: Option<String>,
     status: String,
+    #[serde(default = "default_task_priority")]
     priority: i64,
     #[serde(default)]
     tier: Option<String>,
     due_at: Option<String>,
+    #[serde(default)]
+    completed_at: Option<String>,
     estimated_pomodoros: Option<i64>,
     #[serde(default)]
     completed_pomodoros: i64,
@@ -136,12 +144,328 @@ struct GatewayTask {
     acceptance_evidence: Vec<String>,
     #[serde(default)]
     review_note: Option<String>,
+    #[serde(default)]
+    accepted_at: Option<String>,
+    #[serde(default)]
+    accepted_by: Option<String>,
+    #[serde(default)]
+    acceptance_source: Option<String>,
+    #[serde(default)]
+    acceptance_note: Option<String>,
+    #[serde(default)]
+    acceptance_history: Vec<Value>,
     revision: i64,
     updated_at: String,
     provider_ref: Option<GatewayProviderRef>,
+    #[serde(default)]
+    linked_provider_refs: Vec<GatewayProviderRef>,
 }
 
-#[derive(Debug, Deserialize)]
+fn default_task_priority() -> i64 {
+    1
+}
+
+const LOGICAL_DUPLICATE_WINDOW_SECONDS: i64 = 5 * 60;
+
+fn normalized_duplicate_text(value: Option<&str>) -> String {
+    value
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn duplicate_text_similarity(left: Option<&str>, right: Option<&str>) -> f64 {
+    let left = normalized_duplicate_text(left);
+    let right = normalized_duplicate_text(right);
+    if left.is_empty() || right.is_empty() {
+        return 0.0;
+    }
+    if left == right {
+        return 1.0;
+    }
+    if left.contains(&right) || right.contains(&left) {
+        return left.chars().count().min(right.chars().count()) as f64
+            / left.chars().count().max(right.chars().count()) as f64;
+    }
+    let bigrams = |value: &str| {
+        let characters = value.chars().collect::<Vec<_>>();
+        characters
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .collect::<HashSet<_>>()
+    };
+    let left_pairs = bigrams(&left);
+    let right_pairs = bigrams(&right);
+    if left_pairs.is_empty() || right_pairs.is_empty() {
+        return 0.0;
+    }
+    let intersection = left_pairs.intersection(&right_pairs).count();
+    (2 * intersection) as f64 / (left_pairs.len() + right_pairs.len()) as f64
+}
+
+fn gateway_task_provider(task: &GatewayTask) -> &str {
+    task.provider_ref
+        .as_ref()
+        .map(|reference| reference.provider.as_str())
+        .unwrap_or("gateway")
+}
+
+fn gateway_task_timestamp(value: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|timestamp| timestamp.timestamp())
+        .unwrap_or_default()
+}
+
+fn is_logical_gateway_duplicate(local: &GatewayTask, remote: &GatewayTask) -> bool {
+    if gateway_task_provider(local) != "local" || gateway_task_provider(remote) != "feishu" {
+        return false;
+    }
+    if normalized_duplicate_text(Some(&local.title))
+        != normalized_duplicate_text(Some(&remote.title))
+    {
+        return false;
+    }
+    let local_created = local.created_at.as_deref().unwrap_or(&local.updated_at);
+    let remote_created = remote.created_at.as_deref().unwrap_or(&remote.updated_at);
+    if (gateway_task_timestamp(local_created) - gateway_task_timestamp(remote_created)).abs()
+        > LOGICAL_DUPLICATE_WINDOW_SECONDS
+    {
+        return false;
+    }
+    duplicate_text_similarity(local.description.as_deref(), remote.description.as_deref()) >= 0.6
+}
+
+fn merge_gateway_task_pair(local: &GatewayTask, remote: &GatewayTask) -> GatewayTask {
+    let mut merged = local.clone();
+    let remote_is_latest =
+        gateway_task_timestamp(&remote.updated_at) > gateway_task_timestamp(&local.updated_at);
+    let latest = if remote_is_latest { remote } else { local };
+    let accepted = if local.workflow_state.as_deref() == Some("accepted") {
+        Some(local)
+    } else if remote.workflow_state.as_deref() == Some("accepted") {
+        Some(remote)
+    } else {
+        None
+    };
+    let completed = if local.status == "completed" {
+        Some(local)
+    } else if remote.status == "completed" {
+        Some(remote)
+    } else {
+        None
+    };
+    merged.created_at = match (&local.created_at, &remote.created_at) {
+        (Some(local_created), Some(remote_created)) => Some(
+            if gateway_task_timestamp(local_created) <= gateway_task_timestamp(remote_created) {
+                local_created
+            } else {
+                remote_created
+            }
+            .clone(),
+        ),
+        (Some(created), None) | (None, Some(created)) => Some(created.clone()),
+        (None, None) => None,
+    };
+    merged.updated_at = if remote_is_latest {
+        remote.updated_at.clone()
+    } else {
+        local.updated_at.clone()
+    };
+    if remote.description.as_ref().map_or(0, |value| value.len())
+        > local.description.as_ref().map_or(0, |value| value.len())
+    {
+        merged.description = remote.description.clone();
+    }
+    merged.status = if accepted.is_some() || completed.is_some() {
+        "completed".into()
+    } else {
+        latest.status.clone()
+    };
+    merged.completed_at = accepted
+        .and_then(|task| {
+            task.completed_at
+                .clone()
+                .or_else(|| task.accepted_at.clone())
+        })
+        .or_else(|| completed.and_then(|task| task.completed_at.clone()))
+        .or_else(|| latest.completed_at.clone())
+        .or_else(|| local.completed_at.clone())
+        .or_else(|| remote.completed_at.clone());
+    merged.priority = local.priority.max(remote.priority);
+    merged.tier = local.tier.clone().or_else(|| remote.tier.clone());
+    merged.due_at = local.due_at.clone().or_else(|| remote.due_at.clone());
+    merged.estimated_pomodoros = local.estimated_pomodoros.or(remote.estimated_pomodoros);
+    merged.completed_pomodoros = local.completed_pomodoros.max(remote.completed_pomodoros);
+    merged.objective_id = local
+        .objective_id
+        .clone()
+        .or_else(|| remote.objective_id.clone());
+    merged.key_result_id = local
+        .key_result_id
+        .clone()
+        .or_else(|| remote.key_result_id.clone());
+    merged.project_id = local
+        .project_id
+        .clone()
+        .or_else(|| remote.project_id.clone());
+    merged.classification = match (&local.classification, &remote.classification) {
+        (Some(local_value), Some(remote_value)) if !local_value.locked && remote_value.locked => {
+            Some(remote_value.clone())
+        }
+        (Some(local_value), Some(remote_value))
+            if !local_value.locked
+                && !remote_value.locked
+                && remote_value.confidence.unwrap_or_default()
+                    > local_value.confidence.unwrap_or_default() =>
+        {
+            Some(remote_value.clone())
+        }
+        (Some(value), _) => Some(value.clone()),
+        (None, Some(value)) => Some(value.clone()),
+        (None, None) => None,
+    };
+    merged.origin = local.origin.clone().or_else(|| remote.origin.clone());
+    merged.codex_thread_id = local
+        .codex_thread_id
+        .clone()
+        .or_else(|| remote.codex_thread_id.clone());
+    merged.workflow_state = if accepted.is_some() {
+        Some("accepted".into())
+    } else {
+        local
+            .workflow_state
+            .clone()
+            .or_else(|| remote.workflow_state.clone())
+    };
+    if merged.acceptance_criteria.is_empty() {
+        merged.acceptance_criteria = remote.acceptance_criteria.clone();
+    }
+    if merged.acceptance_evidence.is_empty() {
+        merged.acceptance_evidence = remote.acceptance_evidence.clone();
+    }
+    merged.review_note = local
+        .review_note
+        .clone()
+        .or_else(|| remote.review_note.clone());
+    merged.accepted_at = accepted
+        .and_then(|task| task.accepted_at.clone())
+        .or_else(|| local.accepted_at.clone())
+        .or_else(|| remote.accepted_at.clone());
+    merged.accepted_by = accepted
+        .and_then(|task| task.accepted_by.clone())
+        .or_else(|| local.accepted_by.clone())
+        .or_else(|| remote.accepted_by.clone());
+    merged.acceptance_source = accepted
+        .and_then(|task| task.acceptance_source.clone())
+        .or_else(|| local.acceptance_source.clone())
+        .or_else(|| remote.acceptance_source.clone());
+    merged.acceptance_note = accepted
+        .and_then(|task| task.acceptance_note.clone())
+        .or_else(|| local.acceptance_note.clone())
+        .or_else(|| remote.acceptance_note.clone());
+    for event in &remote.acceptance_history {
+        let id = event.get("id").and_then(Value::as_str);
+        if id.is_none()
+            || !merged
+                .acceptance_history
+                .iter()
+                .any(|existing| existing.get("id").and_then(Value::as_str) == id)
+        {
+            merged.acceptance_history.push(event.clone());
+        }
+    }
+    if let Some(remote_url) = remote
+        .provider_ref
+        .as_ref()
+        .and_then(|reference| reference.external_url.clone())
+    {
+        let reference = merged.provider_ref.get_or_insert(GatewayProviderRef {
+            provider: "local".into(),
+            external_id: local.id.clone(),
+            external_url: None,
+        });
+        reference.external_url = Some(remote_url);
+    }
+    if let Some(reference) = remote.provider_ref.clone() {
+        if !merged.linked_provider_refs.iter().any(|candidate| {
+            candidate.provider == reference.provider
+                && candidate.external_id == reference.external_id
+        }) {
+            merged.linked_provider_refs.push(reference);
+        }
+    }
+    merged
+}
+
+fn merge_logical_gateway_tasks(tasks: &[GatewayTask]) -> (Vec<GatewayTask>, Vec<TaskIdAlias>) {
+    let local_indices = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| gateway_task_provider(task) == "local")
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let remote_indices = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| gateway_task_provider(task) == "feishu")
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let remote_matches = remote_indices
+        .iter()
+        .map(|remote_index| {
+            (
+                *remote_index,
+                local_indices
+                    .iter()
+                    .copied()
+                    .filter(|local_index| {
+                        is_logical_gateway_duplicate(&tasks[*local_index], &tasks[*remote_index])
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut local_match_counts = HashMap::<usize, usize>::new();
+    for (_, matches) in &remote_matches {
+        for local_index in matches {
+            *local_match_counts.entry(*local_index).or_default() += 1;
+        }
+    }
+    let mut local_to_remote = HashMap::<usize, usize>::new();
+    let mut remote_to_local = HashMap::<usize, usize>::new();
+    for (remote_index, matches) in remote_matches {
+        if matches.len() != 1 || local_match_counts.get(&matches[0]) != Some(&1) {
+            continue;
+        }
+        local_to_remote.insert(matches[0], remote_index);
+        remote_to_local.insert(remote_index, matches[0]);
+    }
+    let aliases = remote_to_local
+        .iter()
+        .map(|(remote_index, local_index)| TaskIdAlias {
+            local_id: tasks[*remote_index].id.clone(),
+            provider_id: tasks[*local_index].id.clone(),
+        })
+        .collect::<Vec<_>>();
+    let merged = tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, task)| {
+            if remote_to_local.contains_key(&index) {
+                return None;
+            }
+            Some(match local_to_remote.get(&index) {
+                Some(remote_index) => merge_gateway_task_pair(task, &tasks[*remote_index]),
+                None => task.clone(),
+            })
+        })
+        .collect();
+    (merged, aliases)
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GatewayTaskClassification {
     status: String,
@@ -151,7 +475,7 @@ struct GatewayTaskClassification {
     locked: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GatewayTaskOrigin {
     #[serde(rename = "type")]
@@ -380,10 +704,49 @@ struct GatewayCompanionChatTestResult {
     snapshot: Option<GatewaySnapshot>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayProviderReadError {
+    provider: String,
+    code: String,
+    message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayCollectionCoverage {
+    status: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    provider_errors: Vec<GatewayProviderReadError>,
+}
+
+impl GatewayCollectionCoverage {
+    fn is_complete(&self) -> bool {
+        self.status == "complete"
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewaySnapshotCoverage {
+    objectives: GatewayCollectionCoverage,
+    key_results: GatewayCollectionCoverage,
+    projects: GatewayCollectionCoverage,
+    tasks: GatewayCollectionCoverage,
+    daily_candidates: GatewayCollectionCoverage,
+    classification_jobs: GatewayCollectionCoverage,
+    recommendations: GatewayCollectionCoverage,
+    current_time_entry: GatewayCollectionCoverage,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GatewaySnapshot {
     revision: i64,
+    workspace_revision: i64,
+    device_revision: i64,
+    effective_date: String,
+    coverage: GatewaySnapshotCoverage,
     #[serde(default)]
     workspace_id: Option<String>,
     #[serde(default)]
@@ -427,6 +790,13 @@ struct EventError {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GatewayTaskAlias {
+    client_task_id: String,
+    task: GatewayTask,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct EventAcknowledgement {
     event_id: String,
     status: String,
@@ -434,6 +804,8 @@ struct EventAcknowledgement {
     client_task_id: Option<String>,
     #[serde(default)]
     task: Option<GatewayTask>,
+    #[serde(default)]
+    task_aliases: Vec<GatewayTaskAlias>,
     error: Option<EventError>,
 }
 
@@ -457,7 +829,18 @@ fn acknowledgement_errors(acknowledgements: &[EventAcknowledgement]) -> Vec<Stri
 #[serde(rename_all = "camelCase")]
 struct PushActionsPayload {
     acknowledgements: Vec<EventAcknowledgement>,
-    snapshot: GatewaySnapshot,
+    #[serde(default)]
+    snapshot: Option<GatewaySnapshot>,
+    #[serde(default, rename = "snapshotError")]
+    _snapshot_error: Option<EventError>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayHandshake {
+    protocol_version: String,
+    minimum_desktop_protocol_version: String,
+    capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -763,13 +1146,11 @@ fn load_outbox(connection: &Connection) -> Result<Vec<OutboxEvent>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Revision-conflicted creates are safe to replay: they are append-only, and
-/// the original event never reached the task provider. A fresh event ID is
-/// required because the Gateway remembers the rejected ID for idempotency.
+/// Revision-conflicted creates are safe to replay: they are append-only and
+/// provider-idempotent. Use the protocol's baseRevision=0 compatibility path;
+/// an older Gateway may advance its workspace revision during device refresh,
+/// so copying the previously observed revision can otherwise conflict forever.
 fn requeue_retryable_task_create_conflicts(connection: &mut Connection) -> Result<usize, String> {
-    let base_revision = setting(connection, "sync.base_revision")?
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(0);
     let rows = {
         let mut statement = connection
             .prepare(
@@ -848,7 +1229,7 @@ fn requeue_retryable_task_create_conflicts(connection: &mut Connection) -> Resul
             .execute(
                 "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
                  VALUES (?1, 'task.create', ?2, ?3, 0, NULL, ?4, 'pending')",
-                params![Uuid::new_v4().to_string(), payload.to_string(), created_at, base_revision],
+                params![Uuid::new_v4().to_string(), payload.to_string(), created_at, 0_i64],
             )
             .map_err(|error| error.to_string())?;
         transaction
@@ -869,13 +1250,260 @@ fn requeue_retryable_task_create_conflicts(connection: &mut Connection) -> Resul
     Ok(rows.len())
 }
 
+/// A confirmed delete already carries the task's own expected revision. If it
+/// was rejected only because the workspace snapshot moved, replay it through
+/// baseRevision=0 and let the preserved resource revision guard decide.
+fn requeue_stale_workspace_task_delete_conflicts(
+    connection: &mut Connection,
+) -> Result<usize, String> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'task.delete'
+                   AND last_error LIKE 'XINMO_REVISION_CONFLICT: 服务端状态已更新%'
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let mut requeued = 0;
+    for (event_id, raw_payload, created_at) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let valid = payload
+            .get("taskId")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+            && payload.get("confirmed").and_then(Value::as_bool) == Some(true);
+        if !valid {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'task.delete', ?2, ?3, 0, NULL, ?4, 'pending')",
+                params![Uuid::new_v4().to_string(), raw_payload, created_at, 0_i64],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+        requeued += 1;
+    }
+    if requeued > 0 {
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(requeued)
+}
+
+/// Older merge-mode Gateways probed Feishu before routing explicit local
+/// `task_` IDs, so confirmed local deletes were stranded as task_guid format
+/// conflicts. Replay only that exact legacy failure shape. The task's expected
+/// revision remains mandatory and is preserved as the resource-level guard.
+fn requeue_legacy_local_task_delete_provider_conflicts(
+    connection: &mut Connection,
+) -> Result<usize, String> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'task.delete'
+                   AND last_error = ?1
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(
+                params!["XINMO_CLI_FAILED: Invalid Param 'task_guid'. Correct format: a valid uuid format."],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let mut requeued = 0;
+    for (event_id, raw_payload, created_at) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let valid = payload
+            .get("taskId")
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.starts_with("task_") && value.len() > "task_".len())
+            && payload
+                .get("expectedRevision")
+                .and_then(Value::as_i64)
+                .is_some_and(|value| value > 0)
+            && payload.get("confirmed").and_then(Value::as_bool) == Some(true);
+        if !valid {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'task.delete', ?2, ?3, 0, NULL, 0, 'pending')",
+                params![Uuid::new_v4().to_string(), raw_payload, created_at],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+        requeued += 1;
+    }
+    if requeued > 0 {
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(requeued)
+}
+
+/// Starting a timer is also an explicit user intent. Rebuild legacy payloads
+/// with their persisted start time before replaying workspace-only conflicts.
+fn requeue_stale_workspace_time_start_conflicts(
+    connection: &mut Connection,
+) -> Result<usize, String> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'time.start'
+                   AND last_error LIKE 'XINMO_REVISION_CONFLICT: 服务端状态已更新%'
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let mut requeued = 0;
+    for (event_id, raw_payload, created_at) in rows {
+        let mut payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let time_entry_id = payload
+            .get("timeEntryId")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string);
+        let Some(time_entry_id) = time_entry_id else {
+            continue;
+        };
+        if payload.get("startedAt").and_then(Value::as_str).is_none() {
+            let started_at = transaction
+                .query_row(
+                    "SELECT started_at FROM time_entries WHERE id = ?1",
+                    params![time_entry_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+            if let (Some(started_at), Some(object)) = (started_at, payload.as_object_mut()) {
+                object.insert("startedAt".into(), Value::String(started_at));
+            }
+        }
+        let valid = payload
+            .get("description")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+            && payload
+                .get("startedAt")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.trim().is_empty());
+        if !valid {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'time.start', ?2, ?3, 0, NULL, ?4, 'pending')",
+                params![Uuid::new_v4().to_string(), payload.to_string(), created_at, 0_i64],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+
+        if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
+            let task_mutation_conflicts = transaction
+                .query_row(
+                    "SELECT COUNT(*) FROM outbox
+                     WHERE status = 'conflict'
+                       AND event_type IN ('task.create', 'task.update', 'task.complete', 'task.reopen', 'task.accept', 'task.record_manual_acceptance', 'task.record_pomodoro', 'task.delete', 'classification.correct')
+                       AND json_extract(payload, '$.taskId') = ?1",
+                    params![task_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if task_mutation_conflicts == 0 {
+                transaction
+                    .execute(
+                        "UPDATE tasks SET sync_state = 'synced' WHERE id = ?1 AND sync_state = 'conflict'",
+                        params![task_id],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        requeued += 1;
+    }
+    if requeued > 0 {
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(requeued)
+}
+
 /// A timer stop is idempotent and represents an explicit user intent. If it
-/// lost a revision race, replay it with the latest snapshot revision and a new
-/// event ID (the Gateway remembers rejected IDs for idempotency).
+/// lost a workspace revision race, replay it with baseRevision=0 and a new
+/// event ID. The operation itself is idempotent.
 fn requeue_retryable_time_stop_conflicts(connection: &mut Connection) -> Result<usize, String> {
-    let base_revision = setting(connection, "sync.base_revision")?
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(0);
     let rows = {
         let mut statement = connection
             .prepare(
@@ -923,7 +1551,76 @@ fn requeue_retryable_time_stop_conflicts(connection: &mut Connection) -> Result<
             .execute(
                 "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
                  VALUES (?1, 'time.stop', ?2, ?3, 0, NULL, ?4, 'pending')",
-                params![Uuid::new_v4().to_string(), raw_payload, created_at, base_revision],
+                params![Uuid::new_v4().to_string(), raw_payload, created_at, 0_i64],
+            )
+            .map_err(|error| error.to_string())?;
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
+            .map_err(|error| error.to_string())?;
+        requeued += 1;
+    }
+    if requeued > 0 {
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+    }
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(requeued)
+}
+
+/// Candidate acceptance is safe to retry when only the workspace revision
+/// moved: candidate IDs and the plan's own expected revision still provide the
+/// domain guards, while baseRevision=0 avoids old-Gateway handshake churn.
+fn requeue_stale_workspace_candidate_accept_conflicts(
+    connection: &mut Connection,
+) -> Result<usize, String> {
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_id, payload, created_at FROM outbox
+                 WHERE status = 'conflict' AND event_type = 'daily_candidates.accept'
+                   AND last_error LIKE 'XINMO_REVISION_CONFLICT: 服务端状态已更新%'
+                 ORDER BY created_at, event_id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let mut requeued = 0;
+    for (event_id, raw_payload, created_at) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
+        let valid = payload
+            .get("candidateIds")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| !ids.is_empty() && ids.iter().all(Value::is_string))
+            && payload
+                .get("expectedPlanRevision")
+                .and_then(Value::as_i64)
+                .is_some();
+        if !valid {
+            continue;
+        }
+        transaction
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                 VALUES (?1, 'daily_candidates.accept', ?2, ?3, 0, NULL, 0, 'pending')",
+                params![Uuid::new_v4().to_string(), raw_payload, created_at],
             )
             .map_err(|error| error.to_string())?;
         transaction
@@ -1008,6 +1705,8 @@ fn task_intent_ids(connection: &Connection) -> Result<HashSet<String>, String> {
              WHERE status IN ('pending', 'conflict')
                AND event_type IN (
                  'task.create', 'task.update', 'task.complete', 'task.reopen',
+                 'task.accept', 'task.record_manual_acceptance',
+                 'task.record_pomodoro',
                  'task.delete', 'classification.correct', 'daily_candidates.accept'
                )",
         )
@@ -1036,25 +1735,84 @@ fn task_intent_ids(connection: &Connection) -> Result<HashSet<String>, String> {
     Ok(task_ids)
 }
 
+fn resource_intent_ids(
+    connection: &Connection,
+    event_fields: &[(&str, &str)],
+) -> Result<HashSet<String>, String> {
+    let mut statement = connection
+        .prepare("SELECT event_type, payload FROM outbox WHERE status IN ('pending', 'conflict')")
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    let fields = event_fields.iter().copied().collect::<HashMap<_, _>>();
+    let mut ids = HashSet::new();
+    for row in rows {
+        let (event_type, payload) = row.map_err(|error| error.to_string())?;
+        let Some(field) = fields.get(event_type.as_str()) else {
+            continue;
+        };
+        let payload = serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null);
+        if let Some(id) = payload.get(*field).and_then(Value::as_str) {
+            ids.insert(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
 /// A saved daily plan is the user's latest explicit selection. Until its
 /// outbox event is acknowledged, a stale Gateway snapshot must not replace it
 /// and make newly selected tasks disappear from Today.
 fn daily_plan_intent_dates(connection: &Connection) -> Result<HashSet<String>, String> {
-    let mut statement = connection
-        .prepare(
-            "SELECT payload FROM outbox
-             WHERE event_type = 'daily_plan.update' AND status IN ('pending', 'conflict')",
-        )
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
+    let rows = {
+        let mut statement = connection
+            .prepare(
+                "SELECT event_type, payload FROM outbox
+                 WHERE event_type IN ('daily_plan.update', 'daily_candidates.accept')
+                   AND status IN ('pending', 'conflict')",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        rows
+    };
     let mut dates = HashSet::new();
-    for row in rows {
-        let payload = serde_json::from_str::<Value>(&row.map_err(|error| error.to_string())?)
-            .unwrap_or(Value::Null);
+    for (event_type, raw_payload) in rows {
+        let payload = serde_json::from_str::<Value>(&raw_payload).unwrap_or(Value::Null);
         if let Some(date) = payload.get("date").and_then(Value::as_str) {
             dates.insert(date.to_string());
+            continue;
+        }
+        // Protocol-v1 candidate events did not include the date. Recover it
+        // from the local candidate rows so an old pending acceptance still
+        // protects the optimistic Today plan from a stale Gateway snapshot.
+        if event_type == "daily_candidates.accept" {
+            for candidate_id in payload
+                .get("candidateIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let date = connection
+                    .query_row(
+                        "SELECT date FROM daily_candidates WHERE id = ?1",
+                        params![candidate_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                if let Some(date) = date {
+                    dates.insert(date);
+                }
+            }
         }
     }
     Ok(dates)
@@ -1072,7 +1830,27 @@ fn device_payload(config: &SyncConfig) -> Value {
         "platform": platform,
         "appVersion": env!("CARGO_PKG_VERSION"),
         "protocolVersion": OBSERVER_PROTOCOL_VERSION,
+        "timezone": local_timezone(),
     })
+}
+
+fn local_timezone() -> String {
+    if let Ok(value) = std::env::var("TZ") {
+        let value = value.trim().trim_start_matches(':');
+        if !value.is_empty() && !value.starts_with('/') {
+            return value.to_string();
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(path) = std::fs::read_link("/etc/localtime") {
+        let value = path.to_string_lossy();
+        if let Some((_, zone)) = value.split_once("zoneinfo/") {
+            if !zone.trim().is_empty() {
+                return zone.to_string();
+            }
+        }
+    }
+    "UTC".into()
 }
 
 fn action_event(event: &OutboxEvent, device_id: &str) -> Option<Value> {
@@ -1093,6 +1871,9 @@ fn action_event(event: &OutboxEvent, device_id: &str) -> Option<Value> {
         "task.update"
         | "task.complete"
         | "task.reopen"
+        | "task.accept"
+        | "task.record_manual_acceptance"
+        | "task.record_pomodoro"
         | "task.delete"
         | "daily_plan.update"
         | "time.start"
@@ -1375,6 +2156,15 @@ fn apply_acknowledgements(
                         });
                     }
                 }
+                for alias in &acknowledgement.task_aliases {
+                    if alias.client_task_id != alias.task.id {
+                        remap_task_references(&transaction, &alias.client_task_id, &alias.task.id)?;
+                        aliases.push(TaskIdAlias {
+                            local_id: alias.client_task_id.clone(),
+                            provider_id: alias.task.id.clone(),
+                        });
+                    }
+                }
                 transaction
                     .execute(
                         "DELETE FROM outbox WHERE event_id = ?1",
@@ -1402,13 +2192,17 @@ fn apply_acknowledgements(
                 ).map_err(|error| error.to_string())?;
                 if let Some((event_type, payload)) = event {
                     let payload = serde_json::from_str::<Value>(&payload).unwrap_or(Value::Null);
-                    if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
-                        transaction
-                            .execute(
-                                "UPDATE tasks SET sync_state = 'conflict' WHERE id = ?1",
-                                params![task_id],
-                            )
-                            .map_err(|error| error.to_string())?;
+                    let mutates_task =
+                        event_type.starts_with("task.") || event_type == "classification.correct";
+                    if mutates_task {
+                        if let Some(task_id) = payload.get("taskId").and_then(Value::as_str) {
+                            transaction
+                                .execute(
+                                    "UPDATE tasks SET sync_state = 'conflict' WHERE id = ?1",
+                                    params![task_id],
+                                )
+                                .map_err(|error| error.to_string())?;
+                        }
                     } else if event_type == "daily_plan.update" {
                         if let Some(date) = payload.get("date").and_then(Value::as_str) {
                             transaction
@@ -1515,6 +2309,9 @@ fn apply_snapshot(
     connection: &mut Connection,
     snapshot: &GatewaySnapshot,
 ) -> Result<Vec<TaskIdAlias>, String> {
+    if snapshot.workspace_revision != snapshot.revision {
+        return Err("Gateway 快照 revision 字段不一致，已拒绝覆盖本地缓存".into());
+    }
     let current_revision = setting(connection, "sync.base_revision")?
         .and_then(|value| value.parse::<i64>().ok())
         .unwrap_or_default();
@@ -1524,6 +2321,11 @@ fn apply_snapshot(
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
+    // Resolve legacy candidate IDs before the authoritative snapshot refreshes
+    // the candidate table; otherwise an older payload without `date` could
+    // lose the only local evidence needed to protect its optimistic plan.
+    let local_plan_intents = daily_plan_intent_dates(&transaction)?;
+    let (logical_tasks, logical_aliases) = merge_logical_gateway_tasks(&snapshot.tasks);
 
     if let Some(data_sources) = &snapshot.data_sources {
         write_setting(
@@ -1553,13 +2355,34 @@ fn apply_snapshot(
         )?;
     }
 
-    transaction
-        .execute("DELETE FROM key_results", [])
-        .map_err(|error| error.to_string())?;
-    transaction
-        .execute("DELETE FROM objectives", [])
-        .map_err(|error| error.to_string())?;
+    let objective_intents = resource_intent_ids(
+        &transaction,
+        &[
+            ("objective.create", "clientObjectiveId"),
+            ("objective.delete", "objectiveId"),
+        ],
+    )?;
+    let key_result_intents = resource_intent_ids(
+        &transaction,
+        &[
+            ("key_result.create", "clientKeyResultId"),
+            ("key_result.delete", "keyResultId"),
+        ],
+    )?;
+    let project_intents = resource_intent_ids(
+        &transaction,
+        &[
+            ("project.create", "clientProjectId"),
+            ("project.update", "projectId"),
+            ("project.delete", "projectId"),
+        ],
+    )?;
+    let mut objective_ids = HashSet::new();
     for objective in &snapshot.objectives {
+        objective_ids.insert(objective.id.clone());
+        if objective_intents.contains(&objective.id) {
+            continue;
+        }
         let provider = objective
             .provider_ref
             .as_ref()
@@ -1567,12 +2390,43 @@ fn apply_snapshot(
             .unwrap_or("gateway");
         transaction.execute(
             "INSERT INTO objectives (id, title, description, status, weight, provider, external_url, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
+               status = excluded.status, weight = excluded.weight, provider = excluded.provider,
+               external_url = excluded.external_url, revision = excluded.revision, updated_at = excluded.updated_at
+             WHERE excluded.revision >= objectives.revision",
             params![objective.id, objective.title, objective.description, objective.status,
                 objective.weight, provider, objective.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), objective.revision, objective.updated_at],
         ).map_err(|error| error.to_string())?;
     }
+    if snapshot.coverage.objectives.is_complete() {
+        let local_ids = {
+            let mut statement = transaction
+                .prepare("SELECT id FROM objectives")
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| error.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            rows
+        };
+        for id in local_ids
+            .into_iter()
+            .filter(|id| !objective_ids.contains(id) && !objective_intents.contains(id))
+        {
+            transaction
+                .execute("DELETE FROM objectives WHERE id = ?1", params![id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    let mut key_result_ids = HashSet::new();
     for key_result in &snapshot.key_results {
+        key_result_ids.insert(key_result.id.clone());
+        if key_result_intents.contains(&key_result.id) {
+            continue;
+        }
         let provider = key_result
             .provider_ref
             .as_ref()
@@ -1580,27 +2434,82 @@ fn apply_snapshot(
             .unwrap_or("gateway");
         transaction.execute(
             "INSERT INTO key_results (id, objective_id, title, status, progress, weight, due_at, provider, external_url, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(id) DO UPDATE SET objective_id = excluded.objective_id, title = excluded.title,
+               status = excluded.status, progress = excluded.progress, weight = excluded.weight,
+               due_at = excluded.due_at, provider = excluded.provider, external_url = excluded.external_url,
+               revision = excluded.revision, updated_at = excluded.updated_at
+             WHERE excluded.revision >= key_results.revision",
             params![key_result.id, key_result.objective_id, key_result.title, key_result.status,
                 key_result.progress, key_result.weight, key_result.due_at, provider,
                 key_result.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), key_result.revision, key_result.updated_at],
         ).map_err(|error| error.to_string())?;
     }
+    if snapshot.coverage.key_results.is_complete() {
+        let local_ids = {
+            let mut statement = transaction
+                .prepare("SELECT id FROM key_results")
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| error.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            rows
+        };
+        for id in local_ids
+            .into_iter()
+            .filter(|id| !key_result_ids.contains(id) && !key_result_intents.contains(id))
+        {
+            transaction
+                .execute("DELETE FROM key_results WHERE id = ?1", params![id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
 
-    transaction
-        .execute("DELETE FROM projects", [])
-        .map_err(|error| error.to_string())?;
+    let mut project_ids = HashSet::new();
     for project in &snapshot.projects {
+        project_ids.insert(project.id.clone());
+        if project_intents.contains(&project.id) {
+            continue;
+        }
         transaction.execute(
             "INSERT INTO projects (id, title, description, status, primary_key_result_id, supporting_key_result_ids, due_at, feishu_task_list_id, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'synced')",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'synced')
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
+               status = excluded.status, primary_key_result_id = excluded.primary_key_result_id,
+               supporting_key_result_ids = excluded.supporting_key_result_ids, due_at = excluded.due_at,
+               feishu_task_list_id = excluded.feishu_task_list_id, revision = excluded.revision,
+               updated_at = excluded.updated_at, sync_state = 'synced'
+             WHERE excluded.revision >= projects.revision AND projects.sync_state = 'synced'",
             params![project.id, project.title, project.description, project.status, project.primary_key_result_id,
                 serde_json::to_string(&project.supporting_key_result_ids).unwrap_or_else(|_| "[]".into()),
                 project.due_at, project.feishu_task_list_id, project.revision, project.updated_at],
         ).map_err(|error| error.to_string())?;
     }
+    if snapshot.coverage.projects.is_complete() {
+        let local_ids = {
+            let mut statement = transaction
+                .prepare("SELECT id FROM projects")
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| error.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            rows
+        };
+        for id in local_ids
+            .into_iter()
+            .filter(|id| !project_ids.contains(id) && !project_intents.contains(id))
+        {
+            transaction
+                .execute("DELETE FROM projects WHERE id = ?1", params![id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
 
-    let aliases = reconcile_active_focus_task_aliases(&transaction, snapshot)?;
+    let mut aliases = reconcile_active_focus_task_aliases(&transaction, snapshot)?;
 
     let mut hidden_task_ids = {
         let mut statement = transaction
@@ -1627,7 +2536,7 @@ fn apply_snapshot(
     hidden_task_ids.extend(delete_intent_ids);
     let task_intent_ids = task_intent_ids(&transaction)?;
     let mut server_ids = HashSet::new();
-    for task in &snapshot.tasks {
+    for task in &logical_tasks {
         if hidden_task_ids.contains(&task.id) || task_intent_ids.contains(&task.id) {
             continue;
         }
@@ -1637,6 +2546,11 @@ fn apply_snapshot(
             .as_ref()
             .map(|item| item.provider.as_str())
             .unwrap_or("gateway");
+        let linked_provider = task
+            .linked_provider_refs
+            .iter()
+            .find(|reference| reference.provider == "feishu")
+            .map(|reference| reference.provider.as_str());
         let tier = task
             .tier
             .as_deref()
@@ -1646,11 +2560,12 @@ fn apply_snapshot(
                 "side"
             });
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, provider, external_url, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, 'synced')
+            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, 'synced')
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
                status = excluded.status, priority = excluded.priority, tier = excluded.tier,
-               due_at = excluded.due_at, estimated_pomodoros = excluded.estimated_pomodoros,
+               due_at = excluded.due_at, completed_at = excluded.completed_at,
+               estimated_pomodoros = excluded.estimated_pomodoros,
                completed_pomodoros = excluded.completed_pomodoros, objective_id = excluded.objective_id,
                key_result_id = excluded.key_result_id, project_id = excluded.project_id,
                classification_status = excluded.classification_status,
@@ -1662,11 +2577,16 @@ fn apply_snapshot(
                codex_thread_id = excluded.codex_thread_id, workflow_state = excluded.workflow_state,
                acceptance_criteria = excluded.acceptance_criteria,
                acceptance_evidence = excluded.acceptance_evidence, review_note = excluded.review_note,
+               accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by,
+               acceptance_source = excluded.acceptance_source, acceptance_note = excluded.acceptance_note,
+               acceptance_history = excluded.acceptance_history,
                provider = excluded.provider,
                external_url = excluded.external_url,
-               revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'",
+               linked_provider = excluded.linked_provider,
+               revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'
+             WHERE excluded.revision >= tasks.revision AND tasks.sync_state = 'synced'",
             params![task.id, task.title, task.description, task.status, task.priority, tier, task.due_at,
-                task.estimated_pomodoros, task.completed_pomodoros, task.objective_id,
+                task.completed_at, task.estimated_pomodoros, task.completed_pomodoros, task.objective_id,
                 task.key_result_id, task.project_id,
                 task.classification.as_ref().map(|item| item.status.as_str()).unwrap_or(if task.key_result_id.is_some() { "classified" } else { "unclassified" }),
                 task.classification.as_ref().and_then(|item| item.confidence),
@@ -1678,11 +2598,15 @@ fn apply_snapshot(
                 task.updated_at, task.codex_thread_id, task.workflow_state,
                 serde_json::to_string(&task.acceptance_criteria).unwrap_or_else(|_| "[]".into()),
                 serde_json::to_string(&task.acceptance_evidence).unwrap_or_else(|_| "[]".into()),
-                task.review_note, provider,
-                task.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), task.revision, task.updated_at],
+                task.review_note, task.accepted_at, task.accepted_by, task.acceptance_source,
+                task.acceptance_note,
+                serde_json::to_string(&task.acceptance_history).unwrap_or_else(|_| "[]".into()),
+                provider,
+                task.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), linked_provider,
+                task.revision, task.updated_at],
         ).map_err(|error| error.to_string())?;
     }
-    let local_ids = {
+    let local_ids = if snapshot.coverage.tasks.is_complete() {
         let mut statement = transaction
             .prepare("SELECT id FROM tasks WHERE sync_state != 'conflict'")
             .map_err(|error| error.to_string())?;
@@ -1691,6 +2615,8 @@ fn apply_snapshot(
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?
+    } else {
+        Vec::new()
     };
     for id in local_ids
         .into_iter()
@@ -1701,9 +2627,11 @@ fn apply_snapshot(
             .map_err(|error| error.to_string())?;
     }
 
-    transaction
-        .execute("DELETE FROM daily_candidates", [])
-        .map_err(|error| error.to_string())?;
+    if snapshot.coverage.daily_candidates.is_complete() {
+        transaction
+            .execute("DELETE FROM daily_candidates", [])
+            .map_err(|error| error.to_string())?;
+    }
     for candidate in &snapshot.daily_candidates {
         if candidate
             .task_id
@@ -1714,38 +2642,55 @@ fn apply_snapshot(
         }
         transaction.execute(
             "INSERT INTO daily_candidates (id, date, kind, status, task_id, proposed_title, objective_id, key_result_id, project_id, reason, score, estimated_pomodoros, generated_by_agent_id, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(id) DO UPDATE SET date = excluded.date, kind = excluded.kind,
+               status = excluded.status, task_id = excluded.task_id, proposed_title = excluded.proposed_title,
+               objective_id = excluded.objective_id, key_result_id = excluded.key_result_id,
+               project_id = excluded.project_id, reason = excluded.reason, score = excluded.score,
+               estimated_pomodoros = excluded.estimated_pomodoros,
+               generated_by_agent_id = excluded.generated_by_agent_id, revision = excluded.revision,
+               updated_at = excluded.updated_at WHERE excluded.revision >= daily_candidates.revision",
             params![candidate.id, candidate.date, candidate.kind, candidate.status, candidate.task_id, candidate.proposed_title,
                 candidate.objective_id, candidate.key_result_id, candidate.project_id, candidate.reason, candidate.score,
                 candidate.estimated_pomodoros, candidate.generated_by_agent_id, candidate.revision, candidate.updated_at],
         ).map_err(|error| error.to_string())?;
     }
-    transaction
-        .execute("DELETE FROM classification_jobs", [])
-        .map_err(|error| error.to_string())?;
+    if snapshot.coverage.classification_jobs.is_complete() {
+        transaction
+            .execute("DELETE FROM classification_jobs", [])
+            .map_err(|error| error.to_string())?;
+    }
     for job in &snapshot.classification_jobs {
         transaction.execute(
             "INSERT INTO classification_jobs (id, task_id, status, attempts, next_attempt_at, last_error, revision, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET task_id = excluded.task_id, status = excluded.status,
+               attempts = excluded.attempts, next_attempt_at = excluded.next_attempt_at,
+               last_error = excluded.last_error, revision = excluded.revision,
+               updated_at = excluded.updated_at WHERE excluded.revision >= classification_jobs.revision",
             params![job.id, job.task_id, job.status, job.attempts, job.next_attempt_at, job.last_error, job.revision, job.updated_at],
         ).map_err(|error| error.to_string())?;
     }
 
-    transaction
-        .execute("DELETE FROM recommendations", [])
-        .map_err(|error| error.to_string())?;
+    if snapshot.coverage.recommendations.is_complete() {
+        transaction
+            .execute("DELETE FROM recommendations", [])
+            .map_err(|error| error.to_string())?;
+    }
     for recommendation in &snapshot.recommendations {
         if hidden_task_ids.contains(&recommendation.task.id) {
             continue;
         }
         transaction.execute(
-            "INSERT INTO recommendations (task_id, score, reasons, suggested_pomodoros, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO recommendations (task_id, score, reasons, suggested_pomodoros, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(task_id) DO UPDATE SET score = excluded.score, reasons = excluded.reasons,
+               suggested_pomodoros = excluded.suggested_pomodoros, updated_at = excluded.updated_at",
             params![recommendation.task.id, recommendation.score.total, serde_json::to_string(&recommendation.reasons).unwrap_or_else(|_| "[]".into()), recommendation.suggested_pomodoros, now_iso()],
         ).map_err(|error| error.to_string())?;
     }
 
     if let Some(summary) = &snapshot.daily_summary {
-        let local_plan_intents = daily_plan_intent_dates(&transaction)?;
         let snapshot_plan_date = snapshot
             .daily_plan
             .as_ref()
@@ -1915,7 +2860,7 @@ fn apply_snapshot(
         .as_ref()
         .and_then(|(_, focus_session_id)| focus_session_id.as_ref())
         .is_some();
-    if !has_local_focus_session {
+    if !has_local_focus_session && snapshot.coverage.current_time_entry.is_complete() {
         transaction
             .execute("DELETE FROM time_entries WHERE stopped_at IS NULL", [])
             .map_err(|error| error.to_string())?;
@@ -1953,6 +2898,16 @@ fn apply_snapshot(
         "sync.base_revision",
         &snapshot.revision.to_string(),
     )?;
+    write_setting(
+        &transaction,
+        "sync.device_revision",
+        &snapshot.device_revision.to_string(),
+    )?;
+    write_setting(
+        &transaction,
+        "sync.effective_date",
+        &snapshot.effective_date,
+    )?;
     if let Some(workspace_id) = &snapshot.workspace_id {
         write_setting(&transaction, "sync.workspace_id", workspace_id)?;
     }
@@ -1960,6 +2915,11 @@ fn apply_snapshot(
         write_setting(&transaction, "sync.planning_agent_id", planning_agent_id)?;
     }
     write_setting(&transaction, "sync.provider", "OpenClaw Gateway")?;
+    write_setting(
+        &transaction,
+        "sync.coverage",
+        &serde_json::to_string(&snapshot.coverage).map_err(|error| error.to_string())?,
+    )?;
     write_setting(
         &transaction,
         "supervision.enabled",
@@ -1980,6 +2940,10 @@ fn apply_snapshot(
         "supervision.snoozed_until",
         snapshot.supervision.snoozed_until.as_deref().unwrap_or(""),
     )?;
+    for alias in &logical_aliases {
+        remap_task_references(&transaction, &alias.local_id, &alias.provider_id)?;
+    }
+    aliases.extend(logical_aliases);
     transaction.commit().map_err(|error| error.to_string())?;
     Ok(aliases)
 }
@@ -2041,13 +3005,36 @@ fn record_failure(
     )
 }
 
+fn record_preflight_failure(connection: &Connection, error: &str) -> Result<(), String> {
+    // Credential and HTTP-client setup happen before an outbox batch can be
+    // attempted. Keep those failures visible without incrementing event
+    // attempts or manufacturing conflicts for actions that were never sent.
+    write_setting(connection, "sync.last_error", error)?;
+    write_setting(connection, "sync.next_retry_at", "")
+}
+
 pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // A pending outbox batch must have at most one sender. Otherwise the
+    // scheduler, a manual sync and a Pomodoro-triggered sync can post the same
+    // event ID concurrently and race the Gateway's idempotency ledger.
+    let _sync_guard = if force {
+        state.sync_gate.lock().await
+    } else {
+        match state.sync_gate.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => return Ok(()),
+        }
+    };
     let (config, events, next_retry_at) = {
         let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         let config = read_config(&connection)?;
         requeue_retryable_task_create_conflicts(&mut connection)?;
+        requeue_stale_workspace_task_delete_conflicts(&mut connection)?;
+        requeue_legacy_local_task_delete_provider_conflicts(&mut connection)?;
+        requeue_stale_workspace_time_start_conflicts(&mut connection)?;
         requeue_retryable_time_stop_conflicts(&mut connection)?;
+        requeue_stale_workspace_candidate_accept_conflicts(&mut connection)?;
         (
             config,
             load_outbox(&connection)?,
@@ -2065,17 +3052,68 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
     {
         return Ok(());
     }
-    let token = read_token_with_timeout(config.device_id.clone()).await?;
+    let token = match read_token_with_timeout(config.device_id.clone()).await {
+        Ok(token) => token,
+        Err(error) => {
+            let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+            record_preflight_failure(&connection, &error)?;
+            return Err(error);
+        }
+    };
     {
         let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         write_token_metadata(&connection, token.as_deref())?;
     }
-    let client = Client::builder()
+    let client = match Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(SYNC_REQUEST_TIMEOUT_SECONDS))
         .build()
-        .map_err(|error| error.to_string())?;
+    {
+        Ok(client) => client,
+        Err(error) => {
+            let error = error.to_string();
+            let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+            record_preflight_failure(&connection, &error)?;
+            return Err(error);
+        }
+    };
     let base_params = json!({ "agentId": config.agent_id, "workspaceId": config.workspace_id, "device": device_payload(&config) });
+    let handshake = match rpc(
+        &client,
+        &config,
+        token.as_deref(),
+        "xinmo.observer.handshake",
+        base_params.clone(),
+    )
+    .await
+    {
+        Ok(payload) => serde_json::from_value::<GatewayHandshake>(payload)
+            .map_err(|error| format!("Gateway 协议握手响应无效: {error}")),
+        Err(error) => Err(error),
+    };
+    let handshake = match handshake {
+        Ok(handshake) => handshake,
+        Err(error) => {
+            let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+            record_preflight_failure(&connection, &error)?;
+            return Err(error);
+        }
+    };
+    if handshake.protocol_version != OBSERVER_PROTOCOL_VERSION
+        || handshake.minimum_desktop_protocol_version != OBSERVER_PROTOCOL_VERSION
+        || !handshake
+            .capabilities
+            .iter()
+            .any(|capability| capability == "collection-coverage")
+    {
+        let error = format!(
+            "Gateway 与桌面端协议不兼容：桌面需要 Observer v{OBSERVER_PROTOCOL_VERSION}，Gateway 返回 v{}",
+            handshake.protocol_version
+        );
+        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        record_preflight_failure(&connection, &error)?;
+        return Err(error);
+    }
     let action_events = events
         .iter()
         .filter_map(|event| action_event(event, &config.device_id))
@@ -2107,11 +3145,13 @@ pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String
             rejected_events.extend(acknowledgement_errors(&response.acknowledgements));
             let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
             let mut aliases = apply_acknowledgements(&mut connection, &response.acknowledgements)?;
-            aliases.extend(apply_snapshot(&mut connection, &response.snapshot)?);
+            if let Some(snapshot) = &response.snapshot {
+                aliases.extend(apply_snapshot(&mut connection, snapshot)?);
+                received_snapshot = true;
+            }
             drop(connection);
             remap_activity_events(&mut activity_events, &aliases);
             remap_in_memory_focus(&state, &aliases);
-            received_snapshot = true;
         }
         if !activity_events.is_empty() {
             let payload = rpc(
@@ -2258,41 +3298,237 @@ pub(crate) async fn test_companion_chat(app: AppHandle) -> Result<CompanionChatT
     })
 }
 
-#[tauri::command]
-pub(crate) async fn sync_now(app: AppHandle) -> Result<(), String> {
-    sync_once(&app, true).await
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncIssueView {
+    event_id: String,
+    event_type: String,
+    entity_id: Option<String>,
+    created_at: String,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SyncRecoveryView {
+    id: String,
+    event_id: Option<String>,
+    event_type: String,
+    entity_id: Option<String>,
+    error: Option<String>,
+    resolution: String,
+    archived_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResolveSyncIssueResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync_error: Option<String>,
+}
+
+fn sync_issue_entity_id(payload: &Value) -> Option<String> {
+    [
+        "taskId",
+        "projectId",
+        "objectiveId",
+        "keyResultId",
+        "date",
+        "clientTaskId",
+        "clientProjectId",
+        "clientObjectiveId",
+        "clientKeyResultId",
+    ]
+    .iter()
+    .find_map(|field| {
+        payload
+            .get(*field)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+}
+
+fn set_issue_resource_state(
+    connection: &Connection,
+    event_type: &str,
+    payload: &Value,
+    state: &str,
+) -> Result<(), String> {
+    if event_type.starts_with("task.") || event_type == "classification.correct" {
+        if let Some(task_id) = payload
+            .get("taskId")
+            .or_else(|| payload.get("clientTaskId"))
+            .and_then(Value::as_str)
+        {
+            connection
+                .execute(
+                    "UPDATE tasks SET sync_state = ?1 WHERE id = ?2",
+                    params![state, task_id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    } else if event_type == "daily_plan.update" || event_type == "daily_candidates.accept" {
+        if let Some(date) = payload.get("date").and_then(Value::as_str) {
+            connection
+                .execute(
+                    "UPDATE daily_plans SET sync_state = ?1 WHERE date = ?2",
+                    params![state, date],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    } else if event_type.starts_with("supervision_schedule.") {
+        connection
+            .execute(
+                "UPDATE supervision_schedules SET sync_state = ?1 WHERE id = 'default'",
+                params![state],
+            )
+            .map_err(|error| error.to_string())?;
+    } else if event_type.starts_with("project.") {
+        if let Some(project_id) = payload
+            .get("projectId")
+            .or_else(|| payload.get("clientProjectId"))
+            .and_then(Value::as_str)
+        {
+            connection
+                .execute(
+                    "UPDATE projects SET sync_state = ?1 WHERE id = ?2",
+                    params![state, project_id],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub(crate) async fn discard_sync_conflicts(app: AppHandle) -> Result<(), String> {
+pub(crate) fn list_sync_issues(state: State<'_, AppState>) -> Result<Vec<SyncIssueView>, String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let mut statement = connection
+        .prepare(
+            "SELECT event_id, event_type, payload, created_at, last_error
+             FROM outbox WHERE status = 'conflict' ORDER BY created_at, event_id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            let payload =
+                serde_json::from_str::<Value>(&row.get::<_, String>(2)?).unwrap_or(Value::Null);
+            Ok(SyncIssueView {
+                event_id: row.get(0)?,
+                event_type: row.get(1)?,
+                entity_id: sync_issue_entity_id(&payload),
+                created_at: row.get(3)?,
+                error: row.get(4)?,
+            })
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
+#[tauri::command]
+pub(crate) fn list_sync_recovery(
+    state: State<'_, AppState>,
+) -> Result<Vec<SyncRecoveryView>, String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let mut statement = connection
+        .prepare(
+            "SELECT id, event_id, event_type, payload, error, resolution, archived_at
+             FROM sync_recovery ORDER BY archived_at DESC, id DESC LIMIT 100",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            let payload =
+                serde_json::from_str::<Value>(&row.get::<_, String>(3)?).unwrap_or(Value::Null);
+            Ok(SyncRecoveryView {
+                id: row.get(0)?,
+                event_id: row.get(1)?,
+                event_type: row.get(2)?,
+                entity_id: sync_issue_entity_id(&payload),
+                error: row.get(4)?,
+                resolution: row.get(5)?,
+                archived_at: row.get(6)?,
+            })
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(rows)
+}
+
+#[tauri::command]
+pub(crate) async fn resolve_sync_issue(
+    app: AppHandle,
+    event_id: String,
+    strategy: String,
+) -> Result<ResolveSyncIssueResult, String> {
+    if !matches!(
+        strategy.as_str(),
+        "retry_local" | "accept_server" | "preserve_recovery"
+    ) {
+        return Err("同步冲突处理策略无效".into());
+    }
     {
         let state = app.state::<AppState>();
-        let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
-        if !read_config(&connection)?.enabled {
-            return Err("请先启用 Gateway 同步".into());
+        let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+        let event = connection
+            .query_row(
+                "SELECT event_type, payload, created_at, last_error FROM outbox
+                 WHERE event_id = ?1 AND status = 'conflict'",
+                params![event_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "同步冲突不存在或已处理".to_string())?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        archive_sync_recovery(
+            &transaction,
+            Some(&event_id),
+            &event.0,
+            &event.1,
+            event.3.as_deref(),
+            &strategy,
+        )?;
+        let payload = serde_json::from_str::<Value>(&event.1).unwrap_or(Value::Null);
+        if strategy == "retry_local" {
+            transaction
+                .execute(
+                    "INSERT INTO outbox
+                       (event_id, event_type, payload, created_at, attempts, last_error, base_revision, status)
+                     VALUES (?1, ?2, ?3, ?4, 0, NULL, 0, 'pending')",
+                    params![Uuid::new_v4().to_string(), event.0, event.1, event.2],
+                )
+                .map_err(|error| error.to_string())?;
+            set_issue_resource_state(&transaction, &event.0, &payload, "pending")?;
+        } else {
+            set_issue_resource_state(&transaction, &event.0, &payload, "synced")?;
         }
-        connection
-            .execute("DELETE FROM outbox WHERE status = 'conflict'", [])
+        transaction
+            .execute("DELETE FROM outbox WHERE event_id = ?1", params![event_id])
             .map_err(|error| error.to_string())?;
-        connection
-            .execute(
-                "UPDATE tasks SET sync_state = 'synced' WHERE sync_state = 'conflict'",
-                [],
-            )
-            .map_err(|error| error.to_string())?;
-        connection
-            .execute(
-                "UPDATE daily_plans SET sync_state = 'synced' WHERE sync_state = 'conflict'",
-                [],
-            )
-            .map_err(|error| error.to_string())?;
-        connection
-            .execute(
-                "UPDATE supervision_schedules SET sync_state = 'synced' WHERE sync_state = 'conflict'",
-                [],
-            )
-            .map_err(|error| error.to_string())?;
+        write_setting(&transaction, "sync.last_error", "")?;
+        write_setting(&transaction, "sync.next_retry_at", "")?;
+        transaction.commit().map_err(|error| error.to_string())?;
     }
+    Ok(ResolveSyncIssueResult {
+        sync_error: sync_once(&app, true).await.err(),
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn sync_now(app: AppHandle) -> Result<(), String> {
     sync_once(&app, true).await
 }
 
@@ -2305,6 +3541,40 @@ mod tests {
     fn token_preview_exposes_only_a_small_fixed_summary() {
         assert_eq!(token_preview("abcd1234567890wxyz"), "abcd••••••••wxyz");
         assert_eq!(token_preview("short"), "••••••••");
+    }
+
+    #[test]
+    fn preflight_sync_failure_is_visible_without_consuming_outbox_attempts() {
+        let connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute(
+                "INSERT INTO outbox
+                   (event_id, event_type, payload, created_at, attempts, status)
+                 VALUES ('pending-task', 'task.update', '{}', '2026-07-22T00:00:00Z', 0, 'pending')",
+                [],
+            )
+            .expect("seed pending event");
+
+        record_preflight_failure(&connection, "读取 Gateway 凭据超时")
+            .expect("record preflight error");
+
+        assert_eq!(
+            setting(&connection, "sync.last_error")
+                .expect("read sync error")
+                .as_deref(),
+            Some("读取 Gateway 凭据超时"),
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT attempts FROM outbox WHERE event_id = 'pending-task'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .expect("read attempts"),
+            0,
+        );
     }
 
     #[test]
@@ -2380,6 +3650,19 @@ mod tests {
             },
             "snapshot": {
                 "revision": 43,
+                "workspaceRevision": 43,
+                "deviceRevision": 1,
+                "effectiveDate": "2026-07-18",
+                "coverage": {
+                    "objectives": { "status": "complete" },
+                    "keyResults": { "status": "complete" },
+                    "projects": { "status": "complete" },
+                    "tasks": { "status": "complete" },
+                    "dailyCandidates": { "status": "complete" },
+                    "classificationJobs": { "status": "complete" },
+                    "recommendations": { "status": "complete" },
+                    "currentTimeEntry": { "status": "complete" }
+                },
                 "tasks": [],
                 "recommendations": [],
                 "currentTimeEntry": null,
@@ -2426,6 +3709,7 @@ mod tests {
             status: "conflict".into(),
             client_task_id: None,
             task: None,
+            task_aliases: Vec::new(),
             error: Some(EventError {
                 code: "XINMO_REVISION_CONFLICT".into(),
                 message: "监督日程已更新，请刷新后重试".into(),
@@ -2520,7 +3804,7 @@ mod tests {
             )
             .expect("pending retry");
         assert_ne!(event_id, "old-conflict");
-        assert_eq!(base_revision, 42);
+        assert_eq!(base_revision, 0);
         assert_eq!(
             serde_json::from_str::<Value>(&payload).expect("retry payload")["addToDate"],
             "2026-07-17",
@@ -2533,6 +3817,231 @@ mod tests {
             )
             .expect("task state");
         assert_eq!(sync_state, "pending");
+    }
+
+    #[test]
+    fn stale_workspace_task_deletes_are_requeued_without_bypassing_resource_conflicts() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        write_setting(&connection, "sync.base_revision", "10799").expect("write revision");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status, last_error)
+                 VALUES ('stale-delete', 'task.delete', ?1, '2026-07-20T06:57:52Z', 10788, 'conflict',
+                   'XINMO_REVISION_CONFLICT: 服务端状态已更新，请合并最新快照后重试'),
+                        ('resource-delete', 'task.delete', ?2, '2026-07-20T06:57:53Z', 10788, 'conflict',
+                   'XINMO_REVISION_CONFLICT: 任务已被其他客户端更新，请刷新后重试')",
+                params![
+                    json!({ "taskId": "task-stale", "expectedRevision": 3, "confirmed": true }).to_string(),
+                    json!({ "taskId": "task-edited", "expectedRevision": 4, "confirmed": true }).to_string(),
+                ],
+            )
+            .expect("insert delete conflicts");
+
+        assert_eq!(
+            requeue_stale_workspace_task_delete_conflicts(&mut connection)
+                .expect("requeue stale delete"),
+            1,
+        );
+        let (event_id, base_revision, status): (String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, base_revision, status FROM outbox
+                 WHERE json_extract(payload, '$.taskId') = 'task-stale'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("pending stale delete");
+        assert_ne!(event_id, "stale-delete");
+        assert_eq!(base_revision, 0);
+        assert_eq!(status, "pending");
+        let resource_status: String = connection
+            .query_row(
+                "SELECT status FROM outbox WHERE event_id = 'resource-delete'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("resource conflict remains");
+        assert_eq!(resource_status, "conflict");
+    }
+
+    #[test]
+    fn legacy_local_delete_provider_conflicts_are_requeued_narrowly() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        let legacy_error =
+            "XINMO_CLI_FAILED: Invalid Param 'task_guid'. Correct format: a valid uuid format.";
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status, last_error)
+                 VALUES ('local-delete', 'task.delete', ?1, '2026-07-22T03:15:00Z', 11439, 'conflict', ?4),
+                        ('remote-delete', 'task.delete', ?2, '2026-07-22T03:15:01Z', 11439, 'conflict', ?4),
+                        ('unconfirmed-delete', 'task.delete', ?3, '2026-07-22T03:15:02Z', 11439, 'conflict', ?4)",
+                params![
+                    json!({ "taskId": "task_local", "expectedRevision": 7, "confirmed": true }).to_string(),
+                    json!({ "taskId": "feishu-uuid", "expectedRevision": 7, "confirmed": true }).to_string(),
+                    json!({ "taskId": "task_unconfirmed", "expectedRevision": 7, "confirmed": false }).to_string(),
+                    legacy_error,
+                ],
+            )
+            .expect("insert legacy provider conflicts");
+
+        assert_eq!(
+            requeue_legacy_local_task_delete_provider_conflicts(&mut connection)
+                .expect("requeue local provider conflict"),
+            1,
+        );
+        let (event_id, payload, base_revision, status): (String, String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, payload, base_revision, status FROM outbox
+                 WHERE json_extract(payload, '$.taskId') = 'task_local'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("pending local delete");
+        assert_ne!(event_id, "local-delete");
+        assert_eq!(base_revision, 0);
+        assert_eq!(status, "pending");
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).expect("delete payload")["expectedRevision"],
+            7,
+        );
+        let untouched: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM outbox
+                 WHERE event_id IN ('remote-delete', 'unconfirmed-delete') AND status = 'conflict'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("untouched conflicts");
+        assert_eq!(untouched, 2);
+    }
+
+    #[test]
+    fn stale_workspace_time_starts_restore_the_original_timestamp() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("seeded task");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        write_setting(&connection, "sync.base_revision", "10799").expect("write revision");
+        connection
+            .execute(
+                "INSERT INTO time_entries
+                 (id, task_id, description, project, started_at, provider, sync_state)
+                 VALUES ('time-legacy', ?1, '离线专注', 'Xinmo', '2026-07-20T06:58:29Z', 'local', 'pending')",
+                params![task_id],
+            )
+            .expect("insert time entry");
+        connection
+            .execute(
+                "UPDATE tasks SET sync_state = 'conflict' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("seed legacy task conflict");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status, last_error)
+                 VALUES ('stale-start', 'time.start', ?1, '2026-07-20T06:58:29Z', 10789, 'conflict',
+                   'XINMO_REVISION_CONFLICT: 服务端状态已更新，请合并最新快照后重试')",
+                params![json!({
+                    "timeEntryId": "time-legacy",
+                    "taskId": task_id,
+                    "description": "离线专注",
+                    "project": "Xinmo"
+                }).to_string()],
+            )
+            .expect("insert start conflict");
+
+        assert_eq!(
+            requeue_stale_workspace_time_start_conflicts(&mut connection)
+                .expect("requeue stale start"),
+            1,
+        );
+        let (event_id, base_revision, payload): (String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, base_revision, payload FROM outbox WHERE event_type = 'time.start'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("pending start");
+        assert_ne!(event_id, "stale-start");
+        assert_eq!(base_revision, 0);
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).expect("start payload")["startedAt"],
+            "2026-07-20T06:58:29Z",
+        );
+        let task_sync_state: String = connection
+            .query_row(
+                "SELECT sync_state FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .expect("task state");
+        assert_eq!(task_sync_state, "synced");
+    }
+
+    #[test]
+    fn rejected_time_events_do_not_mark_their_tasks_as_conflicted() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let task_id: String = connection
+            .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
+            .expect("seeded task");
+        connection
+            .execute(
+                "UPDATE tasks SET sync_state = 'synced' WHERE id = ?1",
+                params![task_id],
+            )
+            .expect("mark seeded task synced");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                 VALUES ('rejected-start', 'time.start', ?1, '2026-07-20T06:58:29Z', 10789, 'pending')",
+                params![json!({
+                    "timeEntryId": "time-rejected",
+                    "taskId": task_id,
+                    "description": "离线专注",
+                    "project": "Xinmo"
+                }).to_string()],
+            )
+            .expect("insert start event");
+
+        apply_acknowledgements(
+            &mut connection,
+            &[EventAcknowledgement {
+                event_id: "rejected-start".into(),
+                status: "conflict".into(),
+                client_task_id: None,
+                task: None,
+                task_aliases: Vec::new(),
+                error: Some(EventError {
+                    code: "XINMO_REVISION_CONFLICT".into(),
+                    message: "服务端状态已更新，请合并最新快照后重试".into(),
+                }),
+            }],
+        )
+        .expect("apply rejection");
+
+        let task_sync_state: String = connection
+            .query_row(
+                "SELECT sync_state FROM tasks WHERE id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .expect("task state");
+        assert_eq!(task_sync_state, "synced");
     }
 
     #[test]
@@ -2564,9 +4073,52 @@ mod tests {
             )
             .expect("pending stop");
         assert_ne!(event_id, "old-stop");
-        assert_eq!(base_revision, 5433);
+        assert_eq!(base_revision, 0);
         assert_eq!(status, "pending");
         assert!(has_time_stop_intent(&connection, "time-legacy").expect("stop intent"));
+    }
+
+    #[test]
+    fn stale_workspace_candidate_accepts_keep_plan_revision_and_bypass_global_churn() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute("DELETE FROM outbox", [])
+            .expect("clear outbox");
+        connection
+            .execute(
+                "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status, last_error)
+                 VALUES ('old-candidate', 'daily_candidates.accept', ?1, '2026-07-22T00:30:38Z', 11404, 'conflict',
+                   'XINMO_REVISION_CONFLICT: 服务端状态已更新，请合并最新快照后重试')",
+                params![json!({
+                    "candidateIds": ["candidate-one"],
+                    "expectedPlanRevision": 2
+                })
+                .to_string()],
+            )
+            .expect("insert candidate conflict");
+
+        assert_eq!(
+            requeue_stale_workspace_candidate_accept_conflicts(&mut connection)
+                .expect("requeue candidate acceptance"),
+            1,
+        );
+        let (event_id, payload, base_revision, status): (String, String, i64, String) = connection
+            .query_row(
+                "SELECT event_id, payload, base_revision, status FROM outbox
+                 WHERE event_type = 'daily_candidates.accept'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("pending candidate acceptance");
+        assert_ne!(event_id, "old-candidate");
+        assert_eq!(base_revision, 0);
+        assert_eq!(status, "pending");
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload).expect("candidate payload")
+                ["expectedPlanRevision"],
+            2,
+        );
     }
 
     #[test]
@@ -2595,6 +4147,19 @@ mod tests {
     fn snapshot_json() -> Value {
         json!({
             "revision": 7,
+            "workspaceRevision": 7,
+            "deviceRevision": 1,
+            "effectiveDate": "2026-07-10",
+            "coverage": {
+                "objectives": { "status": "complete" },
+                "keyResults": { "status": "complete" },
+                "projects": { "status": "complete" },
+                "tasks": { "status": "complete" },
+                "dailyCandidates": { "status": "complete" },
+                "classificationJobs": { "status": "complete" },
+                "recommendations": { "status": "complete" },
+                "currentTimeEntry": { "status": "complete" }
+            },
             "workspaceId": "personal",
             "planningAgentId": "main",
             "objectives": [{
@@ -2887,6 +4452,122 @@ mod tests {
     }
 
     #[test]
+    fn gateway_snapshot_defaults_legacy_tasks_without_priority() {
+        let mut value = snapshot_json();
+        value["tasks"][0]
+            .as_object_mut()
+            .expect("task object")
+            .remove("priority");
+
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(value).expect("deserialize legacy task");
+
+        assert_eq!(snapshot.tasks[0].priority, 1);
+    }
+
+    #[test]
+    fn snapshot_collapses_unambiguous_local_and_feishu_task_duplicates() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let mut value = snapshot_json();
+        let local_id = "task_salary_local";
+        let remote_id = "9197f159-47f4-4dd9-8372-73c9aafc6506";
+        let mut local = value["tasks"][0].clone();
+        local["id"] = json!(local_id);
+        local["title"] = json!("把薪资个税计算口径搞清楚");
+        local["description"] = json!("写清工资薪金累计预扣法的输入项与计算顺序，并用一张脱敏工资样例复算到工资单。若有差异，明确缺失的是社保、公积金、专项附加扣除、奖金计税方式还是历史累计数据。");
+        local["createdAt"] = json!("2026-07-22T01:42:13Z");
+        local["updatedAt"] = json!("2026-07-22T01:42:13Z");
+        local["priority"] = json!(2);
+        local["providerRef"] = json!({ "provider": "local", "externalId": local_id });
+        let mut remote = local.clone();
+        remote["id"] = json!(remote_id);
+        remote["description"] = json!("写清工资薪金累计预扣法，并用一张脱敏工资样例复算到工资单；差异需定位到社保、公积金、专项附加扣除、奖金计税或历史累计数据。");
+        remote["createdAt"] = json!("2026-07-22T01:43:01Z");
+        remote["updatedAt"] = json!("2026-07-22T01:43:01Z");
+        remote["priority"] = json!(1);
+        remote["providerRef"] = json!({
+            "provider": "feishu",
+            "externalId": remote_id,
+            "externalUrl": format!("https://applink.feishu.cn/client/todo/detail?guid={remote_id}")
+        });
+        value["tasks"] = json!([local, remote]);
+        value["recommendations"] = json!([]);
+        value["dailyPlan"]["taskIds"] = json!([local_id, remote_id]);
+        value["dailySummary"]["plannedTaskIds"] = json!([local_id, remote_id]);
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(value).expect("deserialize duplicate snapshot");
+
+        let aliases = apply_snapshot(&mut connection, &snapshot).expect("apply duplicate snapshot");
+
+        let (count, id, priority, provider, external_url, linked_provider): (
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+        ) = connection
+            .query_row(
+                "SELECT COUNT(*), id, priority, provider, external_url, linked_provider FROM tasks
+                     WHERE title = '把薪资个税计算口径搞清楚'",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .expect("load merged task");
+        assert_eq!(count, 1);
+        assert_eq!(id, local_id);
+        assert_eq!(priority, 2);
+        assert_eq!(provider, "local");
+        assert_eq!(linked_provider.as_deref(), Some("feishu"));
+        assert!(external_url.ends_with(remote_id));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT task_ids FROM daily_plans WHERE date = '2026-07-10'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("load remapped plan"),
+            format!("[\"{local_id}\"]"),
+        );
+        assert!(aliases
+            .iter()
+            .any(|alias| { alias.local_id == remote_id && alias.provider_id == local_id }));
+    }
+
+    #[test]
+    fn snapshot_keeps_same_title_tasks_when_duplicate_evidence_is_weak() {
+        let value = snapshot_json();
+        let mut local = value["tasks"][0].clone();
+        local["id"] = json!("task_weekly_local");
+        local["title"] = json!("每周复盘");
+        local["description"] = json!("复盘本周项目交付、风险和下周计划。");
+        local["createdAt"] = json!("2026-07-22T01:00:00Z");
+        local["providerRef"] = json!({ "provider": "local", "externalId": "task_weekly_local" });
+        let mut remote = local.clone();
+        remote["id"] = json!("remote_weekly");
+        remote["description"] = json!("复盘另一条业务线的销售数据。");
+        remote["createdAt"] = json!("2026-07-22T01:20:00Z");
+        remote["providerRef"] = json!({ "provider": "feishu", "externalId": "remote_weekly" });
+        let tasks = vec![
+            serde_json::from_value(local).expect("local task"),
+            serde_json::from_value(remote).expect("remote task"),
+        ];
+
+        assert_eq!(merge_logical_gateway_tasks(&tasks).0.len(), 2);
+    }
+
+    #[test]
     fn snapshot_preserves_tasks_with_pending_local_intents() {
         let mut connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -2943,6 +4624,39 @@ mod tests {
         assert_eq!(created.sync_state, "pending");
         assert_eq!(candidate.title, "刚接受的 AI 候选");
         assert_eq!(candidate.sync_state, "pending");
+    }
+
+    #[test]
+    fn partial_task_snapshot_preserves_the_complete_cached_collection() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+        apply_snapshot(&mut connection, &snapshot).expect("apply complete snapshot");
+        let mut partial_value = snapshot_json();
+        partial_value["revision"] = json!(8);
+        partial_value["workspaceRevision"] = json!(8);
+        partial_value["coverage"]["tasks"] = json!({
+            "status": "partial",
+            "providerErrors": [{
+                "provider": "feishu",
+                "code": "FEISHU_TIMEOUT",
+                "message": "飞书读取超时"
+            }]
+        });
+        partial_value["tasks"] = json!([]);
+        let partial: GatewaySnapshot =
+            serde_json::from_value(partial_value).expect("deserialize partial snapshot");
+
+        apply_snapshot(&mut connection, &partial).expect("apply partial snapshot");
+
+        assert!(load_task(&connection, "task-1")
+            .expect("query cached task")
+            .is_some());
+        let coverage = setting(&connection, "sync.coverage")
+            .expect("read coverage")
+            .expect("coverage setting");
+        assert!(coverage.contains("FEISHU_TIMEOUT"));
     }
 
     #[test]
@@ -3136,6 +4850,49 @@ mod tests {
             assert_eq!(note, "本地刚保存的计划");
             assert_eq!(revision, 3);
             assert_eq!(sync_state, status);
+        }
+    }
+
+    #[test]
+    fn pending_candidate_acceptance_protects_its_local_plan_for_new_and_legacy_payloads() {
+        for payload in [
+            json!({ "candidateIds": ["candidate-1"], "date": "2026-07-10" }),
+            json!({ "candidateIds": ["candidate-1"] }),
+        ] {
+            let mut connection = Connection::open_in_memory().expect("open database");
+            init_database(&connection).expect("initialize database");
+            let snapshot: GatewaySnapshot =
+                serde_json::from_value(snapshot_json()).expect("deserialize snapshot");
+            apply_snapshot(&mut connection, &snapshot).expect("apply initial snapshot");
+            connection
+                .execute(
+                    "UPDATE daily_plans SET task_ids = '[\"task-1\",\"candidate-task-candidate-1\"]',
+                       revision = 2, sync_state = 'pending'
+                     WHERE date = '2026-07-10'",
+                    [],
+                )
+                .expect("save optimistic candidate plan");
+            connection
+                .execute(
+                    "INSERT INTO outbox (event_id, event_type, payload, created_at, base_revision, status)
+                     VALUES ('candidate-plan', 'daily_candidates.accept', ?1,
+                       '2026-07-10T10:01:00Z', 0, 'pending')",
+                    params![payload.to_string()],
+                )
+                .expect("insert candidate acceptance");
+
+            apply_snapshot(&mut connection, &snapshot).expect("apply stale snapshot");
+
+            let (task_ids, revision, sync_state): (String, i64, String) = connection
+                .query_row(
+                    "SELECT task_ids, revision, sync_state FROM daily_plans WHERE date = '2026-07-10'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .expect("load protected candidate plan");
+            assert_eq!(task_ids, "[\"task-1\",\"candidate-task-candidate-1\"]");
+            assert_eq!(revision, 2);
+            assert_eq!(sync_state, "pending");
         }
     }
 
@@ -3346,6 +5103,79 @@ mod tests {
                 )
                 .unwrap(),
             0
+        );
+    }
+
+    #[test]
+    fn candidate_accept_ack_remaps_multiple_tasks_and_follow_up_intents() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute("DELETE FROM tasks", [])
+            .expect("clear tasks");
+        let timestamp = now_iso();
+        connection.execute(
+            "INSERT INTO tasks
+             (id, title, status, priority, completed_pomodoros, provider, revision, updated_at, sync_state)
+             VALUES ('candidate-task-one', '候选一', 'todo', 1, 0, 'local', 1, ?1, 'pending'),
+                    ('candidate-task-two', '候选二', 'todo', 1, 0, 'local', 1, ?1, 'pending')",
+            params![timestamp],
+        ).expect("insert candidate tasks");
+        connection.execute(
+            "INSERT INTO daily_plans (date, task_ids, revision, updated_at, sync_state)
+             VALUES ('2026-07-22', '[\"candidate-task-one\",\"candidate-task-two\"]', 1, ?1, 'pending')",
+            params![timestamp],
+        ).expect("insert candidate plan");
+        connection.execute(
+            "INSERT INTO outbox (event_id, event_type, payload, created_at, status)
+             VALUES ('candidate-accept', 'daily_candidates.accept', '{}', ?1, 'pending'),
+                    ('follow-one', 'task.update', '{\"taskId\":\"candidate-task-one\"}', ?1, 'pending'),
+                    ('follow-two', 'task.complete', '{\"taskId\":\"candidate-task-two\"}', ?1, 'pending')",
+            params![timestamp],
+        ).expect("insert candidate events");
+        let mut first = snapshot_json()["tasks"][0].clone();
+        first["id"] = Value::String("provider-one".into());
+        let mut second = snapshot_json()["tasks"][0].clone();
+        second["id"] = Value::String("provider-two".into());
+        let acknowledgement: EventAcknowledgement = serde_json::from_value(json!({
+            "eventId": "candidate-accept",
+            "status": "applied",
+            "taskAliases": [
+                { "clientTaskId": "candidate-task-one", "task": first },
+                { "clientTaskId": "candidate-task-two", "task": second }
+            ]
+        }))
+        .expect("deserialize candidate acknowledgement");
+
+        let aliases = apply_acknowledgements(&mut connection, &[acknowledgement])
+            .expect("apply candidate aliases");
+
+        assert_eq!(aliases.len(), 2);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT task_ids FROM daily_plans WHERE date = '2026-07-22'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "[\"provider-one\",\"provider-two\"]",
+        );
+        assert_eq!(
+            connection.query_row(
+                "SELECT json_extract(payload, '$.taskId') FROM outbox WHERE event_id = 'follow-one'",
+                [],
+                |row| row.get::<_, String>(0),
+            ).unwrap(),
+            "provider-one",
+        );
+        assert_eq!(
+            connection.query_row(
+                "SELECT json_extract(payload, '$.taskId') FROM outbox WHERE event_id = 'follow-two'",
+                [],
+                |row| row.get::<_, String>(0),
+            ).unwrap(),
+            "provider-two",
         );
     }
 

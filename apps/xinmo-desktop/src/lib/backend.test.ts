@@ -13,6 +13,8 @@ import {
   getSyncConfig,
   getVisionConfig,
   improveTaskDraft,
+  listSyncIssues,
+  listSyncRecovery,
   openCodexThread,
   openExternalUrl,
   endFocusSession,
@@ -89,6 +91,7 @@ describe("browser fallback state", () => {
 
     const updatedDueAt = "2026-07-20T15:59:59.000Z";
     const updated = await updateTask(created.id, {
+      expectedRevision: created.revision,
       title: "Updated offline task",
       description: "Edited in the desktop task dialog",
       priority: 3,
@@ -99,10 +102,15 @@ describe("browser fallback state", () => {
     expect(updated.priority).toBe(3);
     expect(updated.dueAt).toBe(updatedDueAt);
     expect(updated.syncState).toBe("pending");
+    await expect(updateTask(created.id, {
+      expectedRevision: created.revision,
+      title: "Stale overwrite",
+      priority: 1,
+    })).rejects.toThrow("任务已更新");
 
     const plan = await updateDailyPlan([created.id], "Complete the focused task");
     expect(plan.taskIds).toEqual([created.id]);
-    await toggleTask(created.id, true);
+    await toggleTask(created.id, true, updated.revision);
     dashboard = await getDashboardState();
     expect(dashboard.dailySummary.planned).toBe(1);
     expect(dashboard.dailySummary.completed).toBe(1);
@@ -112,6 +120,17 @@ describe("browser fallback state", () => {
     await deleteTask(disposable.id);
     dashboard = await getDashboardState();
     expect(dashboard.tasks.some((task) => task.id === disposable.id)).toBe(false);
+  });
+
+  it("does not advance task workflow state when starting a Pomodoro", async () => {
+    const created = await createTask("Pomodoro workflow separation");
+    const before = (await getDashboardState()).tasks.find((item) => item.id === created.id);
+    expect(before?.workflowState).toBeUndefined();
+
+    await startFocusSession(created.id);
+    const after = (await getDashboardState()).tasks.find((item) => item.id === created.id);
+    expect(after?.workflowState).toBeUndefined();
+    await endFocusSession("cancelled");
   });
 
   it("adds a Today quick capture to the daily plan immediately", async () => {
@@ -201,5 +220,7 @@ describe("browser fallback state", () => {
     const syncedDashboard = await getDashboardState();
     expect(syncedDashboard.sync.pendingEvents).toBe(0);
     expect(syncedDashboard.supervisionSchedule.syncState).toBe("synced");
+    expect(await listSyncIssues()).toEqual([]);
+    expect(await listSyncRecovery()).toEqual([]);
   });
 });

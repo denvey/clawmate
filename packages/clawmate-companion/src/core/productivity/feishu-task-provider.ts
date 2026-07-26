@@ -2,11 +2,16 @@ import crypto from "node:crypto";
 import { ClawMateError } from "../errors";
 import { asRecord, asRecords, runJsonCommand } from "./cli";
 import type { JsonCommandRunner } from "./cli";
-import type { TaskProvider } from "./ports";
+import type { TaskMutationContext, TaskProvider } from "./ports";
 import type { CreateTaskInput, Task, TaskPriority, TaskQuery, TaskStatus, TaskTier, UpdateTaskInput } from "./types";
+import {
+  assertTaskClassificationUpdateAllowed,
+  assertTaskPomodoroUpdateAllowed,
+  assertTaskUpdateAllowed,
+} from "./task-state";
 
 interface XinmoTaskMetadata {
-  schemaVersion: 1 | 2 | 3;
+  schemaVersion: 1 | 2 | 3 | 4;
   status?: TaskStatus;
   priority?: TaskPriority;
   tier?: TaskTier;
@@ -18,12 +23,29 @@ interface XinmoTaskMetadata {
   origin?: Task["origin"];
   estimatedPomodoros?: number;
   completedPomodoros?: number;
+  pomodoroEventIds?: string[];
   tags?: string[];
   codexThreadId?: string;
   workflowState?: Task["workflowState"];
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
   reviewNote?: string;
+  acceptedAt?: string;
+  acceptedBy?: string;
+  acceptanceSource?: Task["acceptanceSource"];
+  acceptanceNote?: string;
+  acceptanceHistory?: Task["acceptanceHistory"];
+  nativeStatusTransition?: {
+    target: "completed" | "open";
+    baseRevision: number;
+    fingerprint: string;
+  };
+}
+
+interface FeishuTaskState {
+  task: Task;
+  metadata: XinmoTaskMetadata;
+  rawCompleted: boolean;
 }
 
 export interface FeishuTaskProviderOptions {
@@ -46,6 +68,23 @@ const FEISHU_TASK_CAPABILITIES = {
   comments: true,
 } as const;
 
+// The Feishu task API exposes separate read/patch/complete/reopen calls and no
+// conditional patch primitive. Serialize the full transition per identity and
+// task so two Gateway requests cannot both validate the same stale revision.
+const FEISHU_TASK_WRITE_QUEUES = new Map<string, Promise<void>>();
+
+async function withFeishuTaskWriteLock<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = FEISHU_TASK_WRITE_QUEUES.get(key) ?? Promise.resolve();
+  const operation = previous.then(work, work);
+  const next = operation.then(() => undefined, () => undefined);
+  FEISHU_TASK_WRITE_QUEUES.set(key, next);
+  try {
+    return await operation;
+  } finally {
+    if (FEISHU_TASK_WRITE_QUEUES.get(key) === next) FEISHU_TASK_WRITE_QUEUES.delete(key);
+  }
+}
+
 function parseTimestamp(value: unknown, fallback = new Date(0).toISOString()): string {
   if (typeof value !== "string" && typeof value !== "number") return fallback;
   const source = String(value).trim();
@@ -63,7 +102,7 @@ function decodeMetadata(value: unknown): XinmoTaskMetadata {
   if (typeof value !== "string" || !value.trim()) return { schemaVersion: 1 };
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64").toString("utf8")) as Partial<XinmoTaskMetadata>;
-    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3
+    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3 || parsed.schemaVersion === 4
       ? parsed as XinmoTaskMetadata
       : { schemaVersion: 1 };
   } catch {
@@ -106,7 +145,11 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
   const listIds = tasklists.map((item) => item.tasklist_guid).filter((id): id is string => typeof id === "string" && Boolean(id));
   const members = asRecords(raw.members);
   const rawStatus = raw.status === "done" ? "completed" : "todo";
-  const status = rawStatus === "completed" ? "completed" : metadata.status === "in_progress" ? "in_progress" : "todo";
+  const status = rawStatus === "completed"
+    ? "completed"
+    : metadata.status === "in_progress" || metadata.status === "cancelled"
+      ? metadata.status
+      : "todo";
   const createdAt = parseTimestamp(raw.created_at);
   const updatedAt = parseTimestamp(raw.updated_at, createdAt);
   const completedAt = status === "completed" ? parseTimestamp(raw.completed_at, updatedAt) : undefined;
@@ -142,12 +185,18 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     origin: metadata.origin ?? { type: "feishu", createdAt },
     estimatedPomodoros: metadata.estimatedPomodoros,
     completedPomodoros: metadata.completedPomodoros ?? 0,
+    pomodoroEventIds: [...(metadata.pomodoroEventIds ?? [])],
     tags: [...(metadata.tags ?? [])],
     codexThreadId: metadata.codexThreadId,
     workflowState: metadata.workflowState,
     acceptanceCriteria: [...(metadata.acceptanceCriteria ?? [])],
     acceptanceEvidence: [...(metadata.acceptanceEvidence ?? [])],
     reviewNote: metadata.reviewNote,
+    acceptedAt: metadata.acceptedAt,
+    acceptedBy: metadata.acceptedBy,
+    acceptanceSource: metadata.acceptanceSource,
+    acceptanceNote: metadata.acceptanceNote,
+    acceptanceHistory: [...(metadata.acceptanceHistory ?? [])],
     providerRef: { provider: "feishu", externalId: id, externalUrl: url },
   };
 }
@@ -160,7 +209,7 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     ? current?.estimatedPomodoros
     : input.estimatedPomodoros ?? undefined;
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     status: "status" in input ? input.status ?? current?.status : current?.status,
     priority: input.priority ?? current?.priority ?? 1,
     tier: input.tier ?? current?.tier ?? (keyResultId ? "frog" : "side"),
@@ -183,6 +232,9 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     completedPomodoros: "completedPomodoros" in input
       ? input.completedPomodoros ?? current?.completedPomodoros ?? 0
       : current?.completedPomodoros ?? 0,
+    pomodoroEventIds: "pomodoroEventIds" in input
+      ? [...(input.pomodoroEventIds ?? current?.pomodoroEventIds ?? [])]
+      : [...(current?.pomodoroEventIds ?? [])],
     tags: input.tags ? [...input.tags] : [...(current?.tags ?? [])],
     codexThreadId: input.codexThreadId === undefined
       ? current?.codexThreadId
@@ -199,6 +251,21 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     reviewNote: input.reviewNote === undefined
       ? current?.reviewNote
       : input.reviewNote ?? undefined,
+    acceptedAt: "acceptedAt" in input && input.acceptedAt !== undefined
+      ? input.acceptedAt ?? undefined
+      : current?.acceptedAt,
+    acceptedBy: "acceptedBy" in input && input.acceptedBy !== undefined
+      ? input.acceptedBy ?? undefined
+      : current?.acceptedBy,
+    acceptanceSource: "acceptanceSource" in input && input.acceptanceSource !== undefined
+      ? input.acceptanceSource ?? undefined
+      : current?.acceptanceSource,
+    acceptanceNote: "acceptanceNote" in input && input.acceptanceNote !== undefined
+      ? input.acceptanceNote ?? undefined
+      : current?.acceptanceNote,
+    acceptanceHistory: "acceptanceHistory" in input && input.acceptanceHistory
+      ? [...input.acceptanceHistory]
+      : [...(current?.acceptanceHistory ?? [])],
   };
 }
 
@@ -315,18 +382,28 @@ export class FeishuTaskProvider implements TaskProvider {
     return query.limit ? tasks.slice(0, query.limit) : tasks;
   }
 
-  async getTask(id: string): Promise<Task | null> {
+  private async readTaskState(id: string): Promise<FeishuTaskState | null> {
     try {
       const payload = await this.run([
         "task", "tasks", "get", "--as", this.identity,
         "--params", JSON.stringify({ task_guid: id, user_id_type: "open_id" }), "--format", "json",
       ], 2);
       const raw = taskRecordFromPayload(payload);
-      return Object.keys(raw).length > 0 ? mapFeishuTask(raw) : null;
+      return Object.keys(raw).length > 0
+        ? {
+            task: mapFeishuTask(raw),
+            metadata: decodeMetadata(raw.extra),
+            rawCompleted: raw.status === "done",
+          }
+        : null;
     } catch (error) {
       if (error instanceof Error && /not found|不存在|404/i.test(error.message)) return null;
       throw error;
     }
+  }
+
+  async getTask(id: string): Promise<Task | null> {
+    return (await this.readTaskState(id))?.task ?? null;
   }
 
   async createTask(input: CreateTaskInput): Promise<Task> {
@@ -356,11 +433,88 @@ export class FeishuTaskProvider implements TaskProvider {
     return created;
   }
 
-  async updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
-    const current = await this.getTask(id);
-    if (!current) throw new ClawMateError(`任务不存在: ${id}`, { code: "XINMO_ENTITY_NOT_FOUND" });
-    assertExpectedRevision(current, input.expectedRevision);
-    const data: Record<string, unknown> = { extra: encodeMetadata(taskMetadata(input, current)) };
+  async updateTask(id: string, input: UpdateTaskInput, context?: TaskMutationContext): Promise<Task> {
+    return withFeishuTaskWriteLock(`${this.command}:${this.identity}:${id}`, () => (
+      this.updateTaskUnlocked(id, input, context)
+    ));
+  }
+
+  private async updateTaskUnlocked(
+    id: string,
+    input: UpdateTaskInput,
+    context?: TaskMutationContext,
+  ): Promise<Task> {
+    const state = await this.readTaskState(id);
+    if (!state) throw new ClawMateError(`任务不存在: ${id}`, { code: "XINMO_ENTITY_NOT_FOUND" });
+    const current = state.task;
+    const desiredMetadata = taskMetadata(input, current);
+    const requestedTarget = input.status === undefined
+      ? undefined
+      : input.status === "completed" ? "completed" as const : "open" as const;
+    const preservedListIds = (current.listIds ?? []).filter((listId) => listId !== current.managedTaskListId);
+    const desiredListIds = input.listId === undefined
+      ? [...(current.listIds ?? [])]
+      : [...new Set([...preservedListIds, ...(input.listId ? [input.listId] : [])])];
+    const desiredNativeShape = {
+      title: input.title === undefined ? current.title : input.title.trim(),
+      description: input.description === undefined ? current.description : input.description ?? undefined,
+      dueAt: input.dueAt === undefined ? current.dueAt : input.dueAt ?? undefined,
+      assigneeIds: input.assigneeIds === undefined ? current.assigneeIds : input.assigneeIds,
+      managedTaskListId: input.listId === undefined ? current.managedTaskListId : input.listId ?? undefined,
+      listIds: desiredListIds,
+    };
+    const nativeShapeMatches = (candidate: Task): boolean => JSON.stringify({
+      title: candidate.title,
+      description: candidate.description,
+      dueAt: candidate.dueAt,
+      assigneeIds: candidate.assigneeIds,
+      managedTaskListId: candidate.managedTaskListId,
+      listIds: candidate.listIds ?? [],
+    }) === JSON.stringify(desiredNativeShape);
+    const desiredFingerprint = crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ metadata: desiredMetadata, native: desiredNativeShape }))
+      .digest("hex");
+    const markerMatches = (candidate: FeishuTaskState): boolean => {
+      const marker = candidate.metadata.nativeStatusTransition;
+      return Boolean(
+        requestedTarget
+        && marker?.target === requestedTarget
+        && marker.fingerprint === desiredFingerprint
+        && nativeShapeMatches(candidate.task)
+        && (
+          input.expectedRevision === undefined
+          || input.expectedRevision === marker.baseRevision
+          || input.expectedRevision === candidate.task.revision
+        ),
+      );
+    };
+    let staged = markerMatches(state);
+    const targetReached = (candidate: FeishuTaskState): boolean => requestedTarget === "completed"
+      ? candidate.rawCompleted
+      : requestedTarget === "open" ? !candidate.rawCompleted : true;
+    if (staged && targetReached(state)) return state.task;
+
+    if (!staged) {
+      assertExpectedRevision(current, input.expectedRevision);
+      assertTaskUpdateAllowed(current, input);
+      assertTaskClassificationUpdateAllowed(current, input, context);
+      assertTaskPomodoroUpdateAllowed(current, input, context);
+    }
+    const needsNativeTransition = requestedTarget !== undefined && !targetReached(state);
+    const metadata: XinmoTaskMetadata = {
+      ...desiredMetadata,
+      ...(needsNativeTransition
+        ? {
+            nativeStatusTransition: {
+              target: requestedTarget,
+              baseRevision: input.expectedRevision ?? current.revision,
+              fingerprint: desiredFingerprint,
+            },
+          }
+        : {}),
+    };
+    const data: Record<string, unknown> = { extra: encodeMetadata(metadata) };
     if (input.title !== undefined) data.summary = input.title.trim();
     if (input.description !== undefined) data.description = input.description ?? "";
     if (input.dueAt !== undefined) data.due = input.dueAt === null ? null : duePayload(input.dueAt);
@@ -368,24 +522,100 @@ export class FeishuTaskProvider implements TaskProvider {
       data.members = input.assigneeIds.map((memberId) => ({ id: memberId, type: "user", role: "assignee" }));
     }
     if (input.listId !== undefined) {
-      const preserved = (current.listIds ?? []).filter((listId) => listId !== current.managedTaskListId);
-      const nextListIds = [...new Set([...preserved, ...(input.listId ? [input.listId] : [])])];
-      data.tasklists = nextListIds.map((tasklist_guid) => ({ tasklist_guid }));
+      data.tasklists = desiredListIds.map((tasklist_guid) => ({ tasklist_guid }));
     }
 
-    await this.run([
-      "task", "tasks", "patch", "--as", this.identity,
-      "--params", JSON.stringify({ task_guid: id, user_id_type: "open_id" }),
-      "--data", JSON.stringify(data), "--format", "json",
-    ]);
-    if (input.status === "completed" && current.status !== "completed") {
-      await this.run(["task", "+complete", "--task-id", id, "--as", this.identity, "--json"]);
-    } else if (input.status && input.status !== "completed" && current.status === "completed") {
-      await this.run(["task", "+reopen", "--task-id", id, "--as", this.identity, "--json"]);
+    if (!staged) {
+      try {
+        await this.run([
+          "task", "tasks", "patch", "--as", this.identity,
+          "--params", JSON.stringify({ task_guid: id, user_id_type: "open_id" }),
+          "--data", JSON.stringify(data), "--format", "json",
+        ]);
+      } catch (error) {
+        try {
+          const recovered = await this.readTaskState(id);
+          if (!recovered || !markerMatches(recovered)) throw error;
+          staged = true;
+          if (targetReached(recovered)) return recovered.task;
+        } catch (recoveryError) {
+          if (recoveryError === error) throw error;
+          throw new ClawMateError("飞书任务写入结果未知；将自动重试并核对状态", {
+            code: "XINMO_FEISHU_PARTIAL_TRANSITION",
+            transient: true,
+            details: {
+              patchError: error instanceof Error ? error.message : String(error),
+              recoveryError: recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+            },
+          });
+        }
+      }
     }
-    const updated = await this.getTask(id);
-    if (!updated) throw new ClawMateError("更新后无法读取飞书任务", { code: "XINMO_FEISHU_INVALID_RESPONSE" });
-    return updated;
+    if (needsNativeTransition || staged) {
+      const command = requestedTarget === "completed" ? "+complete" : "+reopen";
+      try {
+        await this.run(["task", command, "--task-id", id, "--as", this.identity, "--json"]);
+      } catch (error) {
+        try {
+          const recovered = await this.readTaskState(id);
+          if (recovered && targetReached(recovered)) return recovered.task;
+        } catch {
+          // Report the original transition failure as retryable below.
+        }
+        throw new ClawMateError(
+          requestedTarget === "completed"
+            ? "飞书已保存任务变更，但完成动作失败；将自动重试"
+            : "飞书已保存任务变更，但重开动作失败；将自动重试",
+          {
+            code: "XINMO_FEISHU_PARTIAL_TRANSITION",
+            transient: true,
+            details: { transitionError: error instanceof Error ? error.message : String(error) },
+          },
+        );
+      }
+    }
+    let updated: FeishuTaskState | null;
+    try {
+      updated = await this.readTaskState(id);
+    } catch (error) {
+      if (needsNativeTransition || staged) {
+        throw new ClawMateError("飞书原生状态已提交但暂时无法核对；将自动重试", {
+          code: "XINMO_FEISHU_PARTIAL_TRANSITION",
+          transient: true,
+          details: { readError: error instanceof Error ? error.message : String(error) },
+        });
+      }
+      throw error;
+    }
+    if (!updated) {
+      if (needsNativeTransition || staged) {
+        throw new ClawMateError("飞书原生状态已提交但任务暂时不可见；将自动重试", {
+          code: "XINMO_FEISHU_PARTIAL_TRANSITION",
+          transient: true,
+        });
+      }
+      throw new ClawMateError("更新后无法读取飞书任务", { code: "XINMO_FEISHU_INVALID_RESPONSE" });
+    }
+    if ((needsNativeTransition || staged) && !targetReached(updated)) {
+      throw new ClawMateError("飞书原生状态尚未反映目标变更；将自动重试", {
+        code: "XINMO_FEISHU_PARTIAL_TRANSITION",
+        transient: true,
+      });
+    }
+    return updated.task;
+  }
+
+  async recordPomodoro(id: string, eventId: string, _completedAt?: string): Promise<Task> {
+    return withFeishuTaskWriteLock(`${this.command}:${this.identity}:${id}`, async () => {
+      const current = await this.getTask(id);
+      if (!current) throw new ClawMateError(`任务不存在: ${id}`, { code: "XINMO_ENTITY_NOT_FOUND" });
+      if (current.pomodoroEventIds?.includes(eventId)) return current;
+      return this.updateTaskUnlocked(id, {
+        completedPomodoros: current.completedPomodoros + 1,
+        pomodoroEventIds: [...(current.pomodoroEventIds ?? []), eventId],
+        expectedRevision: current.revision,
+      }, { pomodoroAuthority: "event" });
+    });
   }
 
   completeTask(id: string, expectedRevision?: number): Promise<Task> {
@@ -393,7 +623,7 @@ export class FeishuTaskProvider implements TaskProvider {
   }
 
   reopenTask(id: string, expectedRevision?: number): Promise<Task> {
-    return this.updateTask(id, { status: "todo", expectedRevision });
+    return this.updateTask(id, { status: "todo", workflowState: null, expectedRevision });
   }
 
   async deleteTask(id: string, expectedRevision?: number, confirmed = false): Promise<void> {
@@ -402,12 +632,14 @@ export class FeishuTaskProvider implements TaskProvider {
         code: "XINMO_CONFIRMATION_REQUIRED",
       });
     }
-    const current = await this.getTask(id);
-    if (!current) return;
-    assertExpectedRevision(current, expectedRevision);
-    await this.run([
-      "task", "tasks", "delete", "--as", this.identity,
-      "--task-guid", id, "--format", "json", "--yes",
-    ]);
+    await withFeishuTaskWriteLock(`${this.command}:${this.identity}:${id}`, async () => {
+      const current = await this.getTask(id);
+      if (!current) return;
+      assertExpectedRevision(current, expectedRevision);
+      await this.run([
+        "task", "tasks", "delete", "--as", this.identity,
+        "--task-guid", id, "--format", "json", "--yes",
+      ]);
+    });
   }
 }

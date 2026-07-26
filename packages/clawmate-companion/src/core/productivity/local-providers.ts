@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { ClawMateError } from "../errors";
-import type { OkrProvider, TaskProvider, TimeProvider } from "./ports";
+import type { OkrProvider, TaskMutationContext, TaskProvider, TimeProvider } from "./ports";
+import {
+  assertTaskClassificationUpdateAllowed,
+  assertTaskPomodoroUpdateAllowed,
+  assertTaskUpdateAllowed,
+} from "./task-state";
 import { JsonCollectionStore } from "./store";
 import { normalizedClassification } from "./execution-services";
 import type {
@@ -84,12 +89,15 @@ function sortTasks(tasks: Task[]): Task[] {
 function normalizedTask(task: Task): Task {
   return {
     ...task,
+    priority: task.priority ?? 1,
     tier: task.tier ?? (task.keyResultId ? "frog" : "side"),
     completedPomodoros: task.completedPomodoros ?? 0,
+    pomodoroEventIds: [...(task.pomodoroEventIds ?? [])],
     classification: normalizedClassification(task.classification, task.keyResultId ? "classified" : "unclassified"),
     origin: task.origin ?? { type: "migration", createdAt: task.createdAt },
     acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
     acceptanceEvidence: [...(task.acceptanceEvidence ?? [])],
+    acceptanceHistory: [...(task.acceptanceHistory ?? [])],
   };
 }
 
@@ -172,24 +180,33 @@ export class LocalTaskProvider implements TaskProvider {
       acceptanceCriteria: [...(input.acceptanceCriteria ?? [])],
       acceptanceEvidence: [...(input.acceptanceEvidence ?? [])],
       reviewNote: input.reviewNote,
+      acceptedAt: undefined,
+      acceptedBy: undefined,
+      acceptanceSource: undefined,
+      acceptanceNote: undefined,
+      acceptanceHistory: [],
       providerRef: { provider: "local", externalId: "" },
     };
     task.providerRef!.externalId = task.id;
     return this.store.transaction((items) => {
       const existing = items.find((item) => item.id === task.id);
-      return existing
-        ? { items, result: existing }
-        : { items: [...items, task], result: task };
+      if (existing && normalizedTask(existing).title !== task.title) {
+        throw new ClawMateError("相同幂等键已用于不同的任务内容", { code: "XINMO_IDEMPOTENCY_CONFLICT" });
+      }
+      return existing ? { items, result: normalizedTask(existing) } : { items: [...items, task], result: task };
     });
   }
 
-  async updateTask(id: string, input: UpdateTaskInput): Promise<Task> {
+  async updateTask(id: string, input: UpdateTaskInput, context?: TaskMutationContext): Promise<Task> {
     return this.store.transaction((items) => {
       const { entity, index } = requireEntity(items, id, "任务");
       assertRevision(entity, input.expectedRevision);
       const now = this.now().toISOString();
       const status = input.status ?? entity.status;
       const current = normalizedTask(entity);
+      assertTaskUpdateAllowed(current, input);
+      assertTaskClassificationUpdateAllowed(current, input, context);
+      assertTaskPomodoroUpdateAllowed(current, input, context);
       const next: Task = {
         ...current,
         ...input,
@@ -217,6 +234,9 @@ export class LocalTaskProvider implements TaskProvider {
           ? current.estimatedPomodoros
           : input.estimatedPomodoros ?? undefined,
         completedPomodoros: input.completedPomodoros ?? current.completedPomodoros ?? 0,
+        pomodoroEventIds: input.pomodoroEventIds
+          ? [...input.pomodoroEventIds]
+          : [...(current.pomodoroEventIds ?? [])],
         codexThreadId: input.codexThreadId === undefined
           ? current.codexThreadId
           : input.codexThreadId ?? undefined,
@@ -232,14 +252,44 @@ export class LocalTaskProvider implements TaskProvider {
         reviewNote: input.reviewNote === undefined
           ? current.reviewNote
           : input.reviewNote ?? undefined,
+        acceptedAt: input.acceptedAt === undefined ? current.acceptedAt : input.acceptedAt ?? undefined,
+        acceptedBy: input.acceptedBy === undefined ? current.acceptedBy : input.acceptedBy ?? undefined,
+        acceptanceSource: input.acceptanceSource === undefined
+          ? current.acceptanceSource
+          : input.acceptanceSource ?? undefined,
+        acceptanceNote: input.acceptanceNote === undefined
+          ? current.acceptanceNote
+          : input.acceptanceNote ?? undefined,
+        acceptanceHistory: input.acceptanceHistory
+          ? [...input.acceptanceHistory]
+          : [...(current.acceptanceHistory ?? [])],
         assigneeIds: input.assigneeIds ? [...input.assigneeIds] : current.assigneeIds,
         tags: input.tags ? [...input.tags] : current.tags,
         status,
-        completedAt: status === "completed" ? current.completedAt ?? now : undefined,
+        completedAt: status === "completed"
+          ? input.completedAt ?? current.completedAt ?? now
+          : undefined,
         revision: current.revision + 1,
         updatedAt: now,
       };
       delete (next as Task & { expectedRevision?: number }).expectedRevision;
+      items[index] = next;
+      return { items, result: next };
+    });
+  }
+
+  async recordPomodoro(id: string, eventId: string): Promise<Task> {
+    return this.store.transaction((items) => {
+      const { entity, index } = requireEntity(items, id, "任务");
+      const current = normalizedTask(entity);
+      if (current.pomodoroEventIds?.includes(eventId)) return { items, result: current };
+      const next: Task = {
+        ...current,
+        completedPomodoros: current.completedPomodoros + 1,
+        pomodoroEventIds: [...(current.pomodoroEventIds ?? []), eventId],
+        revision: current.revision + 1,
+        updatedAt: this.now().toISOString(),
+      };
       items[index] = next;
       return { items, result: next };
     });
@@ -250,7 +300,7 @@ export class LocalTaskProvider implements TaskProvider {
   }
 
   reopenTask(id: string, expectedRevision?: number): Promise<Task> {
-    return this.updateTask(id, { status: "todo", expectedRevision });
+    return this.updateTask(id, { status: "todo", workflowState: null, expectedRevision });
   }
 
   async deleteTask(id: string, expectedRevision?: number): Promise<void> {

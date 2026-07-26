@@ -2,11 +2,12 @@ import { ClawMateError } from "../errors";
 import { localDateKey } from "./daily-plan";
 import type { ObserverAction } from "./protocol";
 import type { ProductivityRuntime } from "./runtime";
-import type { Project } from "./types";
+import type { Project, Task } from "./types";
 
 export interface ObserverExecutionActionResult {
   clientProjectId?: string;
   project?: Project;
+  taskAliases?: Array<{ clientTaskId: string; task: Task }>;
 }
 
 async function validatedContext(runtime: ProductivityRuntime, input: {
@@ -86,7 +87,7 @@ export async function applyObserverExecutionAction(
         classifiedAt: new Date().toISOString(),
       },
       expectedRevision: action.expectedRevision,
-    });
+    }, { classificationAuthority: "human" });
     await runtime.classificationQueue.completeForTask(action.taskId);
     return {};
   }
@@ -98,52 +99,99 @@ export async function applyObserverExecutionAction(
     return {};
   }
   if (action.type === "daily_candidates.accept") {
-    const date = localDateKey();
-    const pending = await runtime.dailyCandidates.list(date, "pending");
-    const selected = action.candidateIds.map((id) => pending.find((candidate) => candidate.id === id));
-    if (selected.some((candidate) => !candidate)) throw new ClawMateError("候选已更新，请刷新后重试", { code: "XINMO_CANDIDATE_STALE" });
+    const date = action.date ?? localDateKey();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new ClawMateError("候选计划日期无效", { code: "XINMO_OBSERVER_INVALID_DATE" });
+    }
+    const candidates = await runtime.dailyCandidates.list(date);
+    const selected = action.candidateIds.map((id) => candidates.find((candidate) => candidate.id === id));
+    if (selected.some((candidate) => !candidate || candidate.status === "dismissed")) {
+      throw new ClawMateError("候选已更新，请刷新后重试", { code: "XINMO_CANDIDATE_STALE" });
+    }
+    const concrete = selected.filter((candidate): candidate is NonNullable<typeof candidate> => Boolean(candidate));
     const plan = await runtime.dailyPlans.getPlan(date);
-    if (action.expectedPlanRevision !== undefined && action.expectedPlanRevision !== (plan?.revision ?? 0)) {
+    const planRevision = plan?.revision ?? 0;
+    const expectedRevision = action.expectedPlanRevision;
+    const exactRevision = expectedRevision === undefined || expectedRevision === planRevision;
+    const recoverablePlanWrite = expectedRevision !== undefined && planRevision === expectedRevision + 1;
+    const taskAliases: Array<{ clientTaskId: string; task: Task }> = [];
+    const boundTaskIds = concrete.map((candidate) => candidate.taskId).filter((id): id is string => Boolean(id));
+
+    if (concrete.every((candidate) => candidate.status === "accepted")) {
+      for (const candidate of concrete.filter((item) => item.kind === "new_action")) {
+        const task = candidate.taskId ? await runtime.tasks.getTask(candidate.taskId) : null;
+        if (!task) throw new ClawMateError("候选物化任务不存在", { code: "XINMO_CANDIDATE_STALE" });
+        taskAliases.push({ clientTaskId: `candidate-task-${candidate.id}`, task });
+      }
+      return { taskAliases };
+    }
+
+    if (recoverablePlanWrite && boundTaskIds.length === concrete.length && boundTaskIds.every((id) => plan?.taskIds.includes(id))) {
+      for (const candidate of concrete.filter((item) => item.kind === "new_action")) {
+        const task = candidate.taskId ? await runtime.tasks.getTask(candidate.taskId) : null;
+        if (!task) throw new ClawMateError("候选物化任务不存在", { code: "XINMO_CANDIDATE_STALE" });
+        taskAliases.push({ clientTaskId: `candidate-task-${candidate.id}`, task });
+      }
+      await runtime.dailyCandidates.setStatus(
+        concrete.filter((candidate) => candidate.status === "pending").map((candidate) => candidate.id),
+        "accepted",
+      );
+      return { taskAliases };
+    }
+
+    if (!exactRevision) {
       throw new ClawMateError("今日计划已更新，请刷新后重试", { code: "XINMO_REVISION_CONFLICT" });
     }
     const taskIds: string[] = [];
-    for (const candidate of selected) {
-      if (!candidate) continue;
+    const materialized = new Map<string, string>();
+    for (const candidate of concrete) {
       if (candidate.kind === "existing_task") {
         const task = candidate.taskId ? await runtime.tasks.getTask(candidate.taskId) : null;
         if (!task || task.status === "completed" || task.status === "cancelled") throw new ClawMateError("候选任务已不可用", { code: "XINMO_CANDIDATE_STALE" });
         taskIds.push(task.id);
         continue;
       }
-      const context = await validatedContext(runtime, candidate);
-      const task = await runtime.tasks.createTask({
-        title: candidate.proposedTitle!,
-        idempotencyKey: `candidate:${candidate.id}`,
-        objectiveId: context.objectiveId,
-        keyResultId: context.keyResultId,
-        projectId: context.projectId,
-        listId: context.listId,
-        estimatedPomodoros: candidate.estimatedPomodoros,
-        origin: { type: "agent", agentId: candidate.generatedByAgentId, channel: "daily_candidate" },
-        classification: {
-          status: context.keyResultId ? "classified" : "needs_confirmation",
-          confidence: context.keyResultId ? 1 : undefined,
-          reason: candidate.reason,
-          locked: false,
-          classifiedByAgentId: candidate.generatedByAgentId,
-          classifiedAt: new Date().toISOString(),
-        },
-      });
+      let task = candidate.taskId ? await runtime.tasks.getTask(candidate.taskId) : null;
+      if (candidate.taskId && !task) {
+        throw new ClawMateError("候选物化任务不存在", { code: "XINMO_CANDIDATE_STALE" });
+      }
+      if (!task) {
+        const context = await validatedContext(runtime, candidate);
+        task = await runtime.tasks.createTask({
+          title: candidate.proposedTitle!,
+          idempotencyKey: `candidate:${candidate.id}`,
+          objectiveId: context.objectiveId,
+          keyResultId: context.keyResultId,
+          projectId: context.projectId,
+          listId: context.listId,
+          estimatedPomodoros: candidate.estimatedPomodoros,
+          origin: { type: "agent", agentId: candidate.generatedByAgentId, channel: "daily_candidate" },
+          classification: {
+            status: context.keyResultId ? "classified" : "needs_confirmation",
+            confidence: context.keyResultId ? 1 : undefined,
+            reason: candidate.reason,
+            locked: false,
+            classifiedByAgentId: candidate.generatedByAgentId,
+            classifiedAt: new Date().toISOString(),
+          },
+        });
+      }
       taskIds.push(task.id);
+      materialized.set(candidate.id, task.id);
+      taskAliases.push({ clientTaskId: `candidate-task-${candidate.id}`, task });
     }
+    await runtime.dailyCandidates.bindTaskIds(materialized);
     await runtime.dailyPlans.setPlan({
       date,
       taskIds: [...new Set([...(plan?.taskIds ?? []), ...taskIds])],
       note: plan?.note,
       expectedRevision: plan?.revision ?? 0,
     });
-    await runtime.dailyCandidates.setStatus(action.candidateIds, "accepted");
-    return {};
+    await runtime.dailyCandidates.setStatus(
+      concrete.filter((candidate) => candidate.status === "pending").map((candidate) => candidate.id),
+      "accepted",
+    );
+    return { taskAliases };
   }
   return null;
 }

@@ -11,6 +11,7 @@ import { PolicyOkrProvider, PolicyTaskProvider } from "./policy-providers";
 import { LocalClassificationQueue, LocalDailyCandidateService, LocalProjectService } from "./execution-services";
 import type { OkrProvider, TaskProvider, TimeProvider } from "./ports";
 import { SupervisionScheduleService } from "./supervision-schedule";
+import { JsonTaskLinkRepository } from "./task-links";
 import { TogglTimeProvider } from "./toggl-time-provider";
 
 export interface ProductivityRuntime {
@@ -106,6 +107,7 @@ export function createProductivityRuntime(options: CreateProductivityRuntimeOpti
       localTasks,
       new FeishuTaskProvider({ ...remoteTaskOptions, scope: "assigned" }),
       new FeishuTaskProvider({ ...remoteTaskOptions, scope: "related" }),
+      new JsonTaskLinkRepository(localOptions),
     ),
     localOkr,
     localTasks,

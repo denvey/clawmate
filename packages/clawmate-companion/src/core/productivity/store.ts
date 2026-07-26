@@ -44,10 +44,47 @@ function isNodeError(error: unknown, code: string): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === code);
 }
 
+// Codex MCP, Observer sync, and ordinary tools may construct separate stores
+// for the same workspace file. Serialize by file path to prevent lost updates
+// between those instances.
+const FILE_WRITE_QUEUES = new Map<string, Promise<void>>();
+const FILE_LOCK_STALE_MS = 120_000;
+const FILE_LOCK_TIMEOUT_MS = 30_000;
+
+async function acquireFileLock(filePath: string): Promise<() => Promise<void>> {
+  const lockPath = `${filePath}.lock`;
+  const startedAt = Date.now();
+  let delayMs = 8;
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  for (;;) {
+    try {
+      const handle = await fs.open(lockPath, "wx", 0o600);
+      await handle.writeFile(`${process.pid}:${Date.now()}\n`, "utf8");
+      return async () => {
+        await handle.close().catch(() => undefined);
+        await fs.rm(lockPath, { force: true }).catch(() => undefined);
+      };
+    } catch (error) {
+      if (!isNodeError(error, "EEXIST")) throw error;
+      const stat = await fs.stat(lockPath).catch(() => undefined);
+      if (stat && Date.now() - stat.mtimeMs > FILE_LOCK_STALE_MS) {
+        await fs.rm(lockPath, { force: true }).catch(() => undefined);
+        continue;
+      }
+      if (Date.now() - startedAt >= FILE_LOCK_TIMEOUT_MS) {
+        throw new ClawMateError(`等待心魔数据文件锁超时: ${filePath}`, {
+          code: "XINMO_STORE_LOCK_TIMEOUT",
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs * 2, 100);
+    }
+  }
+}
+
 export class JsonCollectionStore<T> {
   readonly filePath: string;
   private readonly legacyFilePath?: string;
-  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(options: JsonCollectionStoreOptions) {
     const workspaceScoped = Boolean(options.workspaceId);
@@ -65,27 +102,29 @@ export class JsonCollectionStore<T> {
   }
 
   async transaction<R>(mutator: (items: T[]) => { items: T[]; result: R } | Promise<{ items: T[]; result: R }>): Promise<R> {
-    let resolveResult!: (value: R | PromiseLike<R>) => void;
-    let rejectResult!: (reason?: unknown) => void;
-    const resultPromise = new Promise<R>((resolve, reject) => {
-      resolveResult = resolve;
-      rejectResult = reject;
-    });
-
-    const run = async () => {
+    const run = async (): Promise<R> => {
+      let releaseLock: (() => Promise<void>) | undefined;
       try {
+        releaseLock = await acquireFileLock(this.filePath);
         const current = await this.readCollection();
         const next = await mutator([...current.items]);
         await this.writeCollection(next.items);
-        resolveResult(next.result);
-      } catch (error) {
-        rejectResult(error);
+        return next.result;
+      } finally {
+        await releaseLock?.();
       }
     };
 
-    this.writeQueue = this.writeQueue.then(run, run);
-    await this.writeQueue;
-    return resultPromise;
+    const queueKey = path.resolve(this.filePath);
+    const previous = FILE_WRITE_QUEUES.get(queueKey) ?? Promise.resolve();
+    const operation = previous.then(run, run);
+    const next = operation.then(() => undefined, () => undefined);
+    FILE_WRITE_QUEUES.set(queueKey, next);
+    try {
+      return await operation;
+    } finally {
+      if (FILE_WRITE_QUEUES.get(queueKey) === next) FILE_WRITE_QUEUES.delete(queueKey);
+    }
   }
 
   private async readCollection(): Promise<StoredCollection<T>> {

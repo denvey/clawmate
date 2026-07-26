@@ -244,6 +244,33 @@ export class LocalDailyCandidateService {
       return { items: next, result: updated };
     });
   }
+
+  async bindTaskIds(bindings: ReadonlyMap<string, string>): Promise<DailyCandidate[]> {
+    if (bindings.size === 0) return [];
+    return this.candidates.transaction((items) => {
+      const updated: DailyCandidate[] = [];
+      const next = items.map((candidate) => {
+        const taskId = bindings.get(candidate.id);
+        if (!taskId) return candidate;
+        if (candidate.kind !== "new_action") {
+          throw new ClawMateError("只有新行动候选可以绑定物化任务", { code: "XINMO_CANDIDATE_STALE" });
+        }
+        if (candidate.taskId && candidate.taskId !== taskId) {
+          throw new ClawMateError("候选已绑定到其他任务", { code: "XINMO_CANDIDATE_STALE" });
+        }
+        if (candidate.taskId === taskId) return candidate;
+        const value = {
+          ...candidate,
+          taskId,
+          revision: candidate.revision + 1,
+          updatedAt: this.now().toISOString(),
+        };
+        updated.push(value);
+        return value;
+      });
+      return { items: next, result: updated };
+    });
+  }
 }
 
 export function normalizedClassification(input: Partial<TaskClassification> | undefined, fallbackStatus: TaskClassification["status"]): TaskClassification {

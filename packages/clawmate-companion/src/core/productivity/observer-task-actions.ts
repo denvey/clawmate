@@ -1,6 +1,7 @@
 import type { TaskProvider } from "./ports";
 import type { ObserverAction } from "./protocol";
 import type { Task, UpdateTaskInput } from "./types";
+import { recordTaskAcceptance } from "./task-acceptance";
 
 export interface ObserverTaskActionResult {
   clientTaskId?: string;
@@ -54,6 +55,7 @@ function taskMatchesUpdate(
 export async function applyObserverTaskAction(
   provider: TaskProvider,
   action: ObserverAction,
+  context?: { actor?: string; eventId?: string; acceptedAt?: string },
 ): Promise<ObserverTaskActionResult | null> {
   switch (action.type) {
     case "task.create": {
@@ -93,14 +95,16 @@ export async function applyObserverTaskAction(
         keyResultId: action.keyResultId,
         projectId: action.projectId,
         estimatedPomodoros: action.estimatedPomodoros,
-        expectedRevision: action.expectedRevision,
+        expectedRevision: action.expectedRevision ?? current?.revision,
       };
-      return { task: await provider.updateTask(action.taskId, input) };
+      return {
+        task: await provider.updateTask(action.taskId, input, { classificationAuthority: "human" }),
+      };
     }
     case "task.complete": {
       const current = await provider.getTask(action.taskId);
       if (current?.status === "completed") return { task: current };
-      return { task: await provider.completeTask(action.taskId, action.expectedRevision) };
+      return { task: await provider.completeTask(action.taskId, action.expectedRevision ?? current?.revision) };
     }
     case "task.reopen": {
       const current = await provider.getTask(action.taskId);
@@ -111,14 +115,34 @@ export async function applyObserverTaskAction(
             status: "in_progress",
             workflowState: "changes_requested",
             reviewNote: "任务已从心魔重新打开，需要在原 Codex 主任务中回归检查",
-            expectedRevision: action.expectedRevision,
+            expectedRevision: action.expectedRevision ?? current.revision,
           }),
         };
       }
-      return { task: await provider.reopenTask(action.taskId, action.expectedRevision) };
+      return { task: await provider.reopenTask(action.taskId, action.expectedRevision ?? current?.revision) };
+    }
+    case "task.accept":
+    case "task.record_manual_acceptance": {
+      const manual = action.type === "task.record_manual_acceptance";
+      return {
+        task: await recordTaskAcceptance(provider, action.taskId, {
+          source: manual ? "manual" : "workflow",
+          confirmed: action.confirmed,
+          acceptedBy: context?.actor ?? "observer:unknown",
+          note: action.acceptanceNote,
+          acceptedAt: context?.acceptedAt,
+          expectedRevision: action.expectedRevision,
+          auditId: context?.eventId ? `observer:${context.eventId}` : undefined,
+        }),
+      };
+    }
+    case "task.record_pomodoro": {
+      const eventId = context?.eventId;
+      if (!eventId) throw new Error("番茄完成事件缺少幂等 eventId");
+      return { task: await provider.recordPomodoro(action.taskId, eventId, action.completedAt) };
     }
     case "task.delete": {
-      await provider.deleteTask(action.taskId, action.expectedRevision, action.confirmed);
+      await provider.deleteTask(action.taskId, action.expectedRevision, action.confirmed, action.scope);
       return {};
     }
     default:

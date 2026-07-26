@@ -45,6 +45,16 @@ export type TaskWorkflowState =
   | "awaiting_acceptance"
   | "changes_requested"
   | "accepted";
+export type TaskAcceptanceSource = "workflow" | "manual";
+
+export interface TaskAcceptanceAudit {
+  id: string;
+  acceptedAt: IsoDateTime;
+  acceptedBy: string;
+  source: TaskAcceptanceSource;
+  previousWorkflowState: TaskWorkflowState | "legacy";
+  note?: string;
+}
 /**
  * 任务分层（借鉴心魔任务体系的「三青蛙」结构）：
  * - `frog` 青蛙：与 OKR/KR 关联的当日主线要务，每天最多 3 只，越早完成越好；
@@ -138,6 +148,8 @@ export interface Task extends VersionedEntity {
   origin: TaskOrigin;
   estimatedPomodoros?: number;
   completedPomodoros: number;
+  /** Internal provider ledger used to make additive Pomodoro events idempotent. */
+  pomodoroEventIds?: string[];
   tags: string[];
   /** Codex 主任务的技术 thread ID；侧边聊天和子 Agent 不得覆盖。 */
   codexThreadId?: string;
@@ -149,7 +161,18 @@ export interface Task extends VersionedEntity {
   acceptanceEvidence?: string[];
   /** 人工验收不通过时留给同一 Codex 主任务的反馈。 */
   reviewNote?: string;
+  /** 最近一次人工验收的结构化结果。 */
+  acceptedAt?: IsoDateTime;
+  acceptedBy?: string;
+  acceptanceSource?: TaskAcceptanceSource;
+  acceptanceNote?: string;
+  /** 持久化验收审计记录；重复验收不会追加事件。 */
+  acceptanceHistory?: TaskAcceptanceAudit[];
+  /** Durable logical counterparts collapsed into this canonical task view. */
+  linkedProviderRefs?: ProviderRef[];
 }
+
+export type TaskDeleteScope = "local" | "feishu" | "all";
 
 export type DailyCandidateKind = "existing_task" | "new_action";
 export type DailyCandidateStatus = "pending" | "accepted" | "dismissed" | "expired";
@@ -349,12 +372,19 @@ export interface UpdateTaskInput extends Partial<Omit<
   classification?: Partial<TaskClassification>;
   estimatedPomodoros?: number | null;
   status?: TaskStatus;
+  completedAt?: IsoDateTime | null;
   completedPomodoros?: number;
+  pomodoroEventIds?: string[];
   codexThreadId?: string | null;
   workflowState?: TaskWorkflowState | null;
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
   reviewNote?: string | null;
+  acceptedAt?: IsoDateTime | null;
+  acceptedBy?: string | null;
+  acceptanceSource?: TaskAcceptanceSource | null;
+  acceptanceNote?: string | null;
+  acceptanceHistory?: TaskAcceptanceAudit[];
   expectedRevision?: number;
 }
 

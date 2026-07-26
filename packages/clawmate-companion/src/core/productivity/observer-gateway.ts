@@ -5,6 +5,7 @@ import type {
   ObserverAnalyzeScreenshotRequest,
   ObserverCompanionTestRequest,
   ObserverCompanionTestResult,
+  ObserverHandshakeRequest,
   ObserverImproveTaskDraftRequest,
   ObserverPushActionsRequest,
   ObserverScreenshotAnalysis,
@@ -15,6 +16,7 @@ import type {
 import type { ObserverSyncService } from "./observer-sync";
 
 export const XINMO_OBSERVER_GATEWAY_METHODS = {
+  handshake: "xinmo.observer.handshake",
   snapshot: "xinmo.observer.snapshot",
   pushActions: "xinmo.observer.pushActions",
   uploadActivity: "xinmo.observer.uploadActivity",
@@ -116,6 +118,18 @@ async function readJson(req: IncomingMessage, maxBytes = 2 * 1024 * 1024): Promi
 
 export function registerObserverGateway(options: RegisterObserverGatewayOptions): void {
   const { api, getService, analyzeScreenshot, improveTaskDraft, testCompanionChat } = options;
+  api.registerGatewayMethod?.(
+    XINMO_OBSERVER_GATEWAY_METHODS.handshake,
+    ({ params, respond }) => {
+      try {
+        const request = params as unknown as ObserverHandshakeRequest;
+        respond(true, serviceFor(getService, params).handshake(request.device));
+      } catch (error) {
+        respond(false, undefined, gatewayError(error));
+      }
+    },
+    { scope: "operator.read" },
+  );
   api.registerGatewayMethod?.(
     XINMO_OBSERVER_GATEWAY_METHODS.snapshot,
     async ({ params, respond }) => {

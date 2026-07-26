@@ -392,6 +392,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .classification-note.status-needs_confirmation, .classification-note.status-failed { color: var(--warning); }
 .codex-workflow-card { display: grid; gap: 10px; padding: 12px; border: 1px solid color-mix(in oklch, var(--blue) 18%, var(--line)); border-radius: var(--r-md); background: color-mix(in oklch, var(--blue) 5%, var(--surface)); }
 .codex-workflow-card.state-awaiting_acceptance { border-color: color-mix(in oklch, var(--warning) 35%, var(--line)); background: color-mix(in oklch, var(--warning) 6%, var(--surface)); }
+.manual-acceptance { display: grid; gap: 10px; padding: 12px; border: 1px solid color-mix(in oklch, var(--success) 35%, var(--line)); border-radius: 12px; background: color-mix(in oklch, var(--success) 6%, var(--surface)); }
+.accept-task { justify-self: end; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--success); color: white; font: inherit; font-weight: 700; cursor: pointer; }
+.accept-task:disabled { opacity: .55; cursor: default; }
 .codex-workflow-card.state-changes_requested { border-color: color-mix(in oklch, var(--danger) 28%, var(--line)); }
 .codex-workflow-card > header { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 13px; }
 .codex-workflow-card > div { display: grid; gap: 5px; }
@@ -534,12 +537,13 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .legacy-actions .text-button { min-height: 38px; white-space: nowrap; }
 
 /* ===== Capture toast (separate transparent window) ===== */
-.capture-toast { position: relative; width: 100vw; height: 100vh; display: grid; grid-template-columns: 38px minmax(0, 1fr) 40px; align-items: center; gap: 10px; padding: 12px 12px 15px; overflow: hidden; border: 1px solid color-mix(in oklch, var(--ink) 16%, transparent); border-radius: var(--r-md); background: color-mix(in oklch, var(--surface) 92%, transparent); box-shadow: var(--shadow-pop); backdrop-filter: blur(24px) saturate(1.4); }
-.capture-toast__icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
-.capture-toast__body { min-width: 0; display: grid; gap: 3px; }
-.capture-toast__body strong { font-size: 13px; }
-.capture-toast__body span { overflow: hidden; color: var(--muted); font-size: var(--fs-footnote); text-overflow: ellipsis; white-space: nowrap; }
-.capture-toast__progress { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; transform-origin: left; background: var(--accent); transition: transform 900ms linear; }
+.capture-toast { position: relative; width: 100vw; height: 100vh; display: grid; grid-template-columns: 28px minmax(0, 1fr) 30px; align-items: center; gap: 8px; padding: 8px 8px 10px; overflow: hidden; border: 1px solid color-mix(in oklch, var(--ink) 16%, transparent); border-radius: 10px; background: color-mix(in oklch, var(--surface) 92%, transparent); box-shadow: var(--shadow-pop); backdrop-filter: blur(20px) saturate(1.3); }
+.capture-toast__icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.capture-toast__body { min-width: 0; display: grid; gap: 1px; }
+.capture-toast__body strong { font-size: 12px; line-height: 1.2; }
+.capture-toast__body span { overflow: hidden; color: var(--muted); font-size: 10px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.capture-toast .icon-button { width: 30px; height: 30px; border-radius: 8px; }
+.capture-toast__progress { position: absolute; right: 0; bottom: 0; left: 0; height: 2px; transform-origin: left; background: var(--accent); transition: transform 900ms linear; }
 
 /* ===== Companion card (心魔角色卡) ===== */
 .companion-card {

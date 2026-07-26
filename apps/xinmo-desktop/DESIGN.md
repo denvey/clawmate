@@ -24,7 +24,9 @@
 - SQLite caches projects, classification metadata/jobs, daily candidates, and the selected data-source policy. It remains an optimistic offline cache; OpenClaw Providers and the workspace policy remain authoritative.
 - Settings offers `local`, `Feishu replace`, and `merge` independently for OKRs and tasks. Replace hides but never deletes local data; merge displays both and lets Feishu win duplicate IDs. The Feishu task scope is explicitly selectable between assigned and related tasks.
 - Goals can create and delete local Objectives/KRs through ordered Observer actions. Deletion is guarded when a project or task still references the path; Feishu goals remain read-only to avoid bypassing their high-risk confirmation boundary.
-- Observer v2 sends the configured workspace ID and accepts authoritative workspace/project/candidate snapshots. Desktop cannot choose an arbitrary workspace.
+- Observer v3 performs a capability handshake before reading the outbox. Protocol mismatch never consumes attempts. Device timezone selects daily data; collection coverage prevents partial Provider reads from deleting cached entities; entity revisions reject rollback. Applied acknowledgements are processed independently from the optional post-action snapshot.
+- Sync conflicts are resolved per event. Every retry, server adoption, and historical migration first archives the original payload and error in `sync_recovery`; the UI never reduces multiple local intents to one destructive “adopt server” action. Pre-v3 SQLite/WAL/SHM files are backed up before the one-time recovery migration.
+- A merged Local/Feishu task carries a persisted provider link. Completion and reopen synchronize both copies. Deletion presents explicit Local-only, Feishu-only, and both-provider scopes; missing scope is rejected by the Gateway.
 - The tray title shows `MM:SS` only while a Pomodoro is running.
 - A focus session is the user-facing unit. Starting it atomically starts a Pomodoro and a compatible `time.start` segment; pausing stops the segment and resuming opens another one.
 - Focus sessions are persisted in SQLite and aggregate multiple time-entry segments without changing the Gateway `time.start/time.stop` event contract.
@@ -79,6 +81,10 @@ Protected assets are Gateway credentials, task/activity data, and temporary scre
 The OpenClaw Gateway is the trusted service boundary. Possession of the Gateway bearer credential still grants broad operator authority in OpenClaw; Xinmo narrows its own HTTP route but cannot reduce the authority of a leaked Gateway secret. Native crash recovery can only delete stale images at the next launch, so a hard process or machine failure leaves a short accepted local-disk exposure window.
 
 ## Change History
+
+### 2026-07-22 - Observer v3, per-event recovery, and durable task links
+
+Added the v3 handshake, device timezone, partial-snapshot coverage guards, entity revision rollback protection, and ACK/snapshot separation. Replaced bulk conflict abandonment with per-event retry/adopt/archive controls and a visible recovery ledger. Persisted logical Local/Feishu links, synchronized completion/reopen across both Providers, and required a chosen deletion scope.
 
 ### 2026-07-19 - Review hardening for destructive writes and companion tests
 
@@ -170,7 +176,7 @@ Changed paused-focus recovery so an incompatible standalone timer is saved atomi
 
 ### 2026-07-13 - Personal goal execution management v3
 
-Added the Objective → KR → optional Project → Task hierarchy, workspace-aware Observer v2 sync, project and candidate SQLite caches, persistent classification status, AI candidate multi-select, quick capture without implicit daily-plan changes, and manual path locking. Objective/KR remain read-only and Agent-private data remains outside the shared execution workspace.
+Added the Objective → KR → optional Project → Task hierarchy, the original workspace-aware Observer v2 synchronization layer, project and candidate SQLite caches, persistent classification status, AI candidate multi-select, quick capture without implicit daily-plan changes, and manual path locking. This historical entry describes the 2026-07-13 release; current synchronization is Observer v3. Objective/KR remain read-only and Agent-private data remains outside the shared execution workspace.
 
 ### 2026-07-13 - Focus-safe provider task ID remapping
 

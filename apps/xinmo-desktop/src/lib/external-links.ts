@@ -21,5 +21,6 @@ export function hasDirectOkrExternalTarget(url?: string): boolean {
 }
 
 export function taskExternalTarget(task: DesktopTask): string | undefined {
-  return task.provider === "feishu" ? task.externalUrl ?? FEISHU_TASK_HOME_URL : undefined;
+  if (task.externalUrl) return task.externalUrl;
+  return task.provider === "feishu" ? FEISHU_TASK_HOME_URL : undefined;
 }

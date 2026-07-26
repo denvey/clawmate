@@ -44,7 +44,7 @@ npx @clawmate/clawmate codex-skill
 
 Codex can invoke it automatically when the request mentions Xinmo. In Codex App, enabled skills appear automatically after typing `/`; choose **心魔任务工作流** from that list. In CLI/IDE, use the built-in `/skills` picker or `$xinmo-workflow`. No separate custom slash command is required. The older `/prompts:*` custom-command mechanism is deprecated and is not used here.
 
-A task stores one optional `codexThreadId` plus `workflowState`, human-authored `acceptanceCriteria`, AI-authored `acceptanceEvidence`, and an optional `reviewNote`. The enforced state path is:
+A task stores one optional `codexThreadId` plus `workflowState`, human-authored `acceptanceCriteria`, AI-authored `acceptanceEvidence`, and structured acceptance metadata (`acceptedAt`, actor, source, note, and append-only history). The enforced normal state path is:
 
 ```text
 bind_codex → defining → set_ready → ready
@@ -58,7 +58,11 @@ bind_codex → defining → set_ready → ready
               └──────── start_execution ────────┘
 ```
 
-The acceptance item is state on the original task, not a second business task. AI cannot call the normal completion action for a bound task, and `accept` requires explicit human confirmation. Rebinding a different thread also requires confirmation, preventing a side chat or subagent from replacing the main task. No pinning, Sidecar, Executor, or worktree is involved in this loop.
+The acceptance item is state on the original task, not a second business task. AI cannot call the normal completion action for a bound task, and `accept` requires explicit human confirmation. `record_manual_acceptance(confirmed=true)` is the separate audited escape hatch for real out-of-flow or historical human acceptance from active or legacy states; it moves the original task directly to `accepted + completed` without fabricating execution stages or evidence, rejects cancelled tasks, and is idempotent once accepted. Rebinding a different thread also requires confirmation, preventing a side chat or subagent from replacing the main task. No pinning, Sidecar, Executor, or worktree is involved in this loop.
+
+Acceptance and Desktop edits carry the revision of the state the person actually reviewed. A newer revision must be fetched and reviewed again; the client never substitutes the latest revision for a stale confirmation or form.
+
+Pomodoro and time-entry actions are attention records. They may increment `completedPomodoros`, but never change the Codex `workflowState`.
 
 Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
 
@@ -74,7 +78,11 @@ The plugin registers five Gateway methods:
 
 Desktop reaches only those methods through `POST /api/v1/xinmo/rpc`. The route uses OpenClaw Gateway authentication and dispatches through the normal Gateway method scope checks. The plugin manifest declares `contracts.gatewayMethodDispatch: ["authenticated-request"]` for this narrow authenticated route.
 
-Observer v2 actions are sent in creation order. Every event carries a stable `eventId`, configured `workspaceId`, and a base snapshot revision. The plugin stores bounded processed-event records, maps temporary Desktop project/task IDs to Provider IDs within offline batches, and returns a fresh authoritative snapshot. v1 devices remain accepted during migration.
+Observer v3 actions are sent in creation order after a mandatory capability handshake. Only protocol v3 is accepted; an incompatible device is rejected before the Gateway claims an event. Every event carries a stable `eventId`, configured `workspaceId`, and a base snapshot revision, while entity-bearing actions use their own resource revision. The plugin serializes batches per workspace, stores bounded processed-event records, maps temporary Desktop project/task IDs and causal provider revisions within offline batches, and finalizes the acknowledgement before generating a best-effort authoritative snapshot. Consequently, response loss or snapshot failure cannot replay an already committed side effect.
+
+The requesting device supplies an IANA timezone for daily boundaries. Snapshot fingerprints sort entity collections and exclude device-private state, keeping workspace revision stable across array ordering and alternating devices. Each collection reports `complete`, `partial`, or `unavailable` coverage with Provider errors; Desktop only performs authoritative cache deletion for complete collections and applies per-entity revision guards against rollback.
+
+Merge mode persists each conservative, unambiguous Local/Feishu duplicate match in workspace-scoped `task-links.json`. The Local ID is the logical canonical ID, completion/reopen converge both copies, and deletion requires an explicit `local`, `feishu`, or `all` scope. Desktop stores conflict events separately from snapshots, resolves them one by one, and archives the original payload in `sync_recovery` before retry or server adoption.
 
 Each authoritative snapshot includes Objectives, Key Results, projects, tasks, classification/source metadata, daily candidates/jobs, the current daily plan, completion metrics, activity summaries, the active time entry, supervision settings, and the managed schedule. Objective/KR are read-only in Desktop; projects and actions remain owned by the configured execution Providers.
 
@@ -84,11 +92,11 @@ Desktop never stores model credentials or performs task classification. Desktop/
 
 Quick-add task improvement is a separate synchronous draft flow. Desktop sends only the current title through the authenticated Gateway, and OpenClaw's `runtime.llm.complete` uses the configured planning Agent model and credentials. The model may rewrite the title and propose two to five standalone steps, but it cannot create tasks. Desktop replaces only the unsaved draft; proposed steps become tasks only after the user explicitly chooses **拆成 N 项**. Feishu is not part of this model request.
 
-Daily candidates are capped at five, with no more than two proposed new actions. Existing tasks are preferred. Proposed actions do not become tasks and do not enter today's plan until the user accepts them.
+Daily candidates are capped at five, with no more than two proposed new actions. Existing tasks are preferred. Proposed actions do not become tasks and do not enter today's plan until the user accepts them. Acceptance persists each materialized task ID before updating the plan and candidate status, so a retry can finish a half-written operation. The Gateway returns all temporary-to-provider task aliases, and Desktop remaps tasks, plans, timers, and later outbox actions atomically.
 
 Desktop stores Gateway credentials in the native OS Keychain, not SQLite or the webview. Network failures retain pending events and use bounded exponential backoff. Rejected or conflicting events stop retrying automatically and mark the related cached task as conflicted.
 
-Desktop task edits and their outbox records are committed in one SQLite transaction. Task deletion is blocked while its time entry or Pomodoro is active. Local task deletion is supported; the Feishu Provider continues to reject deletion because that operation requires a separate high-risk confirmation policy.
+Desktop task edits and their outbox records are committed in one SQLite transaction. Task deletion is blocked while its time entry or Pomodoro is active. Local and Feishu deletion both require the Desktop's explicit high-risk confirmation; merge mode routes known Local IDs without probing Feishu and propagates remote lookup failures instead of acknowledging a local no-op.
 
 Daily plans are agent-scoped execution metadata, not another task database. A plan stores ordered task IDs, a local date, an optional note, and a revision. Desktop can edit today's plan offline through `daily_plan.update`; the shared daily accountability calculation combines that plan with authoritative task state and time reports.
 
@@ -169,7 +177,7 @@ The Gateway host must have the selected CLI installed and authenticated. Xinmo n
 
 `okrWebBaseUrl` and `okrWebUserId` are optional. Copy them from a working Feishu browser URL shaped like `https://<tenant>.feishu.cn/okr/user/<user-id>/?okrId=<objective-id>&params=2`; Xinmo then builds browser-only Objective/KR links instead of client-only `applink.feishu.cn` links.
 
-Desktop can override the initial OKR/task Provider choice per workspace from **Settings → Goal and task data**. `local` keeps the local Provider visible, `remote` lets Feishu replace the visible snapshot without deleting local files, and `merge` returns both with Feishu winning duplicate IDs. Feishu task scope can be limited to assigned tasks or expanded to every task related to the current user.
+Desktop can override the initial OKR/task Provider choice per workspace from **Settings → Goal and task data**. `local` keeps the local Provider visible, `remote` lets Feishu replace the visible snapshot without deleting local files, and `merge` returns both. Unambiguous Local/Feishu copies created within five minutes with the same normalized title and a highly similar description are shown as one logical task under the Local ID, with the Feishu link retained; no Provider record is deleted. Feishu task scope can be limited to assigned tasks or expanded to every task related to the current user.
 
 ## Screenshot lifecycle
 

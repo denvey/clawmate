@@ -318,6 +318,20 @@
 .conflict-action { background: color-mix(in oklch, var(--danger) 9%, transparent); color: var(--danger); }
 .conflict-action:hover { background: color-mix(in oklch, var(--danger) 15%, transparent); }
 .settings-feedback { position: sticky; bottom: 12px; margin: var(--sp-3) 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in oklch, var(--surface) 90%, transparent); backdrop-filter: blur(12px); color: var(--muted); font-size: var(--fs-footnote); box-shadow: var(--shadow-pop); }
+.sync-coverage-warning { display: flex; gap: 10px; margin: 8px 0; padding: 10px 12px; border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--line)); border-radius: 10px; color: var(--warning); background: color-mix(in oklch, var(--warning) 8%, transparent); }
+.sync-coverage-warning > div { display: grid; gap: 3px; }
+.sync-coverage-warning span, .sync-coverage-warning small { color: var(--muted); font-size: var(--fs-footnote); }
+.sync-issues { display: grid; gap: 8px; margin: 10px 0; }
+.sync-issues__heading { display: grid; gap: 2px; }
+.sync-issues__heading span { color: var(--faint); font-size: var(--fs-footnote); }
+.sync-issue { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in oklch, var(--surface) 92%, transparent); }
+.sync-issue > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.sync-issue span, .sync-issue small { overflow-wrap: anywhere; color: var(--faint); font-size: var(--fs-footnote); }
+.sync-issue__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sync-recovery { margin: 8px 0 4px; color: var(--muted); font-size: var(--fs-footnote); }
+.sync-recovery summary { cursor: pointer; }
+.sync-recovery p { display: flex; justify-content: space-between; gap: 8px; margin: 8px 0 0; }
+.sync-recovery p span { color: var(--faint); }
 
 /* ===== Compact-height & narrow adjustments ===== */
 @media (max-width: 420px) {

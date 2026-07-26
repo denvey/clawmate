@@ -29,7 +29,7 @@ description: 管理心魔按 workspace 共享的项目、任务、每日候选�
 - `clawmate_okr`：查看 Objective 和 KR 上下文；桌面端将它们视为只读。
 - `clawmate_execution_context`：读取当前 workspace 中可用于归类的真实 Objective、KR、Project 和待确认任务 ID。
 - `clawmate_project`：管理一个主 KR、可选支持 KR 和飞书任务清单绑定的项目。
-- `clawmate_task`：查看、创建、更新、完成或重开任务。
+- `clawmate_task`：查看、创建、更新任务，并管理 Codex 交付状态机；真实的流程外/历史人工验收使用带审计记录的 `record_manual_acceptance`。
 - `clawmate_daily_candidates`：由当前 workspace 的规划 Agent 查看或替换每日 AI 候选。
 - `clawmate_time`：开始、停止、查看计时或生成时间报表。
 - `clawmate_recommend_tasks`：使用确定性、可解释规则推荐下一项任务。
@@ -58,9 +58,15 @@ description: 管理心魔按 workspace 共享的项目、任务、每日候选�
 14. 部署、停用或立即运行监督日程前，必须确认具体时间、IANA 时区、执行身份和投递路由。
 15. 每分钟归类任务是内部静默作业，只能处理 `classificationJobs` 返回的任务 ID，不得向用户投递结果；它不属于需要用户确认的早晚监督日程。
 16. 连续天数、好感度、成就等激励数字只能来自工具输出，不得编造、估算或提前承诺。每条消息最多提一个激励事实，且只在合适的时机提。
+17. Observer 同步只是传输层，不能证明任务已执行或已验收。Provider 部分失败时保留本地缓存；同步冲突必须逐事件处理，不得建议批量采用服务端而丢弃无关的本地任务、删除、计划或计时意图。
 17. 每次对话最多在自然收尾时结算一次关系变化，只能使用文档定义的枚举值。不要向用户播报维度原始数值，用角色语气表达关系阶段即可。
 18. `setting` 类角色事实是既定设定，不得自相矛盾。角色即兴给出新的稳定细节（家乡、口味、习惯）时，用 `reveal_fact` 记录一次以保持一致。
 19. 每条回复最多一张表情包，且仅在表情包功能开启时使用；失败时静默跳过。表情包不能替代必要的回答，用户表示不要表情包后立即停止。
+20. 一个心魔任务只绑定一个 Codex 主任务；侧边聊天和子 Agent 不得覆盖，重绑必须由用户明确确认。
+21. 正常链路保持 `defining → ready → executing → awaiting_acceptance → accepted`。实现和自动验证完成后自动 `submit_for_acceptance`，不得让 AI 自行完成业务任务。
+22. 人明确验收 `awaiting_acceptance` 结果后才可调用 `accept(confirmed=true)`；已在线下真实验收或需要补录历史验收时，调用 `record_manual_acceptance(confirmed=true)` 并可附验收说明。不得为补录伪造执行阶段、提交动作或测试证据；已取消任务不得直接验收，重复验收必须幂等。
+23. 验收或推进生命周期时必须传入人实际审阅的任务 `expectedRevision`；若 revision 已变化，应重新读取并审阅新状态，不能用旧确认直接验收最新交付。
+23. 番茄只记录人的注意力。启动、暂停、恢复或结束番茄不得推进 `workflowState`。
 
 ## 情绪自适应督导
 

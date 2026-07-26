@@ -18,12 +18,20 @@ import type {
   TaskPriority,
   TaskTier,
   Task,
+  TaskDeleteScope,
   TaskRecommendation,
   TimeEntry,
 } from "./types";
 
-export const XINMO_OBSERVER_PROTOCOL_VERSION = "2";
-export const XINMO_OBSERVER_SUPPORTED_PROTOCOL_VERSIONS = ["1", "2"] as const;
+export const XINMO_OBSERVER_PROTOCOL_VERSION = "3";
+export const XINMO_OBSERVER_SUPPORTED_PROTOCOL_VERSIONS = ["3"] as const;
+
+export const XINMO_OBSERVER_CAPABILITIES = [
+  "collection-coverage",
+  "device-timezone",
+  "optional-action-snapshot",
+  "resource-revisions",
+] as const;
 
 export interface ObserverDeviceInfo {
   deviceId: string;
@@ -31,6 +39,32 @@ export interface ObserverDeviceInfo {
   platform: "macos" | "windows" | "linux";
   appVersion: string;
   protocolVersion: string;
+  /** IANA timezone used for daily plans, summaries, and device-local dates. */
+  timezone: string;
+}
+
+export type ObserverCollectionCoverageStatus = "complete" | "partial" | "unavailable";
+
+export interface ObserverProviderReadError {
+  provider: string;
+  code: string;
+  message: string;
+}
+
+export interface ObserverCollectionCoverage {
+  status: ObserverCollectionCoverageStatus;
+  providerErrors?: ObserverProviderReadError[];
+}
+
+export interface ObserverSnapshotCoverage {
+  objectives: ObserverCollectionCoverage;
+  keyResults: ObserverCollectionCoverage;
+  projects: ObserverCollectionCoverage;
+  tasks: ObserverCollectionCoverage;
+  dailyCandidates: ObserverCollectionCoverage;
+  classificationJobs: ObserverCollectionCoverage;
+  recommendations: ObserverCollectionCoverage;
+  currentTimeEntry: ObserverCollectionCoverage;
 }
 
 export interface ObserverGamificationSnapshot {
@@ -74,8 +108,16 @@ export interface ObserverStateSnapshot {
   agentId: string;
   workspaceId: string;
   planningAgentId: string;
+  /** Stable business-state generation. Device-only state is excluded. */
+  workspaceRevision: number;
+  /** Device-private state generation for supervision and dismissed recommendations. */
+  deviceRevision: number;
+  /** Date selected using the requesting device's IANA timezone. */
+  effectiveDate: string;
+  /** @deprecated Use workspaceRevision. Retained inside v3 while Desktop storage migrates. */
   revision: number;
   generatedAt: string;
+  coverage: ObserverSnapshotCoverage;
   objectives: Objective[];
   keyResults: KeyResult[];
   projects: Project[];
@@ -127,7 +169,10 @@ export type ObserverAction =
   }
   | { type: "task.complete"; taskId: string; expectedRevision?: number }
   | { type: "task.reopen"; taskId: string; expectedRevision?: number }
-  | { type: "task.delete"; taskId: string; expectedRevision?: number; confirmed: boolean }
+  | { type: "task.accept"; taskId: string; confirmed: boolean; acceptanceNote?: string; expectedRevision?: number }
+  | { type: "task.record_manual_acceptance"; taskId: string; confirmed: boolean; acceptanceNote?: string; expectedRevision: number }
+  | { type: "task.record_pomodoro"; taskId: string; completedAt: IsoDateTime; expectedRevision?: number }
+  | { type: "task.delete"; taskId: string; expectedRevision?: number; confirmed: boolean; scope?: TaskDeleteScope }
   | {
     type: "daily_plan.update";
     date: string;
@@ -135,8 +180,8 @@ export type ObserverAction =
     note: string | null;
     expectedRevision?: number;
   }
-  | { type: "time.start"; taskId?: string; description: string; project?: string }
-  | { type: "time.stop" }
+  | { type: "time.start"; taskId?: string; description: string; project?: string; startedAt?: IsoDateTime }
+  | { type: "time.stop"; stoppedAt?: IsoDateTime }
   | { type: "supervision.update"; enabled: boolean; captureIntervalMinutes: number }
   | { type: "supervision.snooze"; until: string }
   | {
@@ -162,7 +207,7 @@ export type ObserverAction =
   | { type: "project.update"; projectId: string; title?: string; description?: string | null; status?: "active" | "completed" | "paused" | "cancelled"; primaryKeyResultId?: string; supportingKeyResultIds?: string[]; dueAt?: string | null; feishuTaskListId?: string | null; expectedRevision?: number }
   | { type: "project.delete"; projectId: string; expectedRevision?: number }
   | { type: "classification.correct"; taskId: string; objectiveId?: string | null; keyResultId?: string | null; projectId?: string | null; reason?: string; expectedRevision?: number }
-  | { type: "daily_candidates.accept"; candidateIds: string[]; expectedPlanRevision?: number }
+  | { type: "daily_candidates.accept"; candidateIds: string[]; expectedPlanRevision?: number; date?: string }
   | { type: "daily_candidates.dismiss"; candidateIds: string[] }
   | { type: "daily_candidates.refresh" };
 
@@ -178,6 +223,14 @@ export interface ObserverSnapshotRequest {
   agentId: string;
   workspaceId?: string;
   device: ObserverDeviceInfo;
+}
+
+export type ObserverHandshakeRequest = ObserverSnapshotRequest;
+
+export interface ObserverHandshakeResponse {
+  protocolVersion: typeof XINMO_OBSERVER_PROTOCOL_VERSION;
+  minimumDesktopProtocolVersion: typeof XINMO_OBSERVER_PROTOCOL_VERSION;
+  capabilities: typeof XINMO_OBSERVER_CAPABILITIES;
 }
 
 export interface ObserverPushActionsRequest extends ObserverSnapshotRequest {
@@ -244,11 +297,17 @@ export interface ObserverActionAck {
   status: ObserverEventStatus;
   revision: number;
   clientTaskId?: string;
+  taskAliases?: ObserverTaskAlias[];
   clientProjectId?: string;
   task?: Task;
   project?: Project;
   timeEntry?: TimeEntry | null;
   error?: ObserverEventError;
+}
+
+export interface ObserverTaskAlias {
+  clientTaskId: string;
+  task: Task;
 }
 
 export interface ObserverActivityAck {
@@ -261,7 +320,9 @@ export interface ObserverActivityAck {
 export interface ObserverPushActionsResponse {
   protocolVersion: string;
   acknowledgements: ObserverActionAck[];
-  snapshot: ObserverStateSnapshot;
+  /** Best-effort post-action snapshot. A committed acknowledgement never depends on it. */
+  snapshot?: ObserverStateSnapshot;
+  snapshotError?: ObserverEventError;
 }
 
 export interface ObserverUploadActivityResponse {

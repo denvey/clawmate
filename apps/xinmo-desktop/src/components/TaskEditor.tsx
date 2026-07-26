@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, RotateCcw, Save, Trash2, X } from "lucide-react";
-import { deleteTask, endFocusSession, endLegacyTimeEntry, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
+import { acceptTask, deleteTask, endFocusSession, endLegacyTimeEntry, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
+import { taskExternalTarget } from "../lib/external-links";
 import { useConfirmation } from "./Confirmation";
 import { DatePickerField, NumberStepperField, SelectField } from "./FormControls";
 import type { DashboardState, DesktopTask } from "../types";
@@ -53,7 +54,11 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
     const conflict = task.syncState === "conflict";
     const acceptanceRequired = Boolean(task.codexThreadId && !completed && task.workflowState !== "accepted");
     const status = completed ? "已完成" : task.status === "in_progress" ? "进行中" : "待办";
-    const provider = task.provider === "feishu" ? "飞书" : task.provider === "local" ? "本地" : task.provider;
+    const provider = task.provider === "feishu"
+      ? "飞书"
+      : task.provider === "local" && task.externalUrl
+        ? "本地 + 飞书"
+        : task.provider === "local" ? "本地" : task.provider;
     const tierMark = taskTierMark(task.tier);
     const inputId = `plan-task-${task.id}`;
     return (
@@ -121,7 +126,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
             onClick={() => changeTaskStatus(task, !completed)}
             disabled={busy || acceptanceRequired}
             aria-label={acceptanceRequired ? `${task.title} 需要先完成人工验收` : `${completed ? "重新打开任务" : "标记任务已完成"} ${task.title}`}
-            title={acceptanceRequired ? "请先返回 Codex 完成人工验收" : completed ? "重新打开任务" : "标记任务已完成"}
+            title={acceptanceRequired ? "打开任务，确认人工验收后完成" : completed ? "重新打开任务" : "标记任务已完成"}
           >
             {completed ? <RotateCcw size={15} /> : <CircleCheck size={15} />}
           </button>
@@ -147,8 +152,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
       const completingActiveFocus = completed
         && dashboard.focusSession.taskId === task.id
         && dashboard.focusSession.status !== "idle";
-      if (completingActiveFocus) await endFocusSession("completed");
-      await toggleTask(task.id, completed);
+      await toggleTask(task.id, completed, task.revision, completingActiveFocus);
       setStatusOverrides((current) => ({ ...current, [task.id]: completed ? "completed" : "todo" }));
       await onStatusChanged(task, completed);
     } catch (reason) {
@@ -176,38 +180,47 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
 
   const remove = (task: DesktopTask) => {
     const deletesFeishuTask = task.provider === "feishu";
+    const deletesLinkedTask = task.linkedProvider === "feishu";
     const stopsFocus = dashboard.focusSession.taskId === task.id && dashboard.focusSession.status !== "idle";
     const stopsLegacyTimer = dashboard.legacyTimeEntry?.taskId === task.id;
     const timerNote = stopsFocus || stopsLegacyTimer
       ? " 当前任务正在计时；删除前会先结束计时，已经记录的时间会保留。"
       : "";
+    const executeDelete = async (scope: "local" | "feishu" | "all") => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        if (stopsFocus) await endFocusSession("cancelled");
+        if (stopsLegacyTimer) await endLegacyTimeEntry();
+        await deleteTask(task.id, scope);
+        setRemovedTaskIds((current) => new Set(current).add(task.id));
+        setSelectedTaskIds((current) => {
+          const next = new Set(current);
+          next.delete(task.id);
+          return next;
+        });
+        await onDeleted(task);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      } finally {
+        setBusy(false);
+      }
+    };
     confirm({
-      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
-      message: deletesFeishuTask
+      title: deletesLinkedTask ? "选择关联任务的删除范围" : deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesLinkedTask
+        ? `“${task.title}”在心魔和飞书各有一份关联记录。请选择只删除一端，或两端都永久删除。${timerNote}`
+        : deletesFeishuTask
         ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。${timerNote}`
         : `“${task.title}”将从心魔任务列表中删除。${timerNote}`,
-      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
+      confirmLabel: deletesLinkedTask ? "选择范围" : deletesFeishuTask ? "删除飞书任务" : "删除任务",
       destructive: true,
-      action: async () => {
-        setBusy(true);
-        setError(undefined);
-        try {
-          if (stopsFocus) await endFocusSession("cancelled");
-          if (stopsLegacyTimer) await endLegacyTimeEntry();
-          await deleteTask(task.id);
-          setRemovedTaskIds((current) => new Set(current).add(task.id));
-          setSelectedTaskIds((current) => {
-            const next = new Set(current);
-            next.delete(task.id);
-            return next;
-          });
-          await onDeleted(task);
-        } catch (reason) {
-          setError(reason instanceof Error ? reason.message : String(reason));
-        } finally {
-          setBusy(false);
-        }
-      },
+      action: () => executeDelete(deletesFeishuTask ? "feishu" : "local"),
+      choices: deletesLinkedTask ? [
+        { label: "仅删除心魔副本", destructive: true, action: () => executeDelete("local") },
+        { label: "仅删除飞书副本", destructive: true, action: () => executeDelete("feishu") },
+        { label: "两端都删除", destructive: true, action: () => executeDelete("all") },
+      ] : undefined,
     });
   };
 
@@ -233,6 +246,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
         const keyResultId = project?.primaryKeyResultId ?? (kind === "kr" ? id : undefined);
         const keyResult = dashboard.goals.flatMap((goal) => goal.keyResults).find((item) => item.id === keyResultId);
         await updateTask(task.id, {
+          expectedRevision: task.revision,
           title: task.title,
           description: task.description,
           priority: task.priority,
@@ -365,6 +379,7 @@ export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }:
       const keyResultId = project?.primaryKeyResultId ?? (kind === "kr" ? id : undefined);
       const keyResult = dashboard.goals.flatMap((goal) => goal.keyResults).find((item) => item.id === keyResultId);
       return updateTask(task.id, {
+        expectedRevision: task.revision,
         title: task.title, description: task.description, priority: task.priority, dueAt: task.dueAt,
         estimatedPomodoros: task.estimatedPomodoros, objectiveId: keyResult?.objectiveId,
         keyResultId, projectId: project?.id,
@@ -388,25 +403,34 @@ export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }:
   const isConflict = (task: DesktopTask) => task.syncState === "conflict";
   const remove = (task: DesktopTask) => {
     const deletesFeishuTask = task.provider === "feishu";
+    const deletesLinkedTask = task.linkedProvider === "feishu";
+    const executeDelete = async (scope: "local" | "feishu" | "all") => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        await deleteTask(task.id, scope);
+        await onDeleted(task);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      } finally {
+        setBusy(false);
+      }
+    };
     confirm({
-      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
-      message: deletesFeishuTask
+      title: deletesLinkedTask ? "选择关联任务的删除范围" : deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesLinkedTask
+        ? `“${task.title}”在心魔和飞书各有一份关联记录。请选择只删除一端，或两端都永久删除。`
+        : deletesFeishuTask
         ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。`
         : `“${task.title}”将从心魔任务列表中删除。`,
-      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
+      confirmLabel: deletesLinkedTask ? "选择范围" : deletesFeishuTask ? "删除飞书任务" : "删除任务",
       destructive: true,
-      action: async () => {
-        setBusy(true);
-        setError(undefined);
-        try {
-          await deleteTask(task.id);
-          await onDeleted(task);
-        } catch (reason) {
-          setError(reason instanceof Error ? reason.message : String(reason));
-        } finally {
-          setBusy(false);
-        }
-      },
+      action: () => executeDelete(deletesFeishuTask ? "feishu" : "local"),
+      choices: deletesLinkedTask ? [
+        { label: "仅删除心魔副本", destructive: true, action: () => executeDelete("local") },
+        { label: "仅删除飞书副本", destructive: true, action: () => executeDelete("feishu") },
+        { label: "两端都删除", destructive: true, action: () => executeDelete("all") },
+      ] : undefined,
     });
   };
 
@@ -426,7 +450,7 @@ export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }:
                 <div className="classification-row__main">
                   <strong title={task.title}>{task.title}</strong>
                   {conflict
-                    ? <small className="classification-row__conflict"><AlertTriangle size={12} />同步冲突，请先在设置中采用服务端状态</small>
+                    ? <small className="classification-row__conflict"><AlertTriangle size={12} />同步冲突，请先在设置中逐条处理</small>
                     : <small>{task.classificationReason ?? "AI 尚未给出可靠路径"}</small>}
                 </div>
                 <div className="classification-row__actions">
@@ -498,6 +522,17 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [taskIdCopied, setTaskIdCopied] = useState(false);
+  const [acceptanceNote, setAcceptanceNote] = useState(task.acceptanceNote ?? "");
+  const [baseRevision] = useState(task.revision);
+  const repairAcceptance = task.workflowState === "accepted" && task.status !== "completed";
+  const alreadyAcceptedAndCompleted = task.workflowState === "accepted" && task.status === "completed";
+  const canAccept = task.status !== "cancelled"
+    && !alreadyAcceptedAndCompleted
+    && Boolean(task.codexThreadId || task.workflowState || task.originType === "migration");
+  const manualAcceptance = task.workflowState !== "awaiting_acceptance" && !repairAcceptance;
+  const recordsManualAcceptance = repairAcceptance
+    ? task.acceptanceSource !== "workflow" || !task.codexThreadId
+    : manualAcceptance;
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
@@ -517,6 +552,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
     setError(undefined);
     try {
       const saved = await updateTask(task.id, {
+        expectedRevision: baseRevision,
         title: normalizedTitle,
         description: task.description,
         priority: task.priority,
@@ -536,25 +572,34 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
 
   const remove = () => {
     const deletesFeishuTask = task.provider === "feishu";
+    const deletesLinkedTask = task.linkedProvider === "feishu";
+    const executeDelete = async (scope: "local" | "feishu" | "all") => {
+      setBusy(true);
+      setError(undefined);
+      try {
+        await deleteTask(task.id, scope);
+        await onDeleted(task);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      } finally {
+        setBusy(false);
+      }
+    };
     confirm({
-      title: deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
-      message: deletesFeishuTask
+      title: deletesLinkedTask ? "选择关联任务的删除范围" : deletesFeishuTask ? "永久删除飞书任务？" : "删除任务？",
+      message: deletesLinkedTask
+        ? `“${task.title}”在心魔和飞书各有一份关联记录。请选择只删除一端，或两端都永久删除。`
+        : deletesFeishuTask
         ? `“${task.title}”将从飞书和心魔中永久删除，此操作不可撤销。`
         : `“${task.title}”将从心魔任务列表中删除。`,
-      confirmLabel: deletesFeishuTask ? "删除飞书任务" : "删除任务",
+      confirmLabel: deletesLinkedTask ? "选择范围" : deletesFeishuTask ? "删除飞书任务" : "删除任务",
       destructive: true,
-      action: async () => {
-        setBusy(true);
-        setError(undefined);
-        try {
-          await deleteTask(task.id);
-          await onDeleted(task);
-        } catch (reason) {
-          setError(reason instanceof Error ? reason.message : String(reason));
-        } finally {
-          setBusy(false);
-        }
-      },
+      action: () => executeDelete(deletesFeishuTask ? "feishu" : "local"),
+      choices: deletesLinkedTask ? [
+        { label: "仅删除心魔副本", destructive: true, action: () => executeDelete("local") },
+        { label: "仅删除飞书副本", destructive: true, action: () => executeDelete("feishu") },
+        { label: "两端都删除", destructive: true, action: () => executeDelete("all") },
+      ] : undefined,
     });
   };
 
@@ -565,6 +610,39 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
     } catch {
       setError("无法自动复制，请手动选择 taskId");
     }
+  };
+
+  const accept = () => {
+    const finishingActiveFocus = dashboard.focusSession.taskId === task.id
+      && dashboard.focusSession.status !== "idle";
+    const focusSuffix = finishingActiveFocus ? " 当前专注也会同时结束并保存。" : "";
+    confirm({
+      title: repairAcceptance ? "修复验收完成状态？" : manualAcceptance ? "确认人工验收并完成？" : "确认验收通过并完成？",
+      message: repairAcceptance
+        ? `任务已有验收记录，但完成状态未同步。此操作只补齐完成状态，不会追加重复验收记录。${focusSuffix}`
+        : manualAcceptance
+        ? `这会补录真实的人工验收，直接将原任务标记为已验收和已完成；不会伪造 Codex 执行阶段或测试证据。${focusSuffix}`
+        : `请确认你已经按验收标准检查并通过。原任务会标记为已验收和已完成。${focusSuffix}`,
+      confirmLabel: repairAcceptance ? "修复并完成" : manualAcceptance ? "确认人工验收并完成" : "确认验收并完成",
+      action: async () => {
+        setBusy(true);
+        setError(undefined);
+        try {
+          const accepted = await acceptTask(
+            task.id,
+            acceptanceNote,
+            recordsManualAcceptance,
+            task.revision,
+            finishingActiveFocus,
+          );
+          await onSaved(accepted);
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason));
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
   };
 
   return (
@@ -582,7 +660,7 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
                 <span>返回 Codex</span>
               </button>
             )}
-            {task.provider === "feishu" && (
+            {taskExternalTarget(task) && (
               <button className="text-button external-detail-link" onClick={() => onOpenExternal(task)} disabled={busy}>
                 <ExternalLink size={14} />
                 <span>{task.externalUrl ? "在飞书中打开" : "打开飞书任务"}</span>
@@ -677,6 +755,25 @@ export function TaskEditor({ task, dashboard, onClose, onSaved, onDeleted, onOpe
                 <div><span>AI 交付证据</span><ul>{task.acceptanceEvidence?.map((item) => <li key={item}>{item}</li>)}</ul></div>
               )}
               {task.reviewNote && <p><strong>验收反馈：</strong>{task.reviewNote}</p>}
+            </section>
+          )}
+          {canAccept && (
+            <section className="manual-acceptance" aria-label={manualAcceptance ? "人工验收补录" : "人工验收"}>
+              <label className="editor-field">
+                <span>验收说明（可选）</span>
+                <textarea
+                  value={acceptanceNote}
+                  onChange={(event) => setAcceptanceNote(event.target.value)}
+                  rows={3}
+                  maxLength={2000}
+                  placeholder="记录实际检查内容或历史验收背景"
+                  disabled={busy}
+                />
+              </label>
+              <button type="button" className="accept-task" onClick={accept} disabled={busy}>
+                <CircleCheck size={16} />
+                {repairAcceptance ? "修复验收完成状态" : manualAcceptance ? "确认人工验收并完成" : "确认验收并完成"}
+              </button>
             </section>
           )}
           {error && <div className="editor-error" role="alert">{error}</div>}

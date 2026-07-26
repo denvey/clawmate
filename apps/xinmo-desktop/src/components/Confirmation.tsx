@@ -6,6 +6,11 @@ export interface ConfirmationOptions {
   confirmLabel: string;
   destructive?: boolean;
   action: () => void | Promise<void>;
+  choices?: Array<{
+    label: string;
+    destructive?: boolean;
+    action: () => void | Promise<void>;
+  }>;
 }
 
 export type ConfirmationRequester = (options: ConfirmationOptions) => void;
@@ -20,7 +25,7 @@ export function ConfirmationDialog({ options, busy, onCancel, onConfirm }: {
   options: ConfirmationOptions;
   busy: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (action?: () => void | Promise<void>) => void;
 }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -43,15 +48,23 @@ export function ConfirmationDialog({ options, busy, onCancel, onConfirm }: {
         </div>
         <footer>
           <button type="button" className="text-button is-secondary" onClick={onCancel} disabled={busy}>取消</button>
-          <button
+          {options.choices?.map((choice, index) => <button
+            key={choice.label}
+            ref={index === 0 ? confirmRef : undefined}
+            type="button"
+            className={choice.destructive ? "confirm-button is-destructive" : "confirm-button"}
+            onClick={() => onConfirm(choice.action)}
+            disabled={busy}
+          >{choice.label}</button>)}
+          {!options.choices && <button
             ref={confirmRef}
             type="button"
             className={options.destructive ? "confirm-button is-destructive" : "confirm-button"}
-            onClick={onConfirm}
+            onClick={() => onConfirm()}
             disabled={busy}
           >
             {options.confirmLabel}
-          </button>
+          </button>}
         </footer>
       </section>
     </div>

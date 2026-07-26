@@ -12,7 +12,8 @@ function request(title: string): ObserverImproveTaskDraftRequest {
       name: "Test Mac",
       platform: "macos",
       appVersion: "0.1.0",
-      protocolVersion: "2",
+      protocolVersion: "3",
+      timezone: "Asia/Shanghai",
     },
     title,
   };

@@ -21,6 +21,68 @@ export function localDateKey(date = new Date()): string {
   ].join("-");
 }
 
+function timeZoneParts(date: Date, timeZone: string): Record<string, number> {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  return Object.fromEntries(parts
+    .filter((part) => part.type !== "literal")
+    .map((part) => [part.type, Number(part.value)]));
+}
+
+export function dateKeyInTimeZone(date: Date, timeZone: string): string {
+  const parts = timeZoneParts(date, timeZone);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
+function utcForZonedMidnight(year: number, month: number, day: number, timeZone: string): Date {
+  const desiredUtc = Date.UTC(year, month - 1, day);
+  let candidate = desiredUtc;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = timeZoneParts(new Date(candidate), timeZone);
+    const representedUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    candidate -= representedUtc - desiredUtc;
+  }
+  return new Date(candidate);
+}
+
+export function dayRangeInTimeZone(date: string, timeZone: string): { since: string; until: string } {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) {
+    throw new ClawMateError("每日计划日期无效", { code: "XINMO_DAILY_PLAN_INVALID_DATE" });
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarDate.getUTCFullYear() !== year
+    || calendarDate.getUTCMonth() !== month - 1
+    || calendarDate.getUTCDate() !== day
+  ) {
+    throw new ClawMateError("每日计划日期无效", { code: "XINMO_DAILY_PLAN_INVALID_DATE" });
+  }
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  const start = utcForZonedMidnight(year, month, day, timeZone);
+  const end = utcForZonedMidnight(
+    next.getUTCFullYear(),
+    next.getUTCMonth() + 1,
+    next.getUTCDate(),
+    timeZone,
+  );
+  if (dateKeyInTimeZone(start, timeZone) !== date) {
+    throw new ClawMateError("每日计划日期或时区无效", { code: "XINMO_DAILY_PLAN_INVALID_DATE" });
+  }
+  return { since: start.toISOString(), until: end.toISOString() };
+}
+
 export function localDayRange(date: string): { since: string; until: string } {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match) {

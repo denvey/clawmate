@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { normalizeConfig } from "../config";
+import { localDateKey } from "./daily-plan";
 import { LocalOkrProvider, LocalTaskProvider, LocalTimeProvider } from "./local-providers";
 import { LocalMemoryService } from "./memory";
 import { rankTaskRecommendations } from "./recommendation";
@@ -31,6 +33,14 @@ test("local task provider isolates agents and enforces revisions", async () => {
   assert.equal(completed.status, "completed");
   assert.equal(completed.revision, 2);
   await assert.rejects(() => first.reopenTask(created.id, 1), /数据已被其他客户端更新/);
+  await assert.rejects(
+    () => first.updateTask(idempotent.id, { completedPomodoros: 1, expectedRevision: idempotent.revision }),
+    /幂等事件 ID/,
+  );
+  const counted = await first.recordPomodoro(idempotent.id, "pomodoro-event-one");
+  const replayedPomodoro = await first.recordPomodoro(idempotent.id, "pomodoro-event-one");
+  assert.equal(counted.completedPomodoros, 1);
+  assert.equal(replayedPomodoro.revision, counted.revision);
 });
 
 test("local task provider defaults missing legacy completed pomodoros to zero", async () => {
@@ -185,6 +195,8 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
   const runtime = createProductivityRuntime({ rootDir, agentId: "codex-agent" });
   const taskTool = createProductivityTools({ getRuntime: () => runtime })
     .find((tool) => tool.name === "clawmate_task")!;
+  assert.ok((taskTool.parameters as any).properties.action.enum.includes("record_manual_acceptance"));
+  assert.match(taskTool.description, /历史验收/);
   const call = async (params: Record<string, unknown>) => {
     const response = await taskTool.execute("codex-flow", params);
     return JSON.parse(response.content[0].text) as Record<string, any>;
@@ -217,7 +229,10 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
 
   const directCompletion = await call({ action: "complete", id: taskId });
   assert.equal(directCompletion.ok, false);
-  assert.match(directCompletion.error, /必须先经过人工验收/);
+  assert.match(directCompletion.error, /工作流动作|人工验收/);
+  const updateBypass = await call({ action: "update", id: taskId, status: "completed" });
+  assert.equal(updateBypass.ok, false);
+  assert.match(updateBypass.error, /不能通过 update 改状态/);
 
   const submitted = await call({
     action: "submit_for_acceptance",
@@ -229,7 +244,7 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
 
   const selfAccepted = await call({ action: "accept", id: taskId });
   assert.equal(selfAccepted.ok, false);
-  assert.match(selfAccepted.error, /实际验收通过/);
+  assert.match(selfAccepted.error, /明确确认/);
 
   const changes = await call({ action: "request_changes", id: taskId, reviewNote: "无效 threadId 需要给出重新绑定提示" });
   assert.equal(changes.task.workflowState, "changes_requested");
@@ -241,6 +256,274 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
   assert.equal(accepted.ok, true);
   assert.equal(accepted.task.workflowState, "accepted");
   assert.equal(accepted.task.status, "completed");
+  assert.ok(accepted.task.completedAt);
+  assert.ok(accepted.task.acceptedAt);
+  assert.equal(accepted.task.acceptanceSource, "workflow");
+  assert.equal(accepted.task.acceptanceHistory.length, 1);
+
+  const duplicate = await call({ action: "accept", id: taskId, confirmed: true });
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.task.revision, accepted.task.revision);
+  assert.equal(duplicate.task.acceptanceHistory.length, 1);
+});
+
+test("manual acceptance safely records active and legacy workflow states", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "manual-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime, agentId: "manual-agent" })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const call = async (params: Record<string, unknown>) => {
+    const response = await taskTool.execute("manual-acceptance", params);
+    return JSON.parse(response.content[0].text) as Record<string, any>;
+  };
+  const threadId = "019f7487-788d-71c1-b883-2a65c3c78274";
+  const states = ["defining", "ready", "executing", "changes_requested", "awaiting_acceptance"] as const;
+
+  for (const workflowState of states) {
+    const task = await runtime.tasks.createTask({
+      title: `Manual ${workflowState}`,
+      codexThreadId: threadId,
+      workflowState,
+    });
+    const rejected = await call({ action: "record_manual_acceptance", id: task.id, confirmed: false });
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /confirmed=true/);
+    if (workflowState === "defining") {
+      const missingConfirmation = await call({ action: "record_manual_acceptance", id: task.id });
+      assert.equal(missingConfirmation.ok, false);
+      assert.match(missingConfirmation.error, /confirmed=true/);
+      const missingRevision = await call({ action: "record_manual_acceptance", id: task.id, confirmed: true });
+      assert.equal(missingRevision.ok, false);
+      assert.match(missingRevision.error, /expectedRevision/);
+    }
+
+    const accepted = await call({
+      action: "record_manual_acceptance",
+      id: task.id,
+      confirmed: true,
+      acceptanceNote: `线下验收 ${workflowState}`,
+      expectedRevision: task.revision,
+    });
+    assert.equal(accepted.ok, true);
+    assert.equal(accepted.task.status, "completed");
+    assert.equal(accepted.task.workflowState, "accepted");
+    assert.ok(accepted.task.completedAt);
+    assert.ok(accepted.task.acceptedAt);
+    assert.equal(accepted.task.completedAt, accepted.task.acceptedAt);
+    assert.equal(accepted.task.acceptanceSource, "manual");
+    assert.equal(accepted.task.acceptanceHistory[0].acceptedAt, accepted.task.acceptedAt);
+    assert.equal(accepted.task.acceptanceHistory[0].acceptedBy, accepted.task.acceptedBy);
+    assert.equal(accepted.task.acceptanceHistory[0].previousWorkflowState, workflowState);
+    assert.equal(accepted.task.acceptanceHistory[0].note, `线下验收 ${workflowState}`);
+  }
+
+  const legacy = await runtime.tasks.createTask({ title: "Legacy task", codexThreadId: threadId });
+  const legacyAccepted = await call({ action: "record_manual_acceptance", id: legacy.id, confirmed: true, expectedRevision: legacy.revision });
+  assert.equal(legacyAccepted.task.acceptanceHistory[0].previousWorkflowState, "legacy");
+  const duplicateLegacyAcceptance = await call({ action: "record_manual_acceptance", id: legacy.id, confirmed: true, expectedRevision: legacy.revision });
+  assert.equal(duplicateLegacyAcceptance.task.revision, legacyAccepted.task.revision);
+  assert.equal(duplicateLegacyAcceptance.task.acceptanceHistory.length, 1);
+  assert.equal(duplicateLegacyAcceptance.manualAcceptanceRecorded, false);
+  const crossSourceReplay = await call({ action: "accept", id: legacy.id, confirmed: true });
+  assert.equal(crossSourceReplay.acceptanceSource, "manual");
+  assert.equal(crossSourceReplay.task.revision, legacyAccepted.task.revision);
+
+  const unboundLegacy = await runtime.tasks.createTask({ title: "Unbound legacy task" });
+  const unboundAccepted = await call({ action: "record_manual_acceptance", id: unboundLegacy.id, confirmed: true, expectedRevision: unboundLegacy.revision });
+  await runtime.tasks.updateTask(unboundLegacy.id, {
+    status: "todo",
+    workflowState: "accepted",
+    expectedRevision: unboundAccepted.task.revision,
+  });
+  const repairRevision = (await runtime.tasks.getTask(unboundLegacy.id))!.revision;
+  const repairedAcceptance = await call({ action: "record_manual_acceptance", id: unboundLegacy.id, confirmed: true, expectedRevision: repairRevision });
+  assert.equal(repairedAcceptance.task.completedAt, unboundAccepted.task.acceptedAt);
+  assert.equal(repairedAcceptance.task.acceptanceHistory.length, 1);
+  const reopenedLegacy = await call({ action: "reopen", id: unboundLegacy.id });
+  assert.equal(reopenedLegacy.task.status, "todo");
+  assert.equal(reopenedLegacy.task.workflowState, undefined);
+  assert.equal(reopenedLegacy.task.acceptanceHistory.length, 1);
+
+  const cancelled = await runtime.tasks.createTask({ title: "Cancelled task", codexThreadId: threadId, workflowState: "defining" });
+  const cancelledUpdate = await call({ action: "update", id: cancelled.id, status: "cancelled" });
+  assert.equal(cancelledUpdate.task.status, "cancelled");
+  const cancelledAcceptance = await call({
+    action: "record_manual_acceptance",
+    id: cancelled.id,
+    confirmed: true,
+    expectedRevision: cancelledUpdate.task.revision,
+  });
+  assert.equal(cancelledAcceptance.ok, false);
+  assert.match(cancelledAcceptance.error, /已取消/);
+  const cancelledReady = await call({
+    action: "set_ready",
+    id: cancelled.id,
+    acceptanceCriteria: ["不可复活已取消任务"],
+  });
+  assert.equal(cancelledReady.ok, false);
+  assert.match(cancelledReady.error, /已取消/);
+});
+
+test("manual acceptance removes the task from unfinished statistics", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "stats-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime, agentId: "stats-agent" })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const task = await runtime.tasks.createTask({
+    title: "Historically accepted task",
+    codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+    workflowState: "defining",
+  });
+  await runtime.dailyPlans.setPlan({ date: "2026-07-10", taskIds: [task.id], expectedRevision: 0 });
+  const response = await taskTool.execute("manual-stats", {
+    action: "record_manual_acceptance",
+    id: task.id,
+    confirmed: true,
+    expectedRevision: task.revision,
+  });
+  assert.equal(JSON.parse(response.content[0].text).ok, true);
+
+  const dailyReview = createProductivityTools({ getRuntime: () => runtime })
+    .find((tool) => tool.name === "clawmate_daily_review")!;
+  const review = await dailyReview.execute("review", {
+    mode: "checkin",
+    date: "2026-07-10",
+    since: "2026-07-10T00:00:00.000Z",
+    until: "2026-07-11T00:00:00.000Z",
+  });
+  const payload = JSON.parse(review.content[0].text);
+  assert.equal(payload.summary.completed, 1);
+  assert.equal(payload.summary.unfinished, 0);
+});
+
+test("accept and request changes cannot both overwrite the same task revision", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "race-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime, agentId: "race-agent" })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const task = await runtime.tasks.createTask({
+    title: "Acceptance race",
+    codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+    workflowState: "awaiting_acceptance",
+  });
+  const call = async (params: Record<string, unknown>) => JSON.parse((await taskTool.execute("race", params)).content[0].text);
+  const [accepted, changes] = await Promise.all([
+    call({ action: "accept", id: task.id, confirmed: true }),
+    call({ action: "request_changes", id: task.id, reviewNote: "需要调整" }),
+  ]);
+  assert.notEqual(accepted.ok, changes.ok);
+  const final = await runtime.tasks.getTask(task.id);
+  assert.ok(
+    (final?.status === "completed" && final.workflowState === "accepted")
+      || (final?.status === "in_progress" && final.workflowState === "changes_requested"),
+  );
+});
+
+test("concurrent generic updates cannot both overwrite a classification decision", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "classification-race-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime, agentId: "classification-race-agent" })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const task = await runtime.tasks.createTask({ title: "Classification race" });
+  const call = async (params: Record<string, unknown>) => JSON.parse(
+    (await taskTool.execute(crypto.randomUUID(), params)).content[0].text,
+  );
+
+  const [locked, staleAgent] = await Promise.all([
+    call({
+      action: "update",
+      id: task.id,
+      classificationStatus: "classified",
+      classificationReason: "用户确认",
+      classificationLocked: true,
+    }),
+    call({
+      action: "update",
+      id: task.id,
+      classificationStatus: "failed",
+      classificationReason: "stale agent",
+    }),
+  ]);
+
+  assert.notEqual(locked.ok, staleAgent.ok);
+  const final = await runtime.tasks.getTask(task.id);
+  assert.ok(final?.classification.locked || staleAgent.ok === true);
+});
+
+test("provider enforces a locked classification path unless the server marks a human correction", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "classification-lock-agent" });
+  const task = await runtime.tasks.createTask({
+    title: "Locked classification",
+    objectiveId: "objective-a",
+    keyResultId: "kr-a",
+    projectId: "project-a",
+    classification: {
+      status: "classified",
+      confidence: 1,
+      reason: "用户确认",
+      locked: true,
+    },
+  });
+
+  await assert.rejects(
+    () => runtime.tasks.updateTask(task.id, {
+      projectId: "project-stale-agent",
+      expectedRevision: task.revision,
+    }),
+    /目标路径已由用户锁定/,
+  );
+  await assert.rejects(
+    () => runtime.tasks.updateTask(task.id, {
+      classification: { status: "failed", reason: "stale agent", locked: true },
+      expectedRevision: task.revision,
+    }),
+    /目标路径已由用户锁定/,
+  );
+
+  const corrected = await runtime.tasks.updateTask(task.id, {
+    objectiveId: "objective-b",
+    keyResultId: "kr-b",
+    projectId: "project-b",
+    classification: { status: "classified", reason: "用户再次确认", locked: true },
+    expectedRevision: task.revision,
+  }, { classificationAuthority: "human" });
+  assert.equal(corrected.projectId, "project-b");
+  assert.equal(corrected.classification.reason, "用户再次确认");
+  assert.equal(corrected.classification.locked, true);
+});
+
+test("task create retries attach the same idempotent task to Today", async () => {
+  const rootDir = await tempRoot();
+  const runtime = createProductivityRuntime({ rootDir, agentId: "create-recovery-agent" });
+  const taskTool = createProductivityTools({ getRuntime: () => runtime, agentId: "create-recovery-agent" })
+    .find((tool) => tool.name === "clawmate_task")!;
+  const originalSetPlan = runtime.dailyPlans.setPlan.bind(runtime.dailyPlans);
+  let failOnce = true;
+  runtime.dailyPlans.setPlan = async (input) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("injected plan write failure");
+    }
+    return originalSetPlan(input);
+  };
+  const params = {
+    action: "create",
+    title: "Recover one task",
+    addToToday: true,
+    idempotencyKey: "create-recovery-key",
+  };
+
+  const first = JSON.parse((await taskTool.execute("create-recovery-1", params)).content[0].text);
+  const second = JSON.parse((await taskTool.execute("create-recovery-2", params)).content[0].text);
+  assert.equal(first.ok, false);
+  assert.equal(first.code, "XINMO_TASK_PLAN_PARTIAL_WRITE");
+  assert.equal(first.retryable, true);
+  assert.equal(first.details.idempotencyKey, params.idempotencyKey);
+  assert.equal(second.ok, true);
+  const tasks = await runtime.tasks.listTasks();
+  assert.equal(tasks.filter((item) => item.title === params.title).length, 1);
+  assert.deepEqual((await runtime.dailyPlans.getPlan(localDateKey()))?.taskIds, [second.task.id]);
 });
 
 test("productivity config defaults to enabled local providers and supports overrides", () => {

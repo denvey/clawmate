@@ -15,7 +15,8 @@ OpenClaw can run remotely and does not need to be installed on the user's Mac. A
 - Configure, explicitly confirm, deploy, and inspect morning, check-in, evening, and companion-contact jobs on the OpenClaw Gateway host.
 - Start, pause, resume, persist, and review unified focus sessions while keeping the menu-bar timer visible.
 - Cache Objective/KR/Project snapshots, classification metadata, daily candidates/jobs, task links, and queued actions in SQLite.
-- Synchronize snapshots, ordered actions, and activity summaries through the authenticated Xinmo Gateway endpoint.
+- Synchronize Observer v3 snapshots, ordered actions, and activity summaries through the authenticated Xinmo Gateway endpoint, with a protocol handshake, device timezone, per-collection coverage, and entity revision guards.
+- Resolve sync conflicts one event at a time and expose the lossless recovery ledger; local payloads are archived before retry or server adoption.
 - Keep full Gateway credentials native-only while storing only saved-state metadata and a fixed masked prefix/suffix preview in SQLite, so opening Settings never reads the Keychain secret.
 - Show a five-second always-on-top capture notice with `Esc` cancellation, mirror countdown/analysis state in Today, and keep the latest result visible for the active focus session.
 - Capture only while a focus session is actively running, pause supervision with the session, delete raw images, and retain activity summaries.
@@ -58,7 +59,7 @@ When a paused focus session and a stale standalone timer belong to the same task
 
 Tasks created without a target path display **AI classifying** and remain immediately executable. A low-confidence result displays **Confirm path**; choosing a KR or project locks the correction against later automatic overwrite. The Goals view can create local Objectives and key results and delete them after their project/task links are removed. Feishu Objectives and key results remain read-only and keep their dedicated external action.
 
-Deleting a Feishu task from Desktop permanently deletes the original Feishu task after an explicit destructive confirmation. Desktop queues a confirmed Observer action and immediately synchronizes it; OpenClaw calls the Feishu Task OpenAPI through `lark-cli` without an AI/model turn. The authenticated Feishu identity must have `task:task:write` or `task:task:delete` scope.
+Deleting an unlinked Feishu task from Desktop permanently deletes the original after an explicit destructive confirmation. When a Local task is durably linked to a Feishu duplicate, completion and reopen synchronize both copies, while deletion first asks whether to remove only the Xinmo copy, only the Feishu copy, or both. Desktop queues the chosen scope in a confirmed Observer action and immediately synchronizes it; OpenClaw calls the Feishu Task OpenAPI through `lark-cli` without an AI/model turn. The authenticated Feishu identity must have `task:task:write` or `task:task:delete` scope.
 
 The companion greeting Test action runs under the Desktop connection Agent even when scheduled reminders use another delivery Agent. Its exact session-correlated message and the complete post-test Observer snapshot return together, so the floating pet can display the greeting immediately and the next offline edit starts from the updated revision. Desktop ignores older snapshots and preserves tasks that still have local pending/conflicted actions; older plugin versions automatically fall back to the normal snapshot endpoint.
 

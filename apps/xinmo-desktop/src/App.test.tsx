@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
 import { DailyPlanEditor, TaskEditor } from "./components/TaskEditor";
 import { ConfirmationContext } from "./components/Confirmation";
+import type { ConfirmationOptions } from "./components/Confirmation";
 import * as backend from "./lib/backend";
 import { endFocusSession, getDashboardState, toggleTask } from "./lib/backend";
 import { FEISHU_OKR_HOME_URL } from "./lib/external-links";
@@ -355,6 +356,32 @@ describe("desktop interaction model", () => {
     expect(onOpenExternal).toHaveBeenCalledWith(feishuTask);
   });
 
+  it("keeps the Feishu link on a logically merged local task", async () => {
+    const user = userEvent.setup();
+    const onOpenExternal = vi.fn();
+    const mergedTask = {
+      ...task,
+      provider: "local",
+      externalUrl: "https://applink.feishu.cn/client/todo/detail?guid=merged-task",
+    };
+    render(
+      <TaskRow
+        task={mergedTask}
+        active={false}
+        paused={false}
+        planned={false}
+        busy={false}
+        onOpen={vi.fn()}
+        onFocus={vi.fn()}
+        onOpenExternal={onOpenExternal}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "在飞书中打开 完成交互重设计" }));
+    expect(onOpenExternal).toHaveBeenCalledWith(mergedTask);
+  });
+
   it("shows a pending-acceptance Codex task without allowing direct completion", async () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();
@@ -415,6 +442,196 @@ describe("desktop interaction model", () => {
     expect(onOpenCodex).toHaveBeenCalledWith(codexTask);
   });
 
+  it("confirms manual acceptance with an optional note and completes the original task", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+    const codexTask: DesktopTask = {
+      ...task,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "defining",
+    };
+    const acceptedTask: DesktopTask = {
+      ...codexTask,
+      status: "completed",
+      workflowState: "accepted",
+      acceptanceSource: "manual",
+    };
+    const accept = vi.spyOn(backend, "acceptTask").mockResolvedValue(acceptedTask);
+    let confirmation: ConfirmationOptions | undefined;
+
+    render(
+      <ConfirmationContext.Provider value={(options) => { confirmation = options; }}>
+        <TaskEditor
+          task={codexTask}
+          dashboard={dashboard}
+          onClose={vi.fn()}
+          onSaved={onSaved}
+          onDeleted={vi.fn()}
+          onOpenExternal={vi.fn()}
+          onOpenCodex={vi.fn()}
+        />
+      </ConfirmationContext.Provider>,
+    );
+
+    await user.type(screen.getByLabelText("验收说明（可选）"), "线下真实预览已确认");
+    await user.click(screen.getByRole("button", { name: "确认人工验收并完成" }));
+    expect(confirmation?.title).toBe("确认人工验收并完成？");
+    expect(confirmation?.message).toMatch(/不会伪造 Codex 执行阶段或测试证据/);
+
+    await act(async () => { await confirmation?.action(); });
+    expect(accept).toHaveBeenCalledWith(
+      codexTask.id,
+      "线下真实预览已确认",
+      true,
+      codexTask.revision,
+      false,
+    );
+    expect(onSaved).toHaveBeenCalledWith(acceptedTask);
+  });
+
+  it("asks for an explicit provider scope before deleting a linked task", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const linkedTask: DesktopTask = { ...task, linkedProvider: "feishu" };
+    const remove = vi.spyOn(backend, "deleteTask").mockResolvedValue();
+    const onDeleted = vi.fn().mockResolvedValue(undefined);
+    let confirmation: ConfirmationOptions | undefined;
+    render(
+      <ConfirmationContext.Provider value={(options) => { confirmation = options; }}>
+        <TaskEditor
+          task={linkedTask}
+          dashboard={dashboard}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onDeleted={onDeleted}
+          onOpenExternal={vi.fn()}
+          onOpenCodex={vi.fn()}
+        />
+      </ConfirmationContext.Provider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "删除任务" }));
+    expect(confirmation?.title).toBe("选择关联任务的删除范围");
+    expect(confirmation?.choices?.map((choice) => choice.label)).toEqual([
+      "仅删除心魔副本", "仅删除飞书副本", "两端都删除",
+    ]);
+    await act(async () => { await confirmation?.choices?.[1].action(); });
+    expect(remove).toHaveBeenCalledWith(linkedTask.id, "feishu");
+    expect(onDeleted).toHaveBeenCalledWith(linkedTask);
+  });
+
+  it("keeps acceptance available for a completed task that is still awaiting acceptance", async () => {
+    const dashboard = await getDashboardState();
+    const completedAwaiting: DesktopTask = {
+      ...task,
+      status: "completed",
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "awaiting_acceptance",
+    };
+    render(
+      <TaskEditor
+        task={completedAwaiting}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "确认验收并完成" })).toBeTruthy();
+  });
+
+  it("offers manual acceptance for an unbound migrated legacy task", async () => {
+    const dashboard = await getDashboardState();
+    const legacy: DesktopTask = {
+      ...task,
+      originType: "migration",
+      codexThreadId: undefined,
+      workflowState: undefined,
+    };
+    render(
+      <TaskEditor
+        task={legacy}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "确认人工验收并完成" })).toBeTruthy();
+  });
+
+  it("repairs an unbound manual acceptance through the manual sync action", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const repair: DesktopTask = {
+      ...task,
+      status: "todo",
+      workflowState: "accepted",
+      acceptanceSource: "manual",
+      codexThreadId: undefined,
+    };
+    const accept = vi.spyOn(backend, "acceptTask").mockResolvedValue({ ...repair, status: "completed" });
+    let confirmation: ConfirmationOptions | undefined;
+    render(
+      <ConfirmationContext.Provider value={(options) => { confirmation = options; }}>
+        <TaskEditor
+          task={repair}
+          dashboard={dashboard}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onDeleted={vi.fn()}
+          onOpenExternal={vi.fn()}
+          onOpenCodex={vi.fn()}
+        />
+      </ConfirmationContext.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: "修复验收完成状态" }));
+    await act(async () => { await confirmation?.action(); });
+    expect(accept).toHaveBeenCalledWith(repair.id, "", true, repair.revision, false);
+  });
+
+  it("binds acceptance confirmation to the revision the user reviewed", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const onSaved = vi.fn();
+    const initial: DesktopTask = {
+      ...task,
+      revision: 10,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "defining",
+    };
+    const accept = vi.spyOn(backend, "acceptTask").mockRejectedValue(
+      new Error("任务交付状态已更新，请重新检查后验收"),
+    );
+    let confirmation: ConfirmationOptions | undefined;
+    const renderEditor = (current: DesktopTask) => (
+      <ConfirmationContext.Provider value={(options) => { confirmation = options; }}>
+        <TaskEditor
+          task={current}
+          dashboard={dashboard}
+          onClose={vi.fn()}
+          onSaved={onSaved}
+          onDeleted={vi.fn()}
+          onOpenExternal={vi.fn()}
+          onOpenCodex={vi.fn()}
+        />
+      </ConfirmationContext.Provider>
+    );
+    const view = render(renderEditor(initial));
+    await user.click(screen.getByRole("button", { name: "确认人工验收并完成" }));
+    view.rerender(renderEditor({ ...initial, revision: 11, workflowState: "awaiting_acceptance" }));
+
+    await act(async () => { await confirmation?.action(); });
+    expect(accept).toHaveBeenCalledWith(initial.id, "", true, 10, false);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("任务交付状态已更新");
+  });
+
   it("treats cancelled tasks as ended and gives them a reopen action", () => {
     render(
       <TaskRow
@@ -451,6 +668,32 @@ describe("desktop interaction model", () => {
     await user.click(pause!);
     await screen.findByText("专注已暂停");
     await endFocusSession("cancelled");
+  });
+
+  it("uses break copy when starting a Pomodoro rest period", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    dashboard.focusSession = {
+      phase: "short_break",
+      status: "idle",
+      remainingSeconds: 5 * 60,
+      totalSeconds: 5 * 60,
+      elapsedSeconds: 0,
+      completedFocusSessions: 1,
+      supervisionStatus: "waiting",
+    };
+    vi.spyOn(backend, "getDashboardState").mockResolvedValue(dashboard);
+    const resume = vi.spyOn(backend, "resumeFocusSession").mockResolvedValue();
+
+    render(<App />);
+
+    expect(await screen.findByText("准备休息")).toBeTruthy();
+    expect(screen.getByText("准备好后开始休息")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "开始休息" }));
+
+    expect(resume).toHaveBeenCalledOnce();
+    expect(await screen.findByText("已开始休息")).toBeTruthy();
+    expect(screen.queryByText("已继续专注")).toBeNull();
   });
 
   it("keeps advanced connection fields behind the settings accordion", async () => {
@@ -532,7 +775,7 @@ describe("desktop interaction model", () => {
     const save = vi.spyOn(backend, "saveDataSources");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
-    expect(screen.getByText("本地控制 · 版本 0.1.23")).toBeTruthy();
+    expect(screen.getByText("本地控制 · 版本 0.1.24")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
 
     const okrModes = screen.getByRole("group", { name: "OKR 数据来源" });
@@ -711,12 +954,11 @@ describe("desktop interaction model", () => {
   it("does not recommend ended tasks and directs an empty day to task creation", async () => {
     const user = userEvent.setup();
     const before = await getDashboardState();
-    const activeTaskIds = before.tasks
-      .filter((item) => item.status !== "completed" && item.status !== "cancelled")
-      .map((item) => item.id);
+    const activeTasks = before.tasks
+      .filter((item) => item.status !== "completed" && item.status !== "cancelled" && !item.codexThreadId);
 
     try {
-      await Promise.all(activeTaskIds.map((id) => toggleTask(id, true)));
+      await Promise.all(activeTasks.map((task) => toggleTask(task.id, true, task.revision)));
       render(<App />);
 
       expect(await screen.findByRole("button", { name: "添加任务" })).toBeTruthy();
@@ -726,7 +968,11 @@ describe("desktop interaction model", () => {
       await user.click(screen.getByRole("button", { name: "添加任务" }));
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "任务标题" }));
     } finally {
-      await Promise.all(activeTaskIds.map((id) => toggleTask(id, false)));
+      const current = await getDashboardState();
+      await Promise.all(activeTasks.map((task) => {
+        const latest = current.tasks.find((item) => item.id === task.id)!;
+        return toggleTask(task.id, false, latest.revision);
+      }));
     }
   });
 
@@ -755,7 +1001,7 @@ describe("desktop interaction model", () => {
     expect(create).toHaveBeenCalledWith("整理发布说明", { addToToday: true });
   });
 
-  it("surfaces unplanned work through one task-management entry", async () => {
+  it("makes unplanned work directly actionable from the empty state", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
     const activeCount = dashboard.tasks.filter((item) => item.status !== "completed" && item.status !== "cancelled").length;
@@ -777,12 +1023,41 @@ describe("desktop interaction model", () => {
     );
 
     expect(screen.getByText("今天还没安排任务")).toBeTruthy();
-    expect(screen.getByText(`待办池还有 ${activeCount} 项未完成任务，可从下方选择加入今天。`)).toBeTruthy();
+    expect(screen.getByText(`待办池还有 ${activeCount} 项未完成任务，选好后即可开始。`)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /等待确认目标路径/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "管理任务" }));
+    await user.click(screen.getByRole("button", { name: "选择任务加入今天" }));
     expect(screen.getByRole("dialog", { name: "管理任务" })).toBeTruthy();
     expect(screen.getByText("在一处处理任务")).toBeTruthy();
     expect(screen.getByText("勾选加入今天；完成、目标归属和删除都在对应任务行内处理。")).toBeTruthy();
+  });
+
+  it("makes the header sync conflict status an explicit route to resolution", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    dashboard.sync.conflictEvents = 9;
+    vi.spyOn(backend, "getDashboardState").mockResolvedValue(dashboard);
+    vi.spyOn(backend, "listSyncIssues").mockResolvedValue([{
+      eventId: "event-delete-1",
+      eventType: "task.delete",
+      entityId: "task-old",
+      createdAt: "2026-07-20T07:20:00.000Z",
+      error: "revision conflict",
+    }]);
+    vi.spyOn(backend, "listSyncRecovery").mockResolvedValue([]);
+
+    render(<App />);
+
+    const conflictStatus = await screen.findByRole("button", { name: "9 个同步冲突，打开同步设置处理" });
+    expect(screen.getByText("9 冲突 · 处理")).toBeTruthy();
+    await user.click(conflictStatus);
+
+    const syncGroup = await screen.findByRole("button", { name: /同步与数据/ });
+    expect(syncGroup.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText("task.delete")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试本地修改" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "采用服务端" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "归档后采用" })).toBeTruthy();
+    expect(screen.getByText("不会批量丢弃本地修改")).toBeTruthy();
   });
 
   it("separates plan selection from completion and folds completed history", async () => {
@@ -932,13 +1207,13 @@ describe("desktop interaction model", () => {
     await user.click(within(dialog).getByRole("button", { name: "删除任务 补齐截图隐私设置" }));
     await user.click(await screen.findByRole("button", { name: /^删除任务$/ }));
 
-    expect(remove).toHaveBeenCalledWith("task-privacy");
+    expect(remove).toHaveBeenCalledWith("task-privacy", "local");
     await waitFor(() => expect(within(dialog).queryByText("补齐截图隐私设置")).toBeNull());
 
     await user.click(within(dialog).getByRole("button", { name: "删除任务 完成菜单栏番茄钟" }));
     await user.click(await screen.findByRole("button", { name: /^删除任务$/ }));
 
-    expect(remove).toHaveBeenNthCalledWith(2, "task-desktop");
+    expect(remove).toHaveBeenNthCalledWith(2, "task-desktop", "local");
     await waitFor(() => expect(within(dialog).queryByText("完成菜单栏番茄钟")).toBeNull());
     expect(within(dialog).queryByText("补齐截图隐私设置")).toBeNull();
   });
@@ -946,13 +1221,14 @@ describe("desktop interaction model", () => {
   it("manually completes a task from the unified task manager", async () => {
     const user = userEvent.setup();
     const toggle = vi.spyOn(backend, "toggleTask").mockResolvedValue();
+    const privacyRevision = (await getDashboardState()).tasks.find((item) => item.id === "task-privacy")!.revision;
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "管理任务" }));
     const dialog = await screen.findByRole("dialog", { name: "管理任务" });
     await user.click(within(dialog).getByRole("button", { name: "标记任务已完成 补齐截图隐私设置" }));
 
-    expect(toggle).toHaveBeenCalledWith("task-privacy", true);
+    expect(toggle).toHaveBeenCalledWith("task-privacy", true, privacyRevision, false);
     const activePool = within(dialog).getByLabelText("未完成任务待办池");
     await waitFor(() => expect(within(activePool).queryByText("补齐截图隐私设置")).toBeNull());
     await user.click(within(dialog).getByText("历史已完成"));
@@ -972,7 +1248,7 @@ describe("desktop interaction model", () => {
     expect(within(confirmation).getByText(/从飞书和心魔中永久删除，此操作不可撤销/)).toBeTruthy();
     await user.click(within(confirmation).getByRole("button", { name: "删除飞书任务" }));
 
-    expect(remove).toHaveBeenCalledWith("task-provider");
+    expect(remove).toHaveBeenCalledWith("task-provider", "feishu");
     await waitFor(() => expect(sync).toHaveBeenCalledOnce());
   });
 
@@ -1015,7 +1291,7 @@ describe("desktop interaction model", () => {
     expect(confirmAction).toBeTypeOf("function");
     await act(async () => { await confirmAction?.(); });
 
-    expect(remove).toHaveBeenCalledWith("task-conflict");
+    expect(remove).toHaveBeenCalledWith("task-conflict", "feishu");
     expect(onDeleted).toHaveBeenCalledWith(conflictedTask);
     await waitFor(() => expect(screen.queryByText("同步冲突任务")).toBeNull());
   });

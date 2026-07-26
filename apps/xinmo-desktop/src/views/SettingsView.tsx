@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import desktopPackage from "../../package.json";
 import {
-  discardSyncConflicts,
   getScreenCapturePermission,
   getSyncConfig,
   getVisionConfig,
   getPetEnabled,
   isTauri,
+  listSyncIssues,
+  listSyncRecovery,
   openScreenCaptureSettings,
   publishCompanionTestMessage,
   refreshSupervisionSchedule,
   requestScreenCapturePermission,
+  resolveSyncIssue,
   saveDataSources,
   saveSyncConfig,
   saveVisionConfig,
@@ -27,7 +29,7 @@ import {
 import { cronForTime, cronTime, scheduleRunLabel, scheduleStatusLabel, supervisionSlotLabel } from "../lib/format";
 import { supervisionCopy } from "../lib/supervision-copy";
 import { useConfirmation } from "../components/Confirmation";
-import type { DashboardState, DesktopSupervisionSchedule, ProductivityDataSources, SyncConfig, VisionConfig } from "../types";
+import type { DashboardState, DesktopSupervisionSchedule, ProductivityDataSources, SyncConfig, SyncIssue, SyncIssueResolution, SyncProviderReadError, SyncRecoveryEntry, VisionConfig } from "../types";
 
 export type SettingsGroup = "focus" | "schedule" | "data" | "sync";
 
@@ -50,6 +52,8 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   const tokenInputRef = useRef<HTMLInputElement>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string>();
+  const [syncIssues, setSyncIssues] = useState<SyncIssue[]>([]);
+  const [syncRecovery, setSyncRecovery] = useState<SyncRecoveryEntry[]>([]);
   const [capturePermission, setCapturePermission] = useState<"checking" | "granted" | "missing">(isTauri ? "checking" : "granted");
   const [captureTestActive, setCaptureTestActive] = useState(false);
   const [petEnabled, setPetEnabledState] = useState(false);
@@ -125,10 +129,24 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   }, [refreshCapturePermission]);
 
   useEffect(() => {
-    void Promise.all([getSyncConfig(), getVisionConfig()])
-      .then(([sync, vision]) => { setSyncConfig(sync); setVisionConfig(vision); })
+    void Promise.all([getSyncConfig(), getVisionConfig(), listSyncIssues(), listSyncRecovery()])
+      .then(([sync, vision, issues, recovery]) => {
+        setSyncConfig(sync);
+        setVisionConfig(vision);
+        setSyncIssues(issues);
+        setSyncRecovery(recovery);
+      })
       .catch((reason) => setSyncMessage(reason instanceof Error ? reason.message : String(reason)));
   }, []);
+  useEffect(() => {
+    if (openGroup !== "sync") return;
+    void Promise.all([listSyncIssues(), listSyncRecovery()])
+      .then(([issues, recovery]) => {
+        setSyncIssues(issues);
+        setSyncRecovery(recovery);
+      })
+      .catch((reason) => setSyncMessage(reason instanceof Error ? reason.message : String(reason)));
+  }, [dashboard.sync.conflictEvents, openGroup]);
   useEffect(() => {
     if (!scheduleDirty) {
       setScheduleDraft(dashboard.supervisionSchedule);
@@ -249,8 +267,12 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
     setSyncBusy(true);
     try {
       await syncNow();
-      const [config] = await Promise.all([getSyncConfig(), refresh()]);
+      const [config, , issues, recovery] = await Promise.all([
+        getSyncConfig(), refresh(), listSyncIssues(), listSyncRecovery(),
+      ]);
       setSyncConfig(config);
+      setSyncIssues(issues);
+      setSyncRecovery(recovery);
       setVisionConfig(await getVisionConfig());
       setSyncMessage("同步完成");
     } catch (reason) {
@@ -279,18 +301,41 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
       setSyncBusy(false);
     }
   };
-  const acceptServerState = () => {
+  const resolveIssue = (issue: SyncIssue, strategy: SyncIssueResolution) => {
+    const labels: Record<SyncIssueResolution, { title: string; message: string; confirmLabel: string }> = {
+      retry_local: {
+        title: "重试这条本地修改？",
+        message: `会归档旧事件，再用新事件 ID 重试“${issue.eventType}”。其他冲突不会受影响。`,
+        confirmLabel: "归档并重试",
+      },
+      accept_server: {
+        title: "这条修改采用服务端状态？",
+        message: `只放弃“${issue.eventType}”这一个本地意图；原始载荷会先写入恢复台账，其他冲突保持不变。`,
+        confirmLabel: "采用服务端",
+      },
+      preserve_recovery: {
+        title: "归档这条修改并采用服务端？",
+        message: `会把“${issue.eventType}”及错误完整保存在恢复台账，然后采用服务端状态。`,
+        confirmLabel: "归档并采用",
+      },
+    };
+    const copy = labels[strategy];
     confirm({
-      title: "采用服务端状态？",
-      message: `将放弃 ${dashboard.sync.conflictEvents} 条尚未同步成功的本地修改。创建类版本冲突会由应用自动重试，只有确认不再需要本地修改时才继续。`,
-      confirmLabel: "放弃本地修改",
-      destructive: true,
+      ...copy,
+      destructive: strategy !== "retry_local",
       action: async () => {
         setSyncBusy(true);
         try {
-          await discardSyncConflicts();
-          await refresh();
-          setSyncMessage("已采用服务端状态");
+          const result = await resolveSyncIssue(issue.eventId, strategy);
+          const [, issues, recovery] = await Promise.all([refresh(), listSyncIssues(), listSyncRecovery()]);
+          setSyncIssues(issues);
+          setSyncRecovery(recovery);
+          const completedMessage = strategy === "retry_local"
+            ? "已归档旧事件并重新排队"
+            : "已安全归档并采用服务端状态";
+          setSyncMessage(result.syncError
+            ? `${completedMessage}；立即同步未完成：${result.syncError}`
+            : completedMessage);
         } catch (reason) {
           setSyncMessage(reason instanceof Error ? reason.message : String(reason));
         } finally {
@@ -615,7 +660,28 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
           </div>
             </div>}
             <div className="setting-row"><div><strong>任务来源</strong><span>桌面端保存本地缓存，不替代原始数据</span></div><span className="provider-label">{dashboard.sync.provider}</span></div>
-            <div className="setting-row"><div><strong>同步队列</strong><span>{dashboard.sync.lastSyncedAt ? `最近同步 ${new Date(dashboard.sync.lastSyncedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` : "尚未同步"}</span></div>{dashboard.sync.conflictEvents ? <button className="text-button conflict-action" onClick={acceptServerState} disabled={syncBusy}>采用服务端</button> : <span className="count-label">{dashboard.sync.pendingEvents}</span>}</div>
+            <div className="setting-row"><div><strong>同步队列</strong><span>{dashboard.sync.lastSyncedAt ? `最近同步 ${new Date(dashboard.sync.lastSyncedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` : "尚未同步"}</span></div><span className="count-label">{dashboard.sync.conflictEvents ? `${dashboard.sync.conflictEvents} 冲突` : dashboard.sync.pendingEvents}</span></div>
+            {dashboard.sync.coverage && Object.entries(dashboard.sync.coverage).some(([, item]) => item.status !== "complete") && <div className="sync-coverage-warning" role="status">
+              <AlertTriangle size={15} />
+              <div><strong>服务端数据读取不完整</strong><span>本地缓存已保留，不会因 Provider 暂时不可用而被删除。</span>
+                {Object.entries(dashboard.sync.coverage).flatMap(([collection, item]) =>
+                  (item.providerErrors ?? []).map((error: SyncProviderReadError) => <small key={`${collection}-${error.provider}-${error.code}`}>{collection} · {error.provider}: {error.message}</small>))}
+              </div>
+            </div>}
+            {syncIssues.length > 0 && <div className="sync-issues" aria-label="同步冲突列表">
+              <div className="sync-issues__heading"><strong>逐条处理同步冲突</strong><span>不会批量丢弃本地修改</span></div>
+              {syncIssues.map((issue) => <article className="sync-issue" key={issue.eventId}>
+                <div><strong>{issue.eventType}</strong><span>{issue.entityId ?? issue.eventId}</span>{issue.error && <small>{issue.error}</small>}</div>
+                <div className="sync-issue__actions">
+                  <button className="text-button" onClick={() => resolveIssue(issue, "retry_local")} disabled={syncBusy}>重试本地修改</button>
+                  <button className="text-button conflict-action" onClick={() => resolveIssue(issue, "accept_server")} disabled={syncBusy}>采用服务端</button>
+                  <button className="text-button" onClick={() => resolveIssue(issue, "preserve_recovery")} disabled={syncBusy}>归档后采用</button>
+                </div>
+              </article>)}
+            </div>}
+            {syncRecovery.length > 0 && <details className="sync-recovery"><summary>恢复台账 · {syncRecovery.length}</summary>
+              <div>{syncRecovery.slice(0, 20).map((entry) => <p key={entry.id}><strong>{entry.eventType}</strong><span>{new Date(entry.archivedAt).toLocaleString("zh-CN")} · {entry.resolution}</span></p>)}</div>
+            </details>}
           </div>}
         </section>
       </div>

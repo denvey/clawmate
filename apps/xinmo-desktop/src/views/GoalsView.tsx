@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
-import { createKeyResult, createObjective, createProject, createTask, deleteKeyResult, deleteObjective, endFocusSession, openExternalUrl, toggleTask } from "../lib/backend";
+import { createKeyResult, createObjective, createProject, createTask, deleteKeyResult, deleteObjective, openExternalUrl, toggleTask } from "../lib/backend";
 import { FEISHU_OKR_HOME_URL, FEISHU_TASK_HOME_URL, hasDirectOkrExternalTarget, okrExternalTarget } from "../lib/external-links";
 import { dueLabel } from "../lib/format";
 import type { ActionRunner } from "../lib/actions";
@@ -48,8 +48,7 @@ export function GoalsView({ dashboard, busy, onOpenTask, onStartTask, onPause, o
     const completing = task.status !== "completed" && task.status !== "cancelled";
     const completingActive = completing && focus.taskId === task.id && focus.status !== "idle";
     const execute = () => void run(`goal-toggle-${task.id}`, async () => {
-      if (completingActive) await endFocusSession("completed");
-      await toggleTask(task.id, completing);
+      await toggleTask(task.id, completing, task.revision, completingActive);
     }, completing ? "任务已完成" : "任务已重开");
     if (completingActive) {
       confirm({

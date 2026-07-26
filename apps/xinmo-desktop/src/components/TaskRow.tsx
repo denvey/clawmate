@@ -28,7 +28,7 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
         onClick={() => onToggle(task)}
         disabled={busy || acceptanceRequired}
         aria-label={acceptanceRequired ? `${task.title} 需要先完成人工验收` : `${ended ? "重开任务" : "完成任务"} ${task.title}`}
-        title={acceptanceRequired ? "请先返回 Codex 完成人工验收" : ended ? "重新打开任务" : "标记任务已完成"}
+        title={acceptanceRequired ? "打开任务，确认人工验收后完成" : ended ? "重新打开任务" : "标记任务已完成"}
       >
         {ended && <Check size={14} />}
       </button>

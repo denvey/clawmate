@@ -22,11 +22,12 @@ export async function applyObserverRuntimeAction(
           taskId: action.taskId,
           description: action.description,
           project: action.project,
+          startedAt: action.startedAt,
         }),
       };
     }
     case "time.stop":
-      return { timeEntry: await runtime.time.stop() };
+      return { timeEntry: await runtime.time.stop(action.stoppedAt) };
     case "supervision_schedule.apply":
       await runtime.supervisionSchedules.apply({
         timezone: action.timezone,

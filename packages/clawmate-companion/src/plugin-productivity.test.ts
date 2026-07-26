@@ -51,6 +51,7 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
     assert.ok(names.includes(name), `missing ${name}`);
   }
   assert.deepEqual(gatewayMethods, [
+    "xinmo.observer.handshake",
     "xinmo.observer.snapshot",
     "xinmo.observer.pushActions",
     "xinmo.observer.uploadActivity",

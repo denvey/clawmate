@@ -39,13 +39,13 @@ export function CaptureToast() {
 
   return (
     <main className="capture-toast" role="alert">
-      <div className="capture-toast__icon"><Eye size={20} /></div>
+      <div className="capture-toast__icon"><Eye size={17} /></div>
       <div className="capture-toast__body">
         <strong>{countdown} 秒后截屏</strong>
         <span>仅保留活动摘要，原图随后删除</span>
       </div>
       <button className="icon-button" onClick={cancel} aria-label="取消截屏" title="取消截屏（Esc）">
-        <X size={18} />
+        <X size={15} />
       </button>
       <div className="capture-toast__progress" style={{ transform: `scaleX(${countdown / 5})` }} />
     </main>

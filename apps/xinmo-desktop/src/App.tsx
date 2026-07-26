@@ -149,8 +149,8 @@ function MainApp() {
     setConfirmation(options);
   }, []);
 
-  const confirmCurrentAction = () => {
-    const action = confirmation?.action;
+  const confirmCurrentAction = (selectedAction?: () => void | Promise<void>) => {
+    const action = selectedAction ?? confirmation?.action;
     setConfirmation(undefined);
     if (action) void action();
   };
@@ -180,12 +180,20 @@ function MainApp() {
     }
   };
 
-  const pauseCurrent = () => { void run("pause-focus", pauseFocusSession, "专注与监督已暂停"); };
+  const pauseCurrent = () => {
+    const isBreak = dashboard?.focusSession.phase !== "focus";
+    void run("pause-focus", pauseFocusSession, isBreak ? "休息已暂停" : "专注与监督已暂停");
+  };
   const resumeCurrent = () => {
+    const focus = dashboard?.focusSession;
+    const isBreak = focus?.phase !== "focus";
+    const success = isBreak
+      ? focus?.status === "idle" ? "已开始休息" : "已继续休息"
+      : dashboard?.legacyTimeEntry ? "已保存独立计时并继续专注" : "已继续专注";
     void run(
       "resume-focus",
       resumeFocusSession,
-      dashboard?.legacyTimeEntry ? "已保存独立计时并继续专注" : "已继续专注",
+      success,
     );
   };
   const endCurrent = () => {
@@ -207,7 +215,7 @@ function MainApp() {
 
   const syncLabel = useMemo(() => {
     if (!dashboard) return "连接中";
-    if (dashboard.sync.conflictEvents > 0) return `${dashboard.sync.conflictEvents} 冲突`;
+    if (dashboard.sync.conflictEvents > 0) return `${dashboard.sync.conflictEvents} 冲突 · 处理`;
     return dashboard.sync.pendingEvents > 0 ? `${dashboard.sync.pendingEvents} 待同步` : "已同步";
   }, [dashboard]);
 
@@ -218,7 +226,15 @@ function MainApp() {
     <main className="app-shell">
       <header className="app-header">
         <div className="brand-copy"><strong>心魔</strong><span>Xinmo</span></div>
-        <button className="header-status" onClick={() => dashboard.sync.conflictEvents && openSettings("sync")} disabled={!dashboard.sync.conflictEvents}>
+        <button
+          className="header-status"
+          onClick={() => dashboard.sync.conflictEvents && openSettings("sync")}
+          disabled={!dashboard.sync.conflictEvents}
+          aria-label={dashboard.sync.conflictEvents
+            ? `${dashboard.sync.conflictEvents} 个同步冲突，打开同步设置处理`
+            : `${headerDate()}，${syncLabel}`}
+          title={dashboard.sync.conflictEvents ? "打开同步设置处理冲突" : undefined}
+        >
           <strong>{headerDate()}</strong>
           <span className={`sync-label ${dashboard.sync.conflictEvents ? "has-conflict" : dashboard.sync.pendingEvents ? "has-pending" : ""}`}>{syncLabel}</span>
         </button>

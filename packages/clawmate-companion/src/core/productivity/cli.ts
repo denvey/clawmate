@@ -90,9 +90,11 @@ function runJsonCommandOnce(command: string, args: string[], options: JsonComman
           const commandError = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
           commandError.stdout = stdout;
           commandError.stderr = stderr;
-          reject(new ClawMateError(commandErrorMessage(commandError, args), {
+          const message = commandErrorMessage(commandError, args);
+          reject(new ClawMateError(message, {
             code: commandError.code === "ENOENT" ? "XINMO_CLI_NOT_FOUND" : "XINMO_CLI_FAILED",
             details: { command, args: redactedArgs(args), exitCode: "code" in error ? error.code : undefined },
+            transient: commandError.code !== "ENOENT" && isTransientCliError(new Error(message)),
           }));
           return;
         }
