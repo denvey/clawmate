@@ -46,6 +46,15 @@ tauri_panel! {
     })
 }
 
+/// Wakes the sync scheduler as soon as a local mutation lands in the outbox, so
+/// a queued action does not wait out the fallback tick. There is exactly one
+/// scheduler per process, so a process-global signal keeps `enqueue` free of an
+/// `AppState` parameter it would otherwise have to thread through 26 call sites.
+/// Signalling while a write transaction is still open is safe: `AppState::db`
+/// is a single mutex-guarded connection, so a woken sync blocks on that mutex
+/// until the transaction commits and can never observe a partial batch.
+pub(crate) static SYNC_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 pub(crate) struct AppState {
     pub(crate) db: Mutex<Connection>,
     pub(crate) sync_gate: tokio::sync::Mutex<()>,
@@ -477,6 +486,10 @@ struct DesktopCompanion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selfie_path: Option<String>,
     overdue_frogs: i64,
+    /// Task the companion's line points at, so the card can open it. Optional:
+    /// neutral moods anchor to nothing, and older snapshots omit it entirely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor_task_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -505,6 +518,11 @@ struct SyncState {
     pending_events: i64,
     conflict_events: i64,
     last_synced_at: Option<String>,
+    /// Last automatic-sync failure, so Today can report a stalled queue instead
+    /// of showing a pending count that never moves.
+    last_error: Option<String>,
+    /// When automatic retries resume. Present only while backoff is active.
+    next_retry_at: Option<String>,
     coverage: Option<Value>,
 }
 
@@ -1061,6 +1079,10 @@ fn enqueue(
             params![Uuid::new_v4().to_string(), event_type, payload.to_string(), now_iso(), base_revision],
         )
         .map_err(|error| error.to_string())?;
+    // Every caller of `enqueue` is a user- or app-initiated mutation. The
+    // conflict requeues inside `sync_once` write to the outbox directly and
+    // deliberately do not signal, so a failing batch cannot spin the scheduler.
+    SYNC_WAKE.notify_one();
     Ok(())
 }
 
@@ -2794,6 +2816,10 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let provider = setting(&connection, "sync.provider")?.unwrap_or_else(|| "Local".into());
     let data_sources = load_data_sources(&connection)?;
     let last_synced_at = setting(&connection, "sync.last_synced_at")?;
+    // Both settings are cleared by writing an empty string, so treat blank as absent.
+    let sync_last_error = setting(&connection, "sync.last_error")?.filter(|value| !value.is_empty());
+    let sync_next_retry_at =
+        setting(&connection, "sync.next_retry_at")?.filter(|value| !value.is_empty());
     let coverage = setting(&connection, "sync.coverage")?
         .and_then(|value| serde_json::from_str::<Value>(&value).ok());
     let workspace_id =
@@ -2915,6 +2941,8 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
             pending_events,
             conflict_events,
             last_synced_at,
+            last_error: sync_last_error,
+            next_retry_at: sync_next_retry_at,
             coverage,
         },
     })

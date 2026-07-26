@@ -82,6 +82,12 @@ The OpenClaw Gateway is the trusted service boundary. Possession of the Gateway 
 
 ## Change History
 
+### 2026-07-26 - State-driven Today and event-driven sync
+
+Replaced poll-only synchronization with a wake signal raised by every outbox write, coalesced over one second and backed by a fifteen-second fallback tick. A scheduled pass now waits for the sender gate instead of abandoning the attempt on contention, so contention is no longer indistinguishable from failure; `force` narrowed to mean only "ignore the retry window". Lowered the retry ceiling from five minutes to one, surfaced `lastError`/`nextRetryAt` on the dashboard, and made the header chip always actionable — it was previously disabled in exactly the state where a manual retry was the only recovery.
+
+Today now renders planning, focusing, or break layouts instead of stacking six panels unconditionally. The timer collapses to one row while idle, the day band became a sibling of the focus card rather than its child, and the planned/completed/tracked/streak matrix was deleted as a duplicate of the Records stats card. Focus control intent moved into a pure `focusIntent()` function so the icon, label, and action can no longer disagree. AI suggestions left the home surface for the plan drawer, which merges externally-planned task ids into its selection so accepting a suggestion while the drawer is open survives a later save. The companion snapshot gained a deterministic `anchorTaskId`, letting the card name the frog it means and open it.
+
 ### 2026-07-22 - Observer v3, per-event recovery, and durable task links
 
 Added the v3 handshake, device timezone, partial-snapshot coverage guards, entity revision rollback protection, and ACK/snapshot separation. Replaced bulk conflict abandonment with per-event retry/adopt/archive controls and a visible recovery ledger. Persisted logical Local/Feishu links, synchronized completion/reopen across both Providers, and required a chosen deletion scope.

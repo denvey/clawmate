@@ -992,7 +992,11 @@ test("observer v3 exposes workspace projects and rejects legacy clients", async 
   const objective = await runtime.okr.createObjective({ title: "个人目标" });
   const kr = await runtime.okr.createKeyResult({ objectiveId: objective.id, title: "关键结果" });
   await runtime.projects.create({ title: "执行项目", primaryKeyResultId: kr.id });
-  const service = new ObserverSyncService({ agentId: "xixi", rootDir, runtime });
+  // Pin `now` so the effective date is deterministic. 16:40Z on the 21st is
+  // 00:40 on the 22nd in Asia/Shanghai, so this still asserts that the device
+  // timezone — not UTC and not the host's — decides the date.
+  const now = new Date("2026-07-21T16:40:00.000Z");
+  const service = new ObserverSyncService({ agentId: "xixi", rootDir, runtime, now: () => now });
   const snapshot = await service.getSnapshot(device);
   assert.equal(snapshot.protocolVersion, "3");
   assert.equal(snapshot.workspaceRevision, snapshot.revision);

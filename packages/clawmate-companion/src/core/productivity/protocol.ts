@@ -101,6 +101,11 @@ export interface ObserverCompanionSnapshot {
   messages: ObserverCompanionMessage[];
   selfiePath?: string;
   overdueFrogs: number;
+  /**
+   * 角色这句话具体指向的那条任务，由代码确定性挑选（push=最早逾期的青蛙，
+   * care=最近吃掉的青蛙）。桌面据此把角色卡变成可点入口；解析不到就静态展示。
+   */
+  anchorTaskId?: string;
 }
 
 export interface ObserverStateSnapshot {

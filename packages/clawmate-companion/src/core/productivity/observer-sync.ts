@@ -305,6 +305,8 @@ export class ObserverSyncService {
           summary: daily.summary,
           selfiePath: context.selfiePath,
           messages: context.messages,
+          overdueTasks: daily.overdueTasks,
+          tasks: stableTasks,
         });
       }
     } catch {

@@ -140,8 +140,8 @@ describe("desktop interaction model", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "管理任务" }));
-    expect(screen.getByRole("dialog", { name: "管理任务" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "安排今天" }));
+    expect(screen.getByRole("dialog", { name: "安排今天" })).toBeTruthy();
     expect(screen.getByDisplayValue("先写下今天的意图")).toBeTruthy();
   });
 
@@ -1026,9 +1026,9 @@ describe("desktop interaction model", () => {
     expect(screen.getByText(`待办池还有 ${activeCount} 项未完成任务，选好后即可开始。`)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /等待确认目标路径/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "选择任务加入今天" }));
-    expect(screen.getByRole("dialog", { name: "管理任务" })).toBeTruthy();
-    expect(screen.getByText("在一处处理任务")).toBeTruthy();
-    expect(screen.getByText("勾选加入今天；完成、目标归属和删除都在对应任务行内处理。")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "安排今天" })).toBeTruthy();
+    expect(screen.getByText("在一处安排今天")).toBeTruthy();
+    expect(screen.getByText("先看 AI 建议，再从待办池勾选加入今天；完成、目标归属和删除都在对应任务行内处理。")).toBeTruthy();
   });
 
   it("makes the header sync conflict status an explicit route to resolution", async () => {
@@ -1047,7 +1047,7 @@ describe("desktop interaction model", () => {
 
     render(<App />);
 
-    const conflictStatus = await screen.findByRole("button", { name: "9 个同步冲突，打开同步设置处理" });
+    const conflictStatus = await screen.findByRole("button", { name: /9 个同步冲突，打开同步设置处理/ });
     expect(screen.getByText("9 冲突 · 处理")).toBeTruthy();
     await user.click(conflictStatus);
 
@@ -1152,7 +1152,9 @@ describe("desktop interaction model", () => {
     const user = userEvent.setup();
     const accept = vi.spyOn(backend, "acceptDailyCandidates").mockResolvedValue();
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "AI 今日候选" })).toBeTruthy();
+    // Suggestions moved off the home surface into the plan drawer.
+    await user.click(await screen.findByRole("button", { name: /安排今天|选择任务加入今天/ }));
+    expect(await screen.findByRole("region", { name: /AI 建议/ })).toBeTruthy();
     const candidate = await screen.findByText(/同步闭环仍有缺口/);
     const row = candidate.closest("label");
     expect(row).toBeTruthy();
@@ -1164,11 +1166,12 @@ describe("desktop interaction model", () => {
   it("explains that a candidate must be selected after the default is cleared", async () => {
     const user = userEvent.setup();
     render(<App />);
+    await user.click(await screen.findByRole("button", { name: /安排今天|选择任务加入今天/ }));
     const candidate = await screen.findByText(/同步闭环仍有缺口/);
     const row = candidate.closest("label");
     expect(row).toBeTruthy();
     await user.click(within(row!).getByRole("checkbox"));
-    expect((screen.getByRole("button", { name: "先选择候选" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "先选择建议" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("creates projects from a KR and inherits context when adding an action", async () => {
@@ -1189,8 +1192,8 @@ describe("desktop interaction model", () => {
     const user = userEvent.setup();
     const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({ ...task, ...input }));
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "管理任务" }));
-    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
+    await user.click(await screen.findByRole("button", { name: "安排今天" }));
+    const dialog = await screen.findByRole("dialog", { name: "安排今天" });
     const select = within(dialog).getByRole("combobox");
     await user.selectOptions(select, "project:project-desktop");
     await user.click(within(dialog).getByRole("button", { name: "保存更改" }));
@@ -1202,8 +1205,8 @@ describe("desktop interaction model", () => {
     const remove = vi.spyOn(backend, "deleteTask").mockResolvedValue();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "管理任务" }));
-    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
+    await user.click(await screen.findByRole("button", { name: "安排今天" }));
+    const dialog = await screen.findByRole("dialog", { name: "安排今天" });
     await user.click(within(dialog).getByRole("button", { name: "删除任务 补齐截图隐私设置" }));
     await user.click(await screen.findByRole("button", { name: /^删除任务$/ }));
 
@@ -1224,8 +1227,8 @@ describe("desktop interaction model", () => {
     const privacyRevision = (await getDashboardState()).tasks.find((item) => item.id === "task-privacy")!.revision;
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "管理任务" }));
-    const dialog = await screen.findByRole("dialog", { name: "管理任务" });
+    await user.click(await screen.findByRole("button", { name: "安排今天" }));
+    const dialog = await screen.findByRole("dialog", { name: "安排今天" });
     await user.click(within(dialog).getByRole("button", { name: "标记任务已完成 补齐截图隐私设置" }));
 
     expect(toggle).toHaveBeenCalledWith("task-privacy", true, privacyRevision, false);
@@ -1302,8 +1305,8 @@ describe("desktop interaction model", () => {
     try {
       render(<App />);
 
-      await user.click(await screen.findByRole("button", { name: "管理任务" }));
-      const manager = await screen.findByRole("dialog", { name: "管理任务" });
+      await user.click(await screen.findByRole("button", { name: "安排今天" }));
+      const manager = await screen.findByRole("dialog", { name: "安排今天" });
       await user.click(within(manager).getByRole("checkbox", { name: "加入今日 完成心魔应用" }));
       await user.click(within(manager).getByRole("button", { name: "保存更改" }));
 

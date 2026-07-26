@@ -312,6 +312,8 @@ export interface DesktopCompanion {
   moodLine: string;
   /** 角色对用户说的一句心里话（push/care 叙事）。 */
   message: string;
+  /** 这句话具体指向的任务（push=最早逾期的青蛙，care=最近吃掉的青蛙），可能已不存在。 */
+  anchorTaskId?: string;
   /** 最近真正发送过的随机问候/休息问候。 */
   messages?: DesktopCompanionMessage[];
   /** 对话中最近生成的一张 selfie 本地路径；无则用静态立绘。 */
@@ -399,6 +401,10 @@ export interface DashboardState {
     pendingEvents: number;
     conflictEvents: number;
     lastSyncedAt?: string;
+    /** Last automatic-sync failure. Present while the queue is stalled. */
+    lastError?: string;
+    /** When automatic retries resume. Present only during backoff. */
+    nextRetryAt?: string;
     coverage?: SyncSnapshotCoverage;
   };
 }

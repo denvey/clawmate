@@ -33,7 +33,10 @@ export function buildObserverDailyState(input: ObserverDailyStateInput) {
     })
     .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
     .slice(0, 50);
-  return { summary: daily.summary, activitySummaries };
+  // `overdueTasks` is the exact list that produced `summary.overdueByTier`.
+  // Passing it on lets the companion anchor to a real task without repeating
+  // the overdue predicate, which would be free to drift from this one.
+  return { summary: daily.summary, overdueTasks: daily.overdueTasks, activitySummaries };
 }
 
 export async function applyObserverDailyPlanAction(

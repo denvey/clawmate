@@ -15,6 +15,7 @@ import {
 } from "./lib/backend";
 import { taskExternalTarget } from "./lib/external-links";
 import { headerDate } from "./lib/format";
+import { syncStatus } from "./lib/sync-status";
 import type { ActionRunner } from "./lib/actions";
 import {
   ConfirmationContext,
@@ -213,11 +214,16 @@ function MainApp() {
     }
   };
 
-  const syncLabel = useMemo(() => {
-    if (!dashboard) return "连接中";
-    if (dashboard.sync.conflictEvents > 0) return `${dashboard.sync.conflictEvents} 冲突 · 处理`;
-    return dashboard.sync.pendingEvents > 0 ? `${dashboard.sync.pendingEvents} 待同步` : "已同步";
-  }, [dashboard]);
+  const sync = useMemo(() => syncStatus(dashboard?.sync), [dashboard?.sync]);
+
+  // The companion only becomes an entry point when the task it names still
+  // exists — a deleted or already-synced-away anchor falls back to a plain card.
+  const companionAnchor = useMemo(() => {
+    const anchorId = dashboard?.companion?.anchorTaskId;
+    if (!anchorId) return undefined;
+    const task = dashboard?.tasks.find((item) => item.id === anchorId);
+    return task ? { title: task.title, onOpen: () => setEditingTaskId(task.id) } : undefined;
+  }, [dashboard?.companion?.anchorTaskId, dashboard?.tasks]);
 
   if (!dashboard) return <main className="loading-state"><TimerReset size={24} /><span>{error ?? "正在读取本地状态"}</span></main>;
 
@@ -228,15 +234,15 @@ function MainApp() {
         <div className="brand-copy"><strong>心魔</strong><span>Xinmo</span></div>
         <button
           className="header-status"
-          onClick={() => dashboard.sync.conflictEvents && openSettings("sync")}
-          disabled={!dashboard.sync.conflictEvents}
-          aria-label={dashboard.sync.conflictEvents
-            ? `${dashboard.sync.conflictEvents} 个同步冲突，打开同步设置处理`
-            : `${headerDate()}，${syncLabel}`}
-          title={dashboard.sync.conflictEvents ? "打开同步设置处理冲突" : undefined}
+          onClick={() => {
+            if (sync.action === "openSyncSettings") openSettings("sync");
+            else void run("header-sync-now", syncNow, "已请求立即同步");
+          }}
+          aria-label={`${headerDate()}，${sync.detail}`}
+          title={sync.title}
         >
           <strong>{headerDate()}</strong>
-          <span className={`sync-label ${dashboard.sync.conflictEvents ? "has-conflict" : dashboard.sync.pendingEvents ? "has-pending" : ""}`}>{syncLabel}</span>
+          <span className={`sync-label is-${sync.kind}`}>{sync.label}</span>
         </button>
         <div className="header-actions">
           <button className="icon-button" onClick={() => openSettings("focus")} aria-label="打开设置" title="设置">
@@ -262,7 +268,9 @@ function MainApp() {
       )}
 
       <div className="app-content">
-        {view !== "settings" && dashboard.companion && <CompanionCard companion={dashboard.companion} />}
+        {view !== "settings" && dashboard.companion && (
+          <CompanionCard companion={dashboard.companion} anchor={companionAnchor} />
+        )}
         {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
         {view === "goals" && <GoalsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} />}
         {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => setView("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}

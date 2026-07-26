@@ -11,7 +11,7 @@ OpenClaw can run remotely and does not need to be installed on the user's Mac. A
 ## Responsibilities
 
 - Show confirmed today tasks tiered as frogs/habits/side chores (at most three frogs a day), selectable AI candidates, quick task capture, editable local Objective/KR paths, merged Feishu goal snapshots, execution paths, and sync state.
-- Render the 心魔 companion card (relationship stage, willpower level, a companion sentence, and a push/care two-faced tone that shifts the card's color) from the Observer companion snapshot; offer an optional draggable, always-on-top floating pet with a Codex-compatible v2 sprite atlas (8 columns × 11 rows, 192 × 208 cells), task-state animations, pointer gaze, and portrait/icon fallback. On macOS, the pet uses a non-activating native panel so it remains visible across normal and full-screen Spaces.
+- Render the 心魔 companion card (relationship stage, willpower level, a companion sentence naming the task it refers to, an optional entry point into that task, and a push/care two-faced tone that shifts the card's color) from the Observer companion snapshot; offer an optional draggable, always-on-top floating pet with a Codex-compatible v2 sprite atlas (8 columns × 11 rows, 192 × 208 cells), task-state animations, pointer gaze, and portrait/icon fallback. On macOS, the pet uses a non-activating native panel so it remains visible across normal and full-screen Spaces.
 - Configure, explicitly confirm, deploy, and inspect morning, check-in, evening, and companion-contact jobs on the OpenClaw Gateway host.
 - Start, pause, resume, persist, and review unified focus sessions while keeping the menu-bar timer visible.
 - Cache Objective/KR/Project snapshots, classification metadata, daily candidates/jobs, task links, and queued actions in SQLite.
@@ -43,11 +43,17 @@ The Desktop app is not a second task authority, does not store Feishu/Toggl toke
 
 Normal use does not require configuring Gateway sync:
 
-1. Open **Today**. Select AI candidates and click **Add to Today**, or capture a task without automatically changing today's plan.
+1. Open **Today**. Type a task to capture it directly, or open **安排今天** to review AI suggestions, pull work out of the backlog, and order the day. The drawer entry shows a badge when suggestions are waiting.
 2. Use the trailing play button to start focus. This also starts time tracking and, when enabled, supervision.
 3. Pause or resume from the focus panel, task row, Records view, or tray menu. Paused and break time is never supervised.
 4. Open **Records** to review session duration, segments, and activity summaries. Sessions that cross midnight remain visible on the day they end.
 5. Open Settings for supervision/privacy, daily contact, goal/task data-source policy, or advanced sync configuration.
+
+Today renders one of three layouts rather than stacking every panel at once. While planning, the day band leads and the timer is a single row, because a stopped clock does not need the hero slot and the tray already carries a live countdown. While focusing, the timer expands and the latest supervision result sits beside it. During a break, supervision is hidden entirely, since breaks are never captured.
+
+The header status chip is always actionable. It reports conflicts, a stalled queue, a pending count, or a settled queue, in that order; every state except conflicts triggers an immediate sync on click. A local edit no longer waits for a poll — writing to the outbox wakes the sync scheduler, with a one-second delay that batches a burst of edits into a single send, and a fifteen-second fallback tick behind it. Automatic retries back off to at most a minute, and any sync you start yourself ignores that window.
+
+When the companion has something specific to say, its card names the task and becomes clickable: pushing, it points at the earliest overdue frog; caring, at the frog you most recently finished. If that task no longer exists the card stays a plain status card.
 
 The screenshot supervision interval can be adjusted from 1 to 60 minutes. One-minute checks are intended for short debugging or high-intensity supervision and will use more model calls when OpenClaw AI analysis is enabled.
 

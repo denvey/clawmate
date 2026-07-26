@@ -693,6 +693,9 @@ struct GatewayCompanion {
     selfie_path: Option<String>,
     #[serde(default)]
     overdue_frogs: i64,
+    /// Task the companion's line points at. Absent on older plugin versions.
+    #[serde(default)]
+    anchor_task_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2285,6 +2288,7 @@ fn desktop_companion_from_gateway(companion: &GatewayCompanion) -> DesktopCompan
             .collect(),
         selfie_path: companion.selfie_path.clone(),
         overdue_frogs: companion.overdue_frogs,
+        anchor_task_id: companion.anchor_task_id.clone(),
     }
 }
 
@@ -2974,6 +2978,9 @@ fn remap_in_memory_focus(state: &AppState, aliases: &[TaskIdAlias]) {
     }
 }
 
+/// Ceiling for automatic retry backoff, in seconds.
+const SYNC_MAX_BACKOFF_SECONDS: i64 = 60;
+
 fn record_failure(
     connection: &Connection,
     events: &[OutboxEvent],
@@ -2996,7 +3003,10 @@ fn record_failure(
             .unwrap_or(1);
         max_attempts = max_attempts.max(attempts);
     }
-    let delay_seconds = (2_i64.pow(max_attempts.min(8) as u32)).min(300);
+    // Bounded at a minute: backoff only paces automatic retries, and a longer
+    // ceiling made a single transient failure look like a dead queue. Any
+    // user-initiated sync bypasses this window entirely.
+    let delay_seconds = (2_i64.pow(max_attempts.min(8) as u32)).min(SYNC_MAX_BACKOFF_SECONDS);
     write_setting(connection, "sync.last_error", error)?;
     write_setting(
         connection,
@@ -3013,19 +3023,19 @@ fn record_preflight_failure(connection: &Connection, error: &str) -> Result<(), 
     write_setting(connection, "sync.next_retry_at", "")
 }
 
+/// Runs one sync pass. `force` means only "ignore the retry backoff window" and
+/// marks a user-initiated attempt; it no longer selects a locking strategy,
+/// because every caller must wait for the sender gate rather than give up on it.
 pub(crate) async fn sync_once(app: &AppHandle, force: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     // A pending outbox batch must have at most one sender. Otherwise the
     // scheduler, a manual sync and a Pomodoro-triggered sync can post the same
     // event ID concurrently and race the Gateway's idempotency ledger.
-    let _sync_guard = if force {
-        state.sync_gate.lock().await
-    } else {
-        match state.sync_gate.try_lock() {
-            Ok(guard) => guard,
-            Err(_) => return Ok(()),
-        }
-    };
+    //
+    // Waiting for the gate — rather than abandoning the attempt on contention —
+    // is what keeps a busy moment from looking like a failure: a dropped tick
+    // used to cost a full poll interval with nothing reported.
+    let _sync_guard = state.sync_gate.lock().await;
     let (config, events, next_retry_at) = {
         let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         let config = read_config(&connection)?;
@@ -5356,12 +5366,45 @@ mod tests {
     }
 }
 
+/// Fallback tick for snapshot pulls and for retries that outlive a wake signal.
+/// Local mutations no longer wait for it — they signal `SYNC_WAKE` directly.
+const SYNC_FALLBACK_TICK: StdDuration = StdDuration::from_secs(15);
+
+/// Delay applied after a wake signal so a burst of local edits — accepting five
+/// candidates, reordering a plan — leaves as one batch instead of five sends.
+const SYNC_WAKE_COALESCE: StdDuration = StdDuration::from_secs(1);
+
+/// Persists a scheduled-sync failure so the dashboard can report a stalled
+/// queue. Best-effort: if the database itself is unavailable there is nowhere
+/// left to record the fact, and the next attempt will fail the same way.
+fn record_scheduler_error(app: &AppHandle, error: &str) {
+    let state = app.state::<AppState>();
+    let Ok(connection) = state.db.lock() else {
+        return;
+    };
+    let _ = write_setting(&connection, "sync.last_error", error);
+}
+
 pub(crate) fn spawn_sync_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            let _ = sync_once(&app, false).await;
-            for _ in 0..30 {
-                super::tokio_sleep().await;
+            // Sync before waiting, so launching the app still pulls a snapshot
+            // immediately instead of sitting out a fallback tick first.
+            if let Err(error) = sync_once(&app, false).await {
+                // `record_failure` and `record_preflight_failure` already persist
+                // the common cases. Writing here too covers the paths that return
+                // early — a scheduled failure must never be invisible, because
+                // the header chip is the only place the user learns about it.
+                record_scheduler_error(&app, &error);
+            }
+            // A signal raised while the sync above was running is not lost:
+            // `Notify` holds one permit, so `notified()` returns immediately and
+            // the coalescing delay batches whatever else the user just did.
+            tokio::select! {
+                _ = super::SYNC_WAKE.notified() => {
+                    tokio::time::sleep(SYNC_WAKE_COALESCE).await;
+                }
+                _ = tokio::time::sleep(SYNC_FALLBACK_TICK) => {}
             }
         }
     });

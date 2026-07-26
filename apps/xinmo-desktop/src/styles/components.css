@@ -19,8 +19,8 @@
 .header-status:not(:disabled) { cursor: pointer; }
 .header-status:not(:disabled):hover { background: var(--fill); }
 .sync-label { color: var(--muted); font-size: var(--fs-caption); }
-.sync-label.has-pending { color: var(--warning); }
-.sync-label.has-conflict, .count-label.has-conflict { color: var(--danger); }
+.sync-label.is-pending { color: var(--warning); }
+.sync-label.is-error, .sync-label.is-conflict, .count-label.has-conflict { color: var(--danger); }
 .header-actions { display: flex; justify-self: end; gap: var(--sp-1); -webkit-app-region: no-drag; }
 
 .app-content { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-4); }
@@ -559,6 +559,12 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .companion-card.mode-push { --companion-accent: var(--danger); border-color: color-mix(in oklch, var(--danger) 32%, var(--line)); background: color-mix(in oklch, var(--danger) 5%, var(--surface)); }
 .companion-card.mode-care { --companion-accent: var(--accent); border-color: color-mix(in oklch, var(--accent) 28%, var(--line)); background: color-mix(in oklch, var(--accent) 6%, var(--surface)); }
 .companion-card.is-compact { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); }
+/* Stretched link: the anchor button covers the whole card, so the card reads as
+   one target while staying a real, focusable button underneath. */
+.companion-card.has-anchor { position: relative; cursor: pointer; }
+.companion-card.has-anchor:hover { border-color: color-mix(in oklch, var(--companion-accent) 52%, var(--line)); }
+.companion-anchor { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.companion-anchor:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 
 .companion-avatar { position: relative; flex: none; width: 52px; height: 52px; border-radius: 14px; overflow: hidden; background: color-mix(in oklch, var(--companion-accent) 14%, var(--surface-2)); display: grid; place-items: center; }
 .companion-card.is-compact .companion-avatar { width: 40px; height: 40px; border-radius: 11px; }
