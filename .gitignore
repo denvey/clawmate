@@ -64,3 +64,6 @@ target/
 garden-gpt-image-2/
 tmp/
 output/
+
+# OpenATDD local-only test credentials
+.env.openatdd.local

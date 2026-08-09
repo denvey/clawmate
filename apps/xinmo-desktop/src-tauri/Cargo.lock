@@ -5358,7 +5358,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "xinmo-desktop"
-version = "0.1.24"
+version = "0.1.28"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

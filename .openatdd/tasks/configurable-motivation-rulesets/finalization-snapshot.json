@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "taskId": "configurable-motivation-rulesets",
+  "createdAt": "2026-08-04T07:09:23.921Z",
+  "acceptanceSha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+  "solutionSha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+  "manifestDigest": "34cb1ac36e7ca819147c65f1a2540f84b9775bae2a5e80d917263eb12fe7830e",
+  "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+  "replay": {
+    "commands": [
+      {
+        "id": "all-tests",
+        "argv": [
+          "npm",
+          "test"
+        ]
+      },
+      {
+        "id": "all-typechecks",
+        "argv": [
+          "npm",
+          "run",
+          "typecheck"
+        ]
+      },
+      {
+        "id": "plugin-consistency",
+        "argv": [
+          "npm",
+          "run",
+          "clawmate:plugin:check"
+        ]
+      }
+    ],
+    "acceptanceIds": [
+      "AC-01",
+      "AC-02",
+      "AC-03",
+      "AC-04",
+      "AC-05",
+      "AC-06"
+    ]
+  }
+}

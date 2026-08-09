@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 1,
+  "taskId": "configurable-motivation-rulesets",
+  "preparedAt": "2026-08-04T07:09:23.880Z",
+  "context": {
+    "language": "zh-CN",
+    "version": "0.3.3",
+    "environment": "local",
+    "role": "n/a",
+    "prerequisites": [
+      "使用已验证的项目工作区。"
+    ],
+    "accountReference": "n/a (no login required)",
+    "entryPoint": "打开 report.md。",
+    "estimatedMinutes": 5
+  },
+  "steps": [
+    {
+      "number": 1,
+      "acceptanceId": "AC-01",
+      "title": "默认心魔玩法保持兼容",
+      "precondition": "已有 `gamification.json`，或工作区尚未创建自定义玩法。",
+      "action": "加载快照并使用既有测试摘要执行每日结算和陪伴快照生成。",
+      "expected": "现有 JSON 可直接读取；意志、连续、成就、分层奖惩、日上限、等级、`companionMode`、anchor 和公开返回字段与当前行为一致。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    },
+    {
+      "number": 2,
+      "acceptanceId": "AC-02",
+      "title": "AI 只能创建待确认提议",
+      "precondition": "工作区已有一个活动玩法版本。",
+      "action": "提交一份合法规则草案，再提交包含未知字段、越界数值或不支持条件的草案。",
+      "expected": "合法草案获得稳定的提议 ID、版本和可读摘要，但不改变活动版本；非法草案被拒绝且不产生部分写入。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    },
+    {
+      "number": 3,
+      "acceptanceId": "AC-03",
+      "title": "明确确认后才激活版本",
+      "precondition": "存在一份合法待确认提议。",
+      "action": "先查询当前版本，再模拟用户明确确认并激活该提议。",
+      "expected": "工作区只有一个活动版本；查询结果包含规则集 ID、版本、启用时间和规则摘要；重复确认不会创建重复版本或重复副作用。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    },
+    {
+      "number": 4,
+      "acceptanceId": "AC-04",
+      "title": "AI 设计规则，代码按已确认版本结算",
+      "precondition": "激活一份改变日结参数的合法玩法，例如连续门槛、分层奖励/惩罚、专注奖励、每日上限或意志等级之一。",
+      "action": "对一个尚未结算的日期执行每日复盘。",
+      "expected": "AI 可以决定建议采用怎样的规则参数和玩法组合，但不能直接写入结算结果；启用后结算严格符合该版本并记录规则版本；相同日期和版本重复执行不会重复累计奖励、惩罚、连续或解锁。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    },
+    {
+      "number": 5,
+      "acceptanceId": "AC-05",
+      "title": "切换版本不重写历史",
+      "precondition": "至少两个已确认版本，且旧版本已经结算过一个日期。",
+      "action": "切换到另一版本并结算新的日期，然后再次读取旧日期和累计快照。",
+      "expected": "新日期使用新版本；旧日期保留原规则版本和既有结算事实；切换或回滚本身不重复解锁成就、不重算历史、不损坏连续链。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    },
+    {
+      "number": 6,
+      "acceptanceId": "AC-06",
+      "title": "规则管理可通过 ClawMate 完成完整旅程",
+      "precondition": "插件启用生产力功能，AI 具有规则管理入口。",
+      "action": "依次执行查询当前版本、提交提议、拒绝非法提议、确认合法提议、执行复盘、查询追溯信息和切回旧版本。",
+      "expected": "每一步都有结构化成功或失败结果；没有任何一步要求模型直接修改内部结算状态；原任务、计时、监督和验收流程继续可用。",
+      "checkbox": "[ ] Pass  [ ] Fail",
+      "evidence": [
+        "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md"
+      ],
+      "judgment": "确认准备的证据与可观察结果。"
+    }
+  ],
+  "links": [
+    {
+      "label": "详细交付报告",
+      "target": "report.md",
+      "applicable": true
+    },
+    {
+      "label": "已批准的验收卡",
+      "target": "acceptance.md",
+      "applicable": true
+    },
+    {
+      "label": "已批准的方案卡",
+      "target": "solution.md",
+      "applicable": true
+    },
+    {
+      "label": "问题与修复日志",
+      "target": "issues.md",
+      "applicable": true
+    },
+    {
+      "label": "local 环境档案",
+      "target": "../../environments/local.yaml",
+      "applicable": true
+    },
+    {
+      "label": "Finalization 清单",
+      "target": "finalization.manifest.json",
+      "applicable": true
+    },
+    {
+      "label": "项目文档",
+      "target": "../../../README.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-01 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-01 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-01 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-01 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: batch-journey-default-compatibility-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-02 证据: batch-journey-rules-tool-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: batch-journey-default-compatibility-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-03 证据: batch-journey-rules-tool-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: batch-journey-default-compatibility-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-04 证据: batch-journey-rules-tool-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: batch-journey-default-compatibility-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-05 证据: batch-journey-rules-tool-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: check-module-motivation-module-tests.md",
+      "target": "evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: check-broad-all-tests.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: check-broad-all-typechecks.md",
+      "target": "evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: check-broad-plugin-consistency.md",
+      "target": "evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: batch-journey-default-compatibility-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "applicable": true
+    },
+    {
+      "label": "AC-06 证据: batch-journey-rules-tool-journey.md",
+      "target": "evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "applicable": true
+    }
+  ]
+}

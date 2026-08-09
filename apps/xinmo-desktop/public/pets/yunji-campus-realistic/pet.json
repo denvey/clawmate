@@ -2,6 +2,27 @@
   "id": "yunji-campus-realistic",
   "displayName": "红箍校园韵姬",
   "description": "与真人通知视频一致的红发箍校园女孩，以写实插画风陪伴工作。",
-  "spriteVersionNumber": 2,
-  "spritesheetPath": "spritesheet.webp"
+  "spriteVersionNumber": 3,
+  "spritesheetPath": "spritesheet.webp",
+  "renderer": "video",
+  "videoPath": "video/idle.mp4",
+  "videoVersionNumber": 2,
+  "defaultVideoAction": "idle",
+  "videoActions": {
+    "idle": { "path": "video/idle.mp4", "installed": true, "loop": true, "fallbackPath": "motion/idle-live-24fps.webp", "reducedMotionPath": "motion/idle-live-poster.webp" },
+    "idle-look": { "path": "video/idle-look.mp4", "installed": false, "loop": false, "fallbackPath": "motion/idle-live-24fps.webp", "reducedMotionPath": "motion/idle-live-poster.webp" },
+    "idle-sway": { "path": "video/idle-sway.mp4", "installed": false, "loop": false, "fallbackPath": "motion/idle-live-24fps.webp", "reducedMotionPath": "motion/idle-live-poster.webp" },
+    "attention": { "path": "video/attention.mp4", "installed": true, "loop": false, "fallbackPath": "motion/attention-live-24fps.webp", "reducedMotionPath": "motion/attention-live-poster.webp" },
+    "wave": { "path": "video/wave.mp4", "installed": true, "loop": false, "fallbackPath": "motion/break-live-24fps.webp", "reducedMotionPath": "motion/break-live-poster.webp" },
+    "confirm": { "path": "video/confirm.mp4", "installed": false, "loop": false, "fallbackPath": "motion/attention-live-24fps.webp", "reducedMotionPath": "motion/attention-live-poster.webp" },
+    "success": { "path": "video/success.mp4", "installed": false, "loop": false, "fallbackPath": "motion/encourage-live-24fps.webp", "reducedMotionPath": "motion/encourage-live-poster.webp" },
+    "encourage": { "path": "video/encourage.mp4", "installed": true, "loop": false, "fallbackPath": "motion/encourage-live-24fps.webp", "reducedMotionPath": "motion/encourage-live-poster.webp" },
+    "stretch": { "path": "video/stretch.mp4", "installed": false, "loop": false, "fallbackPath": "motion/break-live-24fps.webp", "reducedMotionPath": "motion/break-live-poster.webp" },
+    "remind": { "path": "video/remind.mp4", "installed": true, "loop": false, "fallbackPath": "motion/remind-live-24fps.webp", "reducedMotionPath": "motion/remind-live-poster.webp" },
+    "sleepy": { "path": "video/sleepy.mp4", "installed": false, "loop": false, "fallbackPath": "motion/idle-live-24fps.webp", "reducedMotionPath": "motion/idle-live-poster.webp" },
+    "walk-loop": { "path": "video/walk-loop.mp4", "installed": false, "loop": true, "reducedMotionPath": "motion/idle-live-poster.webp" },
+    "exit-left": { "path": "video/exit-left.mp4", "installed": false, "loop": false, "fallbackPath": "motion/exit-live-24fps.webp" }
+  },
+  "videoFallbackOrder": ["webp", "spritesheet", "portrait", "icon"],
+  "adjustableScale": true
 }

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "environment": "local",
+  "scope": "project",
+  "reason": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency.",
+  "profile": ".openatdd/environments/local.yaml",
+  "status": "passed",
+  "checkedAt": "2026-08-04T07:09:09.688Z",
+  "durationMs": 1,
+  "checks": [
+    {
+      "name": "workspace",
+      "status": "passed",
+      "detail": "."
+    },
+    {
+      "name": "project",
+      "status": "passed",
+      "detail": "configured clawmate; expected clawmate or @clawmate/clawmate"
+    },
+    {
+      "name": "start_command",
+      "status": "passed",
+      "detail": "n/a"
+    },
+    {
+      "name": "application_version",
+      "status": "not_applicable",
+      "detail": "n/a"
+    },
+    {
+      "name": "services",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "entry_url",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "credential_variables",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "login",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "organization",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "integration",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "fixture",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    },
+    {
+      "name": "known_workarounds",
+      "status": "not_applicable",
+      "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+    }
+  ],
+  "warnings": [],
+  "credentialVariables": []
+}

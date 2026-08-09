@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, RefreshCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BellRing, ChevronDown, Cloud, Database, Eye, EyeOff, Minus, Plus, RefreshCcw, ShieldCheck } from "lucide-react";
 import { getVersion } from "@tauri-apps/api/app";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import desktopPackage from "../../package.json";
 import {
   getScreenCapturePermission,
@@ -29,6 +29,22 @@ import {
 import { cronForTime, cronTime, scheduleRunLabel, scheduleStatusLabel, supervisionSlotLabel } from "../lib/format";
 import { supervisionCopy } from "../lib/supervision-copy";
 import { useConfirmation } from "../components/Confirmation";
+import {
+  clampPetScale,
+  PET_SCALE_CHANGED_EVENT,
+  PET_SCALE_MAX,
+  PET_SCALE_MIN,
+  PET_SCALE_STEP,
+  rememberPetScale,
+  storedPetScale,
+} from "../components/PetWindow";
+import {
+  PET_CHARACTER_OPTIONS,
+  PET_CHARACTER_TAURI_EVENT,
+  rememberPetCharacterId,
+  storedPetCharacterId,
+  type PetCharacterId,
+} from "../components/PetVideoActions";
 import type { DashboardState, DesktopSupervisionSchedule, ProductivityDataSources, SyncConfig, SyncIssue, SyncIssueResolution, SyncProviderReadError, SyncRecoveryEntry, VisionConfig } from "../types";
 
 export type SettingsGroup = "focus" | "schedule" | "data" | "sync";
@@ -57,6 +73,8 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
   const [capturePermission, setCapturePermission] = useState<"checking" | "granted" | "missing">(isTauri ? "checking" : "granted");
   const [captureTestActive, setCaptureTestActive] = useState(false);
   const [petEnabled, setPetEnabledState] = useState(false);
+  const [petScale, setPetScale] = useState(storedPetScale);
+  const [petCharacter, setPetCharacter] = useState(storedPetCharacterId);
   const [petTestActive, setPetTestActive] = useState(false);
   const [petTestMessage, setPetTestMessage] = useState<string>();
   const [appVersion, setAppVersion] = useState(desktopPackage.version);
@@ -104,6 +122,17 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
     } catch {
       setPetEnabledState(!next);
     }
+  };
+  const changePetScale = (scale: number) => {
+    const next = clampPetScale(scale);
+    setPetScale(next);
+    rememberPetScale(next);
+    if (isTauri) void emit(PET_SCALE_CHANGED_EVENT, next).catch(() => undefined);
+  };
+  const selectPetCharacter = (character: PetCharacterId) => {
+    setPetCharacter(character);
+    rememberPetCharacterId(character);
+    if (isTauri) void emit(PET_CHARACTER_TAURI_EVENT, character).catch(() => undefined);
   };
   useEffect(() => {
     if (!isTauri) return;
@@ -413,8 +442,55 @@ export function SettingsView({ dashboard, refresh, onBack, initialGroup = "focus
           </button>
           {openGroup === "focus" && <div className="settings-group__content">
             <div className="setting-row">
-              <div><strong>桌宠常驻</strong><span>Codex 同规格精灵动画，随专注、暂停和监督结果切换动作</span></div>
+              <div><strong>桌宠常驻</strong><span>24fps 真人视频动作，支持透明背景、提醒切换与自由缩放</span></div>
               <button className={`switch ${petEnabled ? "is-on" : ""}`} onClick={() => void togglePet()} aria-pressed={petEnabled}><span /></button>
+            </div>
+            <div className="setting-row setting-stack pet-scale-setting">
+              <div><strong>桌宠大小</strong><span>{Math.round(petScale * 100)}%</span></div>
+              <div className="pet-scale-controls">
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label="缩小桌宠"
+                  disabled={petScale <= PET_SCALE_MIN}
+                  onClick={() => changePetScale(petScale - PET_SCALE_STEP)}
+                >
+                  <Minus size={14} />
+                </button>
+                <input
+                  type="range"
+                  aria-label="桌宠缩放比例"
+                  min={PET_SCALE_MIN}
+                  max={PET_SCALE_MAX}
+                  step={PET_SCALE_STEP}
+                  value={petScale}
+                  onChange={(event) => changePetScale(Number(event.target.value))}
+                />
+                <button
+                  className="icon-button"
+                  type="button"
+                  aria-label="放大桌宠"
+                  disabled={petScale >= PET_SCALE_MAX}
+                  onClick={() => changePetScale(petScale + PET_SCALE_STEP)}
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+              <small>调整后立即应用；关闭桌宠时也会保留这个大小。</small>
+            </div>
+            <div className="setting-row setting-stack pet-character-setting">
+              <div><strong>桌宠人物</strong><span>{PET_CHARACTER_OPTIONS.find((option) => option.id === petCharacter)?.description}</span></div>
+              <div className="mode-segment pet-character-segment" role="group" aria-label="桌宠人物">
+                {PET_CHARACTER_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={petCharacter === option.id ? "is-active" : ""}
+                    aria-pressed={petCharacter === option.id}
+                    onClick={() => selectPetCharacter(option.id)}
+                  >{option.label}</button>
+                ))}
+              </div>
             </div>
             <div className="setting-row">
               <div><strong>截屏监督</strong><span>只在专注运行时工作，暂停和休息不会截屏</span></div>

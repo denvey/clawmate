@@ -2,21 +2,25 @@ import type { Task, UpdateTaskInput } from "./types";
 import type { TaskMutationContext } from "./ports";
 
 export function assertTaskUpdateAllowed(current: Task, input: UpdateTaskInput): void {
+  const nextStatus = input.status ?? current.status;
   const nextWorkflowState = input.workflowState === undefined
     ? current.workflowState
     : input.workflowState ?? undefined;
   const nextCodexThreadId = input.codexThreadId === undefined
     ? current.codexThreadId
     : input.codexThreadId ?? undefined;
-  if (input.status !== undefined && nextCodexThreadId) {
-    const validWorkflowStatus = (input.status === "completed" && nextWorkflowState === "accepted")
-      || (input.status === "in_progress" && (
+  const workflowChanged = input.status !== undefined
+    || input.workflowState !== undefined
+    || input.codexThreadId !== undefined;
+  if (workflowChanged && nextCodexThreadId) {
+    const validWorkflowStatus = (nextStatus === "completed" && nextWorkflowState === "accepted")
+      || (nextStatus === "in_progress" && (
         nextWorkflowState === "executing"
         || nextWorkflowState === "awaiting_acceptance"
         || nextWorkflowState === "changes_requested"
       ))
-      || (input.status === "todo" && (nextWorkflowState === "defining" || nextWorkflowState === "ready"));
-    const validTerminalCancellation = input.status === "cancelled" && nextWorkflowState !== "accepted";
+      || (nextStatus === "todo" && (nextWorkflowState === "defining" || nextWorkflowState === "ready"));
+    const validTerminalCancellation = nextStatus === "cancelled" && nextWorkflowState !== "accepted";
     if (!validWorkflowStatus && !validTerminalCancellation) {
       throw new Error("已绑定 Codex 的任务状态必须由匹配的工作流动作更新，不能直接改写");
     }

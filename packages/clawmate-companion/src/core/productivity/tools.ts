@@ -1,6 +1,7 @@
 import { localDateKey } from "./daily-plan";
 import { ClawMateError } from "../errors";
 import { buildDailyAccountability } from "./daily-review";
+import { createMotivationRulesTool } from "./motivation-rules-tool";
 import type { ProductivityRuntime } from "./runtime";
 import { rankTaskRecommendations } from "./recommendation";
 import { createSupervisionScheduleTool } from "./supervision-schedule-tool";
@@ -255,6 +256,7 @@ const PROJECT_PARAMETERS = {
 } as const;
 
 export function createProductivityTools(options: CreateProductivityToolsOptions): ProductivityTool[] {
+  const motivationRulesTool = createMotivationRulesTool(options);
   const taskTool: ProductivityTool = {
     name: "clawmate_task",
     description: "管理心魔任务及 Codex 交付闭环：正常交付按 set_ready → start_execution → submit_for_acceptance → accept；已在线下人工验收或需补录历史验收时使用 record_manual_acceptance。两种验收都必须由人明确确认 confirmed=true；新的 record_manual_acceptance 必须传入人实际审阅状态的 expectedRevision，accept 省略 revision 仅用于兼容旧调用并以调用时最新状态为准。AI 不得自行验收，也不得伪造执行阶段或测试证据。创建重试应复用 idempotencyKey。",
@@ -387,9 +389,14 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         if (current.codexThreadId && current.codexThreadId !== threadId && params.confirmed !== true) {
           throw new Error("任务已经绑定其他 Codex 主任务；只有用户明确要求重新绑定时才能 confirmed=true 覆盖");
         }
+        const workflowState = current.workflowState ?? "defining";
+        const status = ["executing", "awaiting_acceptance", "changes_requested"].includes(workflowState)
+          ? "in_progress"
+          : "todo";
         const task = await provider.updateTask(id!, {
+          status,
           codexThreadId: threadId,
-          workflowState: current.workflowState ?? "defining",
+          workflowState,
           expectedRevision: taskRevisionParam(params, current),
         });
         return { provider: provider.name, task, linked: true, nextAction: "与用户定义需求、方案和人工验收标准" };
@@ -403,6 +410,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         }
         const acceptanceCriteria = requiredStringArray(params, "acceptanceCriteria");
         const task = await provider.updateTask(id!, {
+          status: "todo",
           workflowState: "ready",
           acceptanceCriteria,
           acceptanceEvidence: [],
@@ -830,6 +838,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           overdueByTier: review.summary.overdueByTier,
           completedByTier: review.summary.completedByTier,
           newlyUnlocked: gamification.newlyUnlocked,
+          ruleset: gamification.ruleset,
         },
       };
     }),
@@ -1033,6 +1042,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
     dailyPlanTool,
     dailyCandidatesTool,
     dailyReviewTool,
+    motivationRulesTool,
     supervisionScheduleTool,
     memoryTool,
     moodTool,

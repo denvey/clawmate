@@ -7,6 +7,7 @@ import { FeishuTaskProvider } from "./feishu-task-provider";
 import { GamificationService } from "./gamification";
 import { LocalOkrProvider, LocalTaskProvider, LocalTimeProvider } from "./local-providers";
 import { LocalMemoryService } from "./memory";
+import { MotivationRulesetService } from "./motivation-ruleset-service";
 import { PolicyOkrProvider, PolicyTaskProvider } from "./policy-providers";
 import { LocalClassificationQueue, LocalDailyCandidateService, LocalProjectService } from "./execution-services";
 import type { OkrProvider, TaskProvider, TimeProvider } from "./ports";
@@ -28,6 +29,7 @@ export interface ProductivityRuntime {
   classificationQueue: LocalClassificationQueue;
   supervisionSchedules: SupervisionScheduleService;
   gamification: GamificationService;
+  motivationRules: MotivationRulesetService;
   workspaceId: string;
   planningAgentId: string;
 }
@@ -76,6 +78,7 @@ export function createProductivityRuntime(options: CreateProductivityRuntimeOpti
   if (!['local', 'feishu', 'merge'].includes(taskProvider)) unavailableProvider("任务", taskProvider);
   const localOkr = new LocalOkrProvider(localOptions);
   const localTasks = new LocalTaskProvider(localOptions);
+  const motivationRules = new MotivationRulesetService(localOptions);
   const dataSources = new ProductivityDataSourcePolicyService({
     ...localOptions,
     defaultOkrMode: dataSourceModeFromProvider(okrProvider),
@@ -126,7 +129,8 @@ export function createProductivityRuntime(options: CreateProductivityRuntimeOpti
     projects: new LocalProjectService(localOptions),
     dailyCandidates: new LocalDailyCandidateService(localOptions),
     classificationQueue: new LocalClassificationQueue(localOptions),
-    gamification: new GamificationService(localOptions),
+    gamification: new GamificationService({ ...localOptions, rulesets: motivationRules }),
+    motivationRules,
     supervisionSchedules: new SupervisionScheduleService({
       ...privateOptions,
       command: text(openclaw.command),

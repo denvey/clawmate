@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { GamificationService } from "./gamification";
+import { XINMO_DEFAULT_RULES } from "./motivation-rules";
+import { MotivationRulesetService } from "./motivation-ruleset-service";
 import type { DailyCompletionSummary } from "./types";
 
 async function tempRoot(): Promise<string> {
@@ -143,4 +145,90 @@ test("penalty is idempotent on recompute and bounded by the daily cap", async ()
   assert.equal(repeat.affinityPenalty, first.affinityPenalty);
   // 惩罚有每日下限，不会无限扣。
   assert.ok(first.affinityPenalty <= 24);
+});
+
+test("daily outcomes bind the first ruleset version used for that date", async () => {
+  const rootDir = await tempRoot();
+  const now = () => new Date("2026-08-04T21:30:00.000Z");
+  const rulesets = new MotivationRulesetService({ rootDir, workspaceId: "personal", now });
+  const service = new GamificationService({ rootDir, workspaceId: "personal", now, rulesets });
+
+  const first = await service.recordDailyOutcome(summary({ date: "2026-08-03", planned: 2, completed: 1 }));
+  assert.equal(first.ruleset.rulesetId, "xinmo-default");
+  assert.equal(first.ruleset.version, 1);
+
+  const custom = structuredClone(XINMO_DEFAULT_RULES);
+  custom.completion.pointsPerTask = 1;
+  custom.completion.pointsCap = 1;
+  custom.streak.completionThreshold = 1;
+  custom.streak.reward = 0;
+  custom.streak.bonusCap = 0;
+  custom.focus.reward = 0;
+  custom.tiers.frogCompletionBonus = 0;
+  const proposed = await rulesets.propose({ rulesetId: "strict", name: "严格模式", rules: custom });
+  await rulesets.activateProposal(proposed.proposal.proposalId, true);
+
+  const repeated = await service.recordDailyOutcome(summary({ date: "2026-08-03", planned: 2, completed: 1 }));
+  assert.equal(repeated.ruleset.rulesetId, "xinmo-default");
+  assert.equal(repeated.snapshot.affinity, first.snapshot.affinity);
+
+  const nextDate = await service.recordDailyOutcome(summary({ date: "2026-08-04", planned: 2, completed: 1 }));
+  assert.equal(nextDate.ruleset.rulesetId, "strict");
+  assert.equal(nextDate.ruleset.version, 1);
+  assert.equal(nextDate.streakCredited, false);
+  assert.equal(nextDate.affinityReward, 1);
+
+  const stored = JSON.parse(await fs.readFile(path.join(rootDir, "personal", "gamification.json"), "utf8"));
+  const credits = stored.items[0].dayCredits as Array<{ date: string; rulesetId?: string; rulesetVersion?: number }>;
+  assert.deepEqual(
+    credits.map((credit) => ({ date: credit.date, rulesetId: credit.rulesetId, rulesetVersion: credit.rulesetVersion })),
+    [
+      { date: "2026-08-03", rulesetId: "xinmo-default", rulesetVersion: 1 },
+      { date: "2026-08-04", rulesetId: "strict", rulesetVersion: 1 },
+    ],
+  );
+});
+
+test("legacy day credits without ruleset references stay on the default rules", async () => {
+  const rootDir = await tempRoot();
+  const scopeDir = path.join(rootDir, "personal");
+  await fs.mkdir(scopeDir, { recursive: true });
+  await fs.writeFile(path.join(scopeDir, "gamification.json"), JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: "2026-08-03T21:30:00.000Z",
+    items: [{
+      id: "gamification",
+      revision: 1,
+      createdAt: "2026-08-03T21:30:00.000Z",
+      updatedAt: "2026-08-03T21:30:00.000Z",
+      affinity: 21,
+      currentStreak: 1,
+      longestStreak: 1,
+      lastStreakDate: "2026-08-03",
+      totalCompletedTasks: 1,
+      totalFocusSeconds: 0,
+      achievements: [],
+      dayCredits: [{
+        date: "2026-08-03",
+        affinityEarned: 21,
+        focusSeconds: 0,
+        completedPlanned: 1,
+        streakCredited: true,
+      }],
+    }],
+  }), "utf8");
+
+  const rulesets = new MotivationRulesetService({ rootDir, workspaceId: "personal" });
+  const custom = structuredClone(XINMO_DEFAULT_RULES);
+  custom.completion.pointsPerTask = 0;
+  custom.completion.pointsCap = 0;
+  custom.streak.reward = 0;
+  custom.streak.bonusCap = 0;
+  const proposed = await rulesets.propose({ rulesetId: "zero-reward", name: "零奖励", rules: custom });
+  await rulesets.activateProposal(proposed.proposal.proposalId, true);
+
+  const service = new GamificationService({ rootDir, workspaceId: "personal", rulesets });
+  const recomputed = await service.recordDailyOutcome(summary({ date: "2026-08-03", planned: 2, completed: 1 }));
+  assert.equal(recomputed.ruleset.rulesetId, "xinmo-default");
+  assert.ok(recomputed.affinityReward > 0);
 });

@@ -1,0 +1,19 @@
+schema_version: 1
+environment: local
+project_id: clawmate
+workspace: .
+surface: cli
+application_version: n/a
+start_command: n/a
+service_urls: n/a
+entry_url: n/a
+role: n/a
+organization: n/a
+fixture: n/a
+integration: n/a
+known_workarounds: none
+credential_variables: ""
+source: openatdd init
+last_verified_at: never
+discovery_budget_seconds: 300
+browser_round_trip_budget: 12

@@ -1,0 +1,1091 @@
+{
+  "schemaVersion": 3,
+  "deliveryVersion": 3,
+  "taskId": "configurable-motivation-rulesets",
+  "requirement": "将现有硬编码心魔游戏化升级为通用、版本化、可由 AI 提议配置的动力玩法规则引擎，并以保持现有心魔行为兼容的第一阶段纵向切片开始",
+  "phase": "DELIVERED",
+  "createdAt": "2026-08-04T04:16:02.261Z",
+  "updatedAt": "2026-08-04T07:09:23.921Z",
+  "acceptance": {
+    "approvedAt": "2026-08-04T06:00:18.491Z",
+    "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+    "items": [
+      {
+        "id": "AC-01",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "默认心魔玩法保持兼容",
+        "given": "已有 `gamification.json`，或工作区尚未创建自定义玩法。",
+        "when": "加载快照并使用既有测试摘要执行每日结算和陪伴快照生成。",
+        "then": "现有 JSON 可直接读取；意志、连续、成就、分层奖惩、日上限、等级、`companionMode`、anchor 和公开返回字段与当前行为一致。",
+        "evidence": "既有 gamification、daily review、companion snapshot 和存储兼容测试全部通过，并增加旧数据夹具回归。"
+      },
+      {
+        "id": "AC-02",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "AI 只能创建待确认提议",
+        "given": "工作区已有一个活动玩法版本。",
+        "when": "提交一份合法规则草案，再提交包含未知字段、越界数值或不支持条件的草案。",
+        "then": "合法草案获得稳定的提议 ID、版本和可读摘要，但不改变活动版本；非法草案被拒绝且不产生部分写入。",
+        "evidence": "规则校验、拒绝路径、持久化状态和“未确认不生效”集成测试。"
+      },
+      {
+        "id": "AC-03",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "明确确认后才激活版本",
+        "given": "存在一份合法待确认提议。",
+        "when": "先查询当前版本，再模拟用户明确确认并激活该提议。",
+        "then": "工作区只有一个活动版本；查询结果包含规则集 ID、版本、启用时间和规则摘要；重复确认不会创建重复版本或重复副作用。",
+        "evidence": "提议、确认、重复确认和活动版本查询的完整工具旅程测试。"
+      },
+      {
+        "id": "AC-04",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "AI 设计规则，代码按已确认版本结算",
+        "given": "激活一份改变日结参数的合法玩法，例如连续门槛、分层奖励/惩罚、专注奖励、每日上限或意志等级之一。",
+        "when": "对一个尚未结算的日期执行每日复盘。",
+        "then": "AI 可以决定建议采用怎样的规则参数和玩法组合，但不能直接写入结算结果；启用后结算严格符合该版本并记录规则版本；相同日期和版本重复执行不会重复累计奖励、惩罚、连续或解锁。",
+        "evidence": "边界值、同日重试、同日修订和规则版本追溯测试。"
+      },
+      {
+        "id": "AC-05",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "切换版本不重写历史",
+        "given": "至少两个已确认版本，且旧版本已经结算过一个日期。",
+        "when": "切换到另一版本并结算新的日期，然后再次读取旧日期和累计快照。",
+        "then": "新日期使用新版本；旧日期保留原规则版本和既有结算事实；切换或回滚本身不重复解锁成就、不重算历史、不损坏连续链。",
+        "evidence": "跨日期版本切换、回滚、旧记录读取和累计状态回归测试。"
+      },
+      {
+        "id": "AC-06",
+        "classification": "AUTO",
+        "blocking": true,
+        "title": "规则管理可通过 ClawMate 完成完整旅程",
+        "given": "插件启用生产力功能，AI 具有规则管理入口。",
+        "when": "依次执行查询当前版本、提交提议、拒绝非法提议、确认合法提议、执行复盘、查询追溯信息和切回旧版本。",
+        "then": "每一步都有结构化成功或失败结果；没有任何一步要求模型直接修改内部结算状态；原任务、计时、监督和验收流程继续可用。",
+        "evidence": "注册工具级纵向集成测试，而不只依赖纯函数单元测试。"
+      }
+    ]
+  },
+  "solution": {
+    "approvedAt": "2026-08-04T06:48:16.174Z",
+    "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+    "impactPaths": [
+      "`packages/clawmate-companion/src/core/productivity/motivation-rules.ts`（新增）",
+      "`packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts`（新增）",
+      "`packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts`（新增）",
+      "packages/clawmate-companion/src/core/productivity/gamification.ts",
+      "packages/clawmate-companion/src/core/productivity/runtime.ts",
+      "`packages/clawmate-companion/src/core/productivity/tools.ts`（仅最小接线）",
+      "packages/clawmate-companion/skills/xinmo-productivity/SKILL.md",
+      "packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md",
+      "对应新增/扩展测试文件"
+    ],
+    "trace": [
+      {
+        "acceptanceId": "AC-01",
+        "implementation": "`xinmo-default@1`、旧 credit 默认绑定、保持 daily review/companion 接口",
+        "verification": "默认规则金丝雀、旧 JSON 夹具、现有 gamification/companion/store 测试"
+      },
+      {
+        "acceptanceId": "AC-02",
+        "implementation": "严格草案解析、原子保存待确认提议",
+        "verification": "合法/非法/未知字段/越界值及无部分写入测试"
+      },
+      {
+        "acceptanceId": "AC-03",
+        "implementation": "显式确认、不可变版本、唯一活动引用和重复确认幂等",
+        "verification": "工具级提议→确认→重复确认→查询旅程"
+      },
+      {
+        "acceptanceId": "AC-04",
+        "implementation": "纯规则结算、daily credit 版本引用、daily review 加法透传",
+        "verification": "自定义参数边界、同日重试/修订、规则引用断言"
+      },
+      {
+        "acceptanceId": "AC-05",
+        "implementation": "历史 credit 固定版本、激活历史、旧版本重新启用",
+        "verification": "两版本跨日结算、切换与历史快照回归"
+      },
+      {
+        "acceptanceId": "AC-06",
+        "implementation": "`clawmate_motivation_rules` 工具及 skill 使用边界",
+        "verification": "插件注册与完整管理/结算纵向集成测试"
+      }
+    ]
+  },
+  "routing": {
+    "status": "assessed",
+    "assessedAt": "2026-08-04T04:16:29.218Z",
+    "schemaVersion": 1,
+    "lane": "deep",
+    "reasons": [
+      "system-scope",
+      "high-uncertainty"
+    ],
+    "assessment": {
+      "scope": "system",
+      "projectPattern": "established",
+      "reversibility": "reversible",
+      "uncertainty": "high",
+      "riskSignals": []
+    },
+    "riskOverlays": [],
+    "investigation": {
+      "externalResearch": true
+    },
+    "agents": {
+      "policy": "parallel",
+      "roles": [
+        "local-discovery",
+        "external-research",
+        "independent-review"
+      ]
+    },
+    "interaction": {
+      "approvals": "human",
+      "contract": "full"
+    }
+  },
+  "decisions": [],
+  "reviews": {
+    "solution": {
+      "status": "passed",
+      "reviewer": "independent",
+      "summary": "独立审查通过：验收追踪、默认兼容、AI/代码边界、版本绑定和工具纵向旅程完整。实现时明确断言 daily review 规则引用，并将现有 60 日 credit 保留策略作为已知兼容边界。",
+      "findings": [],
+      "checks": [
+        "simplicity",
+        "project-fit",
+        "summary-detail-consistency",
+        "hidden-material-choices",
+        "acceptance-trace",
+        "unnecessary-infrastructure"
+      ],
+      "agentId": "AGENT-003",
+      "contextDigest": "d04b553bd2a178dc38053855cecca7be34bca2cf0e20562130c584c6f89ff093",
+      "reviewedAt": "2026-08-04T06:16:52.414Z",
+      "solutionSha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c"
+    }
+  },
+  "agents": {
+    "dispatches": [
+      {
+        "id": "AGENT-003",
+        "role": "independent-review",
+        "status": "passed",
+        "summary": "",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "forkTurns": "none",
+        "sandbox": "read-only",
+        "escalation": null,
+        "inputTokens": null,
+        "cachedInputTokens": null,
+        "outputTokens": null,
+        "durationMs": 179955,
+        "context": {
+          "surface": "verification",
+          "digest": "d04b553bd2a178dc38053855cecca7be34bca2cf0e20562130c584c6f89ff093",
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/context.json",
+          "referenceCount": 5
+        },
+        "startedAt": "2026-08-04T06:05:35.064Z",
+        "updatedAt": "2026-08-04T06:08:35.019Z"
+      },
+      {
+        "id": "AGENT-004",
+        "role": "independent-review",
+        "status": "failed",
+        "summary": "",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "forkTurns": "none",
+        "sandbox": "read-only",
+        "escalation": null,
+        "inputTokens": null,
+        "cachedInputTokens": null,
+        "outputTokens": null,
+        "durationMs": 313160,
+        "context": {
+          "surface": "verification",
+          "digest": "40aa0a8b8548e86d850d40d890508c7fbe4e158ac8242ed3ce09f4d8655171a9",
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/context.json",
+          "referenceCount": 5
+        },
+        "startedAt": "2026-08-04T06:08:43.006Z",
+        "updatedAt": "2026-08-04T06:13:56.166Z"
+      },
+      {
+        "id": "AGENT-005",
+        "role": "independent-review",
+        "status": "failed",
+        "summary": "",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "forkTurns": "none",
+        "sandbox": "read-only",
+        "escalation": null,
+        "inputTokens": null,
+        "cachedInputTokens": null,
+        "outputTokens": null,
+        "durationMs": 158966,
+        "context": {
+          "surface": "verification",
+          "digest": "a8d9974e5313eaf065f5f2a2845d1464bf2c4d9a6c86e47f4eb0126e74598ca0",
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/context.json",
+          "referenceCount": 5
+        },
+        "startedAt": "2026-08-04T06:13:56.287Z",
+        "updatedAt": "2026-08-04T06:16:35.253Z"
+      }
+    ]
+  },
+  "context": {
+    "status": "prepared",
+    "path": ".openatdd/tasks/configurable-motivation-rulesets/context.json",
+    "digest": "4372bcd81c0ccb96b5bd0271c1ea8d559160736ef57017d8710e0bd83317ea39",
+    "sourceDigests": {
+      ".openatdd/knowledge/project.md": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+      ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+      ".openatdd/tasks/configurable-motivation-rulesets/solution.md": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      ".openatdd/tasks/configurable-motivation-rulesets/state.json": "a9ef2e78abae7bfad755236cb52b5a34a1f495a43dfed4e383d061b66b8c7654"
+    }
+  },
+  "repair": {
+    "attempts": [],
+    "lastProgressFingerprint": null,
+    "lastHypothesis": null,
+    "consecutiveNoProgress": 0
+  },
+  "verificationNotBefore": "2026-08-04T07:09:09.687Z",
+  "verification": {
+    "epoch": 2,
+    "startedAt": "2026-08-04T07:09:09.687Z",
+    "clean": true,
+    "reason": "final source frozen: 7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556"
+  },
+  "results": {
+    "AC-01": {
+      "acceptanceId": "AC-01",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-01 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    },
+    "AC-02": {
+      "acceptanceId": "AC-02",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-02 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+          "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+          "size": 1206,
+          "modifiedAt": "2026-08-04T07:09:23.628Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+          "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+          "size": 571,
+          "modifiedAt": "2026-08-04T07:09:23.878Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    },
+    "AC-03": {
+      "acceptanceId": "AC-03",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-03 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+          "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+          "size": 1206,
+          "modifiedAt": "2026-08-04T07:09:23.628Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+          "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+          "size": 571,
+          "modifiedAt": "2026-08-04T07:09:23.878Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    },
+    "AC-04": {
+      "acceptanceId": "AC-04",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-04 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+          "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+          "size": 1206,
+          "modifiedAt": "2026-08-04T07:09:23.628Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+          "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+          "size": 571,
+          "modifiedAt": "2026-08-04T07:09:23.878Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    },
+    "AC-05": {
+      "acceptanceId": "AC-05",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-05 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+          "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+          "size": 1206,
+          "modifiedAt": "2026-08-04T07:09:23.628Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+          "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+          "size": 571,
+          "modifiedAt": "2026-08-04T07:09:23.878Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    },
+    "AC-06": {
+      "acceptanceId": "AC-06",
+      "classification": "AUTO",
+      "blocking": true,
+      "status": "passed",
+      "summary": "Finalization manifest for AC-06 verified this automatic criterion.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+          "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+          "size": 1206,
+          "modifiedAt": "2026-08-04T07:09:23.628Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+          "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+          "size": 571,
+          "modifiedAt": "2026-08-04T07:09:23.878Z",
+          "capturedAt": "2026-08-04T07:09:23.878Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.879Z",
+      "epoch": 2
+    }
+  },
+  "checks": {
+    "focused": {
+      "id": "focused",
+      "name": "focused",
+      "command": "node --import tsx --test packages/clawmate-companion/src/core/productivity/motivation-rules.test.ts",
+      "status": "passed",
+      "scope": "focused",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "durationMs": 197,
+      "summary": "Final focused group passed.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-focused-rules-domain-tests.md",
+          "sha256": "1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15",
+          "size": 827,
+          "modifiedAt": "2026-08-04T07:09:09.885Z",
+          "capturedAt": "2026-08-04T07:09:09.885Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:09.885Z",
+      "epoch": 2
+    },
+    "module": {
+      "id": "module",
+      "name": "module",
+      "command": "node --import tsx --test packages/clawmate-companion/src/core/productivity/gamification.test.ts packages/clawmate-companion/src/core/productivity/motivation-rules-tool.test.ts packages/clawmate-companion/src/plugin-productivity.test.ts",
+      "status": "passed",
+      "scope": "module",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "durationMs": 511,
+      "summary": "Final module group passed.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+          "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+          "size": 1619,
+          "modifiedAt": "2026-08-04T07:09:10.396Z",
+          "capturedAt": "2026-08-04T07:09:10.396Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:10.396Z",
+      "epoch": 2
+    },
+    "broad": {
+      "id": "broad",
+      "name": "broad",
+      "command": "npm test && npm run typecheck && npm run clawmate:plugin:check",
+      "status": "passed",
+      "scope": "broad",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "durationMs": 13001,
+      "summary": "Final broad group passed.",
+      "evidence": [
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+          "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+          "size": 14487,
+          "modifiedAt": "2026-08-04T07:09:19.696Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+          "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+          "size": 409,
+          "modifiedAt": "2026-08-04T07:09:23.282Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        },
+        {
+          "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+          "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+          "size": 422,
+          "modifiedAt": "2026-08-04T07:09:23.400Z",
+          "capturedAt": "2026-08-04T07:09:23.400Z"
+        }
+      ],
+      "verifiedAt": "2026-08-04T07:09:23.401Z",
+      "epoch": 2
+    }
+  },
+  "checkSequence": [
+    {
+      "id": "focused",
+      "scope": "focused",
+      "status": "passed",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "verifiedAt": "2026-08-04T07:09:09.885Z",
+      "epoch": 2
+    },
+    {
+      "id": "module",
+      "scope": "module",
+      "status": "passed",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "verifiedAt": "2026-08-04T07:09:10.396Z",
+      "epoch": 2
+    },
+    {
+      "id": "broad",
+      "scope": "broad",
+      "status": "passed",
+      "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+      "verifiedAt": "2026-08-04T07:09:23.401Z",
+      "epoch": 2
+    }
+  ],
+  "issues": [],
+  "affectedDependencies": [],
+  "preflight": {
+    "schemaVersion": 1,
+    "environment": "local",
+    "scope": "project",
+    "reason": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency.",
+    "profile": ".openatdd/environments/local.yaml",
+    "status": "passed",
+    "checkedAt": "2026-08-04T07:09:09.688Z",
+    "durationMs": 1,
+    "checks": [
+      {
+        "name": "workspace",
+        "status": "passed",
+        "detail": "."
+      },
+      {
+        "name": "project",
+        "status": "passed",
+        "detail": "configured clawmate; expected clawmate or @clawmate/clawmate"
+      },
+      {
+        "name": "start_command",
+        "status": "passed",
+        "detail": "n/a"
+      },
+      {
+        "name": "application_version",
+        "status": "not_applicable",
+        "detail": "n/a"
+      },
+      {
+        "name": "services",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "entry_url",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "credential_variables",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "login",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "organization",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "integration",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "fixture",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      },
+      {
+        "name": "known_workarounds",
+        "status": "not_applicable",
+        "detail": "The approved journey runs entirely in deterministic local Node.js tool and persistence tests with temporary directories and no live service dependency."
+      }
+    ],
+    "warnings": [],
+    "credentialVariables": []
+  },
+  "uat": {
+    "planStatus": "planned",
+    "plannedAt": "2026-08-04T07:09:23.401Z",
+    "batches": {
+      "journey": {
+        "id": "journey",
+        "status": "passed",
+        "summary": "AI proposal, explicit activation, deterministic settlement, trace, and rollback passed.",
+        "evidence": [
+          {
+            "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+            "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+            "size": 1206,
+            "modifiedAt": "2026-08-04T07:09:23.628Z",
+            "capturedAt": "2026-08-04T07:09:23.878Z"
+          },
+          {
+            "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+            "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+            "size": 571,
+            "modifiedAt": "2026-08-04T07:09:23.878Z",
+            "capturedAt": "2026-08-04T07:09:23.878Z"
+          }
+        ],
+        "verifiedAt": "2026-08-04T07:09:23.879Z",
+        "epoch": 2
+      }
+    },
+    "warnings": [],
+    "estimatedRoundTrips": 1
+  },
+  "handoff": {
+    "status": "prepared",
+    "preparedAt": "2026-08-04T07:09:23.880Z",
+    "estimatedMinutes": 5
+  },
+  "finalization": {
+    "status": "complete",
+    "version": 1,
+    "completedAt": "2026-08-04T07:09:23.921Z",
+    "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+    "manifestDigest": "34cb1ac36e7ca819147c65f1a2540f84b9775bae2a5e80d917263eb12fe7830e",
+    "metrics": {
+      "mode": "final",
+      "startedAt": "2026-08-04T07:09:09.687Z",
+      "wallTimeMs": 14256,
+      "dryRunRuns": 1,
+      "finalRuns": 1,
+      "commandInvocations": 7,
+      "cliInvocations": 7,
+      "commandDurationMs": 14184,
+      "checkGroupRuns": {
+        "focused": 1,
+        "module": 1,
+        "broad": 1
+      },
+      "uatJourneyRuns": 1,
+      "uatBatchRuns": 1,
+      "browserRoundTrips": 1,
+      "affectedHistoryPasses": 0,
+      "historyRuns": 0,
+      "historyCacheHits": 0,
+      "historyEpochReuse": 0,
+      "skippedCheckGroups": [],
+      "checkGroupSignatureReuse": [],
+      "evidenceWrites": 7,
+      "evidenceWritesByPhase": {
+        "checks": 5,
+        "uat": 2
+      },
+      "phaseDurationsMs": {
+        "preflight": 1,
+        "checks": 13713,
+        "uat": 478,
+        "acceptance-mapping": 0,
+        "history": 0,
+        "handoff-readiness": 42
+      },
+      "linkChecks": 0,
+      "warnings": [
+        "browserRoundTrips 1 exceeded budget 0."
+      ]
+    }
+  },
+  "timing": {
+    "currentPhase": "DELIVERED",
+    "phaseStartedAt": "2026-08-04T07:09:23.921Z",
+    "phases": [
+      {
+        "phase": "ACCEPTANCE_DRAFT",
+        "startedAt": "2026-08-04T04:16:02.261Z",
+        "endedAt": "2026-08-04T06:00:18.491Z",
+        "durationMs": 6256230
+      },
+      {
+        "phase": "ACCEPTANCE_APPROVED",
+        "startedAt": "2026-08-04T06:00:18.491Z",
+        "endedAt": "2026-08-04T06:00:41.473Z",
+        "durationMs": 22982
+      },
+      {
+        "phase": "SOLUTION_DRAFT",
+        "startedAt": "2026-08-04T06:00:41.473Z",
+        "endedAt": "2026-08-04T06:48:16.174Z",
+        "durationMs": 2854701
+      },
+      {
+        "phase": "CONTRACT_APPROVED",
+        "startedAt": "2026-08-04T06:48:16.174Z",
+        "endedAt": "2026-08-04T06:48:16.204Z",
+        "durationMs": 30
+      },
+      {
+        "phase": "IMPLEMENTING",
+        "startedAt": "2026-08-04T06:48:16.204Z",
+        "endedAt": "2026-08-04T07:09:09.687Z",
+        "durationMs": 1253483
+      },
+      {
+        "phase": "PRE_UAT",
+        "startedAt": "2026-08-04T07:09:09.687Z",
+        "endedAt": "2026-08-04T07:09:23.921Z",
+        "durationMs": 14234
+      }
+    ]
+  },
+  "readyAt": "2026-08-04T07:09:23.921Z",
+  "history": [
+    {
+      "event": "TASK_CREATED",
+      "at": "2026-08-04T04:16:02.261Z",
+      "details": {
+        "requirement": "将现有硬编码心魔游戏化升级为通用、版本化、可由 AI 提议配置的动力玩法规则引擎，并以保持现有心魔行为兼容的第一阶段纵向切片开始"
+      }
+    },
+    {
+      "event": "TASK_ASSESSED",
+      "at": "2026-08-04T04:16:29.218Z",
+      "details": {
+        "lane": "deep",
+        "reasons": [
+          "system-scope",
+          "high-uncertainty"
+        ]
+      }
+    },
+    {
+      "event": "ACCEPTANCE_APPROVED",
+      "at": "2026-08-04T06:00:18.491Z",
+      "details": {
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0"
+      }
+    },
+    {
+      "event": "SOLUTION_DRAFTED",
+      "at": "2026-08-04T06:00:41.473Z"
+    },
+    {
+      "event": "SCOPED_CONTEXT_PREPARED",
+      "at": "2026-08-04T06:00:50.831Z",
+      "details": {
+        "lane": "deep",
+        "persisted": true,
+        "implementationReferences": 4,
+        "verificationReferences": 4
+      }
+    },
+    {
+      "event": "SOLUTION_REVIEWED",
+      "at": "2026-08-04T06:05:06.691Z",
+      "details": {
+        "status": "passed",
+        "reviewer": "main"
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:05:35.064Z",
+      "details": {
+        "id": "AGENT-003",
+        "role": "independent-review",
+        "status": "running",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": null
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:08:35.019Z",
+      "details": {
+        "id": "AGENT-003",
+        "role": "independent-review",
+        "status": "passed",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": 179955
+      }
+    },
+    {
+      "event": "SCOPED_CONTEXT_PREPARED",
+      "at": "2026-08-04T06:08:35.140Z",
+      "details": {
+        "lane": "deep",
+        "persisted": true,
+        "implementationReferences": 5,
+        "verificationReferences": 5
+      }
+    },
+    {
+      "event": "SOLUTION_REVIEWED",
+      "at": "2026-08-04T06:08:35.245Z",
+      "details": {
+        "status": "passed",
+        "reviewer": "main"
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:08:43.006Z",
+      "details": {
+        "id": "AGENT-004",
+        "role": "independent-review",
+        "status": "running",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": null
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:13:56.166Z",
+      "details": {
+        "id": "AGENT-004",
+        "role": "independent-review",
+        "status": "failed",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": 313160
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:13:56.287Z",
+      "details": {
+        "id": "AGENT-005",
+        "role": "independent-review",
+        "status": "running",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": null
+      }
+    },
+    {
+      "event": "AGENT_DISPATCH_RECORDED",
+      "at": "2026-08-04T06:16:35.253Z",
+      "details": {
+        "id": "AGENT-005",
+        "role": "independent-review",
+        "status": "failed",
+        "profile": "default",
+        "model": "gpt-5.6-luna",
+        "reasoningEffort": "low",
+        "durationMs": 158966
+      }
+    },
+    {
+      "event": "SCOPED_CONTEXT_PREPARED",
+      "at": "2026-08-04T06:16:35.375Z",
+      "details": {
+        "lane": "deep",
+        "persisted": true,
+        "implementationReferences": 5,
+        "verificationReferences": 5
+      }
+    },
+    {
+      "event": "SOLUTION_REVIEWED",
+      "at": "2026-08-04T06:16:35.484Z",
+      "details": {
+        "status": "passed",
+        "reviewer": "main"
+      }
+    },
+    {
+      "event": "SOLUTION_REVIEWED",
+      "at": "2026-08-04T06:16:52.414Z",
+      "details": {
+        "status": "passed",
+        "reviewer": "independent"
+      }
+    },
+    {
+      "event": "SOLUTION_APPROVED",
+      "at": "2026-08-04T06:48:16.174Z",
+      "details": {
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c"
+      }
+    },
+    {
+      "event": "IMPLEMENTATION_STARTED",
+      "at": "2026-08-04T06:48:16.204Z"
+    },
+    {
+      "event": "SCOPED_CONTEXT_PREPARED",
+      "at": "2026-08-04T06:48:16.217Z",
+      "details": {
+        "lane": "deep",
+        "persisted": true,
+        "implementationReferences": 5,
+        "verificationReferences": 5
+      }
+    },
+    {
+      "event": "FINALIZATION_COMPLETED",
+      "at": "2026-08-04T07:09:23.921Z",
+      "details": {
+        "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+        "manifestDigest": "34cb1ac36e7ca819147c65f1a2540f84b9775bae2a5e80d917263eb12fe7830e"
+      }
+    }
+  ],
+  "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556"
+}

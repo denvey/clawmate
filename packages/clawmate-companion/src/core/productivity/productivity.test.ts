@@ -211,6 +211,13 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
   assert.equal(linked.ok, true);
   assert.equal(linked.task.codexThreadId, threadId);
   assert.equal(linked.task.workflowState, "defining");
+  await assert.rejects(
+    () => runtime.tasks.updateTask(taskId, {
+      workflowState: "executing",
+      expectedRevision: linked.task.revision,
+    }),
+    /状态必须由匹配的工作流动作更新/,
+  );
 
   const accidentalRebind = await call({ action: "bind_codex", id: taskId, threadId: otherThreadId });
   assert.equal(accidentalRebind.ok, false);
@@ -248,6 +255,13 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
 
   const changes = await call({ action: "request_changes", id: taskId, reviewNote: "无效 threadId 需要给出重新绑定提示" });
   assert.equal(changes.task.workflowState, "changes_requested");
+  const redefined = await call({
+    action: "set_ready",
+    id: taskId,
+    acceptanceCriteria: ["修复重新绑定提示后回归"],
+  });
+  assert.equal(redefined.task.status, "todo");
+  assert.equal(redefined.task.workflowState, "ready");
   const restarted = await call({ action: "start_execution", id: taskId });
   assert.equal(restarted.task.workflowState, "executing");
   await call({ action: "submit_for_acceptance", id: taskId, acceptanceEvidence: ["错误提示回归通过"] });

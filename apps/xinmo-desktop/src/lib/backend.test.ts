@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   acceptDailyCandidates,
+  applyMockTaskDeleteScope,
   createKeyResult,
   createObjective,
   createTask,
@@ -32,6 +33,45 @@ import {
 } from "./backend";
 
 describe("browser fallback state", () => {
+  it("preserves the other provider copy when deleting one side of a linked task", () => {
+    const linkedTask = {
+      id: "linked-local",
+      title: "Linked task",
+      status: "todo" as const,
+      priority: 1,
+      tier: "side" as const,
+      completedPomodoros: 0,
+      classificationStatus: "unclassified" as const,
+      classificationLocked: false,
+      originType: "desktop",
+      provider: "local",
+      linkedProvider: "feishu",
+      externalUrl: "https://applink.feishu.cn/client/todo/detail?guid=linked-remote",
+      revision: 1,
+      syncState: "synced" as const,
+    };
+
+    expect(() => applyMockTaskDeleteScope({ ...linkedTask })).toThrow(/必须选择/);
+    expect(applyMockTaskDeleteScope(linkedTask, "feishu")).toBe(false);
+    expect(linkedTask.provider).toBe("local");
+    expect(linkedTask.linkedProvider).toBeUndefined();
+    expect(linkedTask.externalUrl).toBeUndefined();
+    expect(linkedTask.syncState).toBe("pending");
+    expect(linkedTask.revision).toBe(2);
+
+    const localDeletion = {
+      ...linkedTask,
+      linkedProvider: "feishu",
+      externalUrl: "https://applink.feishu.cn/client/todo/detail?guid=linked-remote",
+    };
+    expect(applyMockTaskDeleteScope(localDeletion, "local")).toBe(false);
+    expect(localDeletion.provider).toBe("feishu");
+    expect(localDeletion.linkedProvider).toBeUndefined();
+    expect(localDeletion.externalUrl).toBeDefined();
+
+    expect(applyMockTaskDeleteScope({ ...localDeletion, linkedProvider: "feishu" }, "all")).toBe(true);
+  });
+
   it("keeps AI task improvement behind the backend facade", async () => {
     const result = await improveTaskDraft("  完成 AI 任务优化  ");
     expect(result.title).toBe("完成 AI 任务优化");

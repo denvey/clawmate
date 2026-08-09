@@ -1,6 +1,6 @@
 [package]
 name = "xinmo-desktop"
-version = "0.1.24"
+version = "0.1.28"
 description = "Xinmo local observer and focus companion"
 authors = ["Xinmo Contributors"]
 edition = "2021"

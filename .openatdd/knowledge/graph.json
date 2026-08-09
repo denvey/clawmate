@@ -1,0 +1,2377 @@
+{
+  "schemaVersion": 1,
+  "kind": "openatdd-semantic-index",
+  "builtAt": "2026-08-04T07:09:23.937Z",
+  "stale": false,
+  "sources": [
+    {
+      "path": ".openatdd/environments/observations.json",
+      "sha256": "a93c39dc933179ebd23180c871c7e896bf325214c6e33eaae41c955e9e948f69",
+      "size": 62
+    },
+    {
+      "path": ".openatdd/knowledge/project.md",
+      "sha256": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+      "size": 253
+    },
+    {
+      "path": ".openatdd/memory/index.json",
+      "sha256": "41eba39fd039924da9e2033a31135a502caba73aa1da3b9f274e0f883d95fb4a",
+      "size": 44
+    },
+    {
+      "path": ".openatdd/memory/invariants.md",
+      "sha256": "1f82e7bc670bd8884764a32e85847478d14d227af8ab1ccba4a022e04f06ecde",
+      "size": 142
+    },
+    {
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+      "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+      "size": 5243
+    },
+    {
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      "size": 8739
+    },
+    {
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+      "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+      "size": 42863
+    }
+  ],
+  "nodes": [
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-01",
+      "type": "Acceptance",
+      "title": "默认心魔玩法保持兼容",
+      "text": "已有 `gamification.json`，或工作区尚未创建自定义玩法。 加载快照并使用既有测试摘要执行每日结算和陪伴快照生成。 现有 JSON 可直接读取；意志、连续、成就、分层奖惩、日上限、等级、`companionMode`、anchor 和公开返回字段与当前行为一致。 既有 gamification、daily review、companion snapshot 和存储兼容测试全部通过，并增加旧数据夹具回归。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-01",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-01"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-01",
+        "默认心魔玩法保持兼容",
+        "已有",
+        "gamification.json",
+        "或工作区尚未创建自定义玩法",
+        "加载快照并使用既有测试摘要执行每日结算和陪伴快照生成",
+        "现有",
+        "json",
+        "可直接读取",
+        "意志",
+        "连续",
+        "成就",
+        "分层奖惩",
+        "日上限",
+        "等级",
+        "companionmode",
+        "anchor",
+        "和公开返回字段与当前行为一致",
+        "既有",
+        "gamification",
+        "daily",
+        "review",
+        "companion",
+        "snapshot",
+        "和存储兼容测试全部通过",
+        "并增加旧数据夹具回归"
+      ]
+    },
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "Acceptance",
+      "title": "AI 只能创建待确认提议",
+      "text": "工作区已有一个活动玩法版本。 提交一份合法规则草案，再提交包含未知字段、越界数值或不支持条件的草案。 合法草案获得稳定的提议 ID、版本和可读摘要，但不改变活动版本；非法草案被拒绝且不产生部分写入。 规则校验、拒绝路径、持久化状态和“未确认不生效”集成测试。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-02",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-02"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-02",
+        "ai",
+        "只能创建待确认提议",
+        "工作区已有一个活动玩法版本",
+        "提交一份合法规则草案",
+        "再提交包含未知字段",
+        "越界数值或不支持条件的草案",
+        "合法草案获得稳定的提议",
+        "id",
+        "版本和可读摘要",
+        "但不改变活动版本",
+        "非法草案被拒绝且不产生部分写入",
+        "规则校验",
+        "拒绝路径",
+        "持久化状态和",
+        "未确认不生效",
+        "集成测试"
+      ]
+    },
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "Acceptance",
+      "title": "明确确认后才激活版本",
+      "text": "存在一份合法待确认提议。 先查询当前版本，再模拟用户明确确认并激活该提议。 工作区只有一个活动版本；查询结果包含规则集 ID、版本、启用时间和规则摘要；重复确认不会创建重复版本或重复副作用。 提议、确认、重复确认和活动版本查询的完整工具旅程测试。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-03",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-03"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-03",
+        "明确确认后才激活版本",
+        "存在一份合法待确认提议",
+        "先查询当前版本",
+        "再模拟用户明确确认并激活该提议",
+        "工作区只有一个活动版本",
+        "查询结果包含规则集",
+        "id",
+        "版本",
+        "启用时间和规则摘要",
+        "重复确认不会创建重复版本或重复副作用",
+        "提议",
+        "确认",
+        "重复确认和活动版本查询的完整工具旅程测试"
+      ]
+    },
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "Acceptance",
+      "title": "AI 设计规则，代码按已确认版本结算",
+      "text": "激活一份改变日结参数的合法玩法，例如连续门槛、分层奖励/惩罚、专注奖励、每日上限或意志等级之一。 对一个尚未结算的日期执行每日复盘。 AI 可以决定建议采用怎样的规则参数和玩法组合，但不能直接写入结算结果；启用后结算严格符合该版本并记录规则版本；相同日期和版本重复执行不会重复累计奖励、惩罚、连续或解锁。 边界值、同日重试、同日修订和规则版本追溯测试。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-04",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-04"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-04",
+        "ai",
+        "设计规则",
+        "代码按已确认版本结算",
+        "激活一份改变日结参数的合法玩法",
+        "例如连续门槛",
+        "分层奖励/惩罚",
+        "专注奖励",
+        "每日上限或意志等级之一",
+        "对一个尚未结算的日期执行每日复盘",
+        "可以决定建议采用怎样的规则参数和玩法组合",
+        "但不能直接写入结算结果",
+        "启用后结算严格符合该版本并记录规则版本",
+        "相同日期和版本重复执行不会重复累计奖励",
+        "惩罚",
+        "连续或解锁",
+        "边界值",
+        "同日重试",
+        "同日修订和规则版本追溯测试"
+      ]
+    },
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "Acceptance",
+      "title": "切换版本不重写历史",
+      "text": "至少两个已确认版本，且旧版本已经结算过一个日期。 切换到另一版本并结算新的日期，然后再次读取旧日期和累计快照。 新日期使用新版本；旧日期保留原规则版本和既有结算事实；切换或回滚本身不重复解锁成就、不重算历史、不损坏连续链。 跨日期版本切换、回滚、旧记录读取和累计状态回归测试。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-05",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-05"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-05",
+        "切换版本不重写历史",
+        "至少两个已确认版本",
+        "且旧版本已经结算过一个日期",
+        "切换到另一版本并结算新的日期",
+        "然后再次读取旧日期和累计快照",
+        "新日期使用新版本",
+        "旧日期保留原规则版本和既有结算事实",
+        "切换或回滚本身不重复解锁成就",
+        "不重算历史",
+        "不损坏连续链",
+        "跨日期版本切换",
+        "回滚",
+        "旧记录读取和累计状态回归测试"
+      ]
+    },
+    {
+      "id": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "Acceptance",
+      "title": "规则管理可通过 ClawMate 完成完整旅程",
+      "text": "插件启用生产力功能，AI 具有规则管理入口。 依次执行查询当前版本、提交提议、拒绝非法提议、确认合法提议、执行复盘、查询追溯信息和切回旧版本。 每一步都有结构化成功或失败结果；没有任何一步要求模型直接修改内部结算状态；原任务、计时、监督和验收流程继续可用。 注册工具级纵向集成测试，而不只依赖纯函数单元测试。",
+      "taskId": "configurable-motivation-rulesets",
+      "acceptanceId": "AC-06",
+      "classification": "AUTO",
+      "blocking": true,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-06"
+        ]
+      },
+      "tokens": [
+        "acceptance",
+        "configurable-motivation-rulesets",
+        "ac-06",
+        "规则管理可通过",
+        "clawmate",
+        "完成完整旅程",
+        "插件启用生产力功能",
+        "ai",
+        "具有规则管理入口",
+        "依次执行查询当前版本",
+        "提交提议",
+        "拒绝非法提议",
+        "确认合法提议",
+        "执行复盘",
+        "查询追溯信息和切回旧版本",
+        "每一步都有结构化成功或失败结果",
+        "没有任何一步要求模型直接修改内部结算状态",
+        "原任务",
+        "计时",
+        "监督和验收流程继续可用",
+        "注册工具级纵向集成测试",
+        "而不只依赖纯函数单元测试"
+      ]
+    },
+    {
+      "id": "check:configurable-motivation-rulesets:broad",
+      "type": "Check",
+      "title": "broad",
+      "text": "npm test && npm run typecheck && npm run clawmate:plugin:check Final broad group passed.",
+      "taskId": "configurable-motivation-rulesets",
+      "status": "passed",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "broad"
+        ]
+      },
+      "tokens": [
+        "check",
+        "configurable-motivation-rulesets",
+        "broad",
+        "npm",
+        "test",
+        "run",
+        "typecheck",
+        "clawmate",
+        "plugin",
+        "final",
+        "group",
+        "passed."
+      ]
+    },
+    {
+      "id": "check:configurable-motivation-rulesets:focused",
+      "type": "Check",
+      "title": "focused",
+      "text": "node --import tsx --test packages/clawmate-companion/src/core/productivity/motivation-rules.test.ts Final focused group passed.",
+      "taskId": "configurable-motivation-rulesets",
+      "status": "passed",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "focused"
+        ]
+      },
+      "tokens": [
+        "check",
+        "configurable-motivation-rulesets",
+        "focused",
+        "node",
+        "--import",
+        "tsx",
+        "--test",
+        "packages/clawmate-companion/src/core/productivity/motivation-rules.test.ts",
+        "final",
+        "group",
+        "passed."
+      ]
+    },
+    {
+      "id": "check:configurable-motivation-rulesets:module",
+      "type": "Check",
+      "title": "module",
+      "text": "node --import tsx --test packages/clawmate-companion/src/core/productivity/gamification.test.ts packages/clawmate-companion/src/core/productivity/motivation-rules-tool.test.ts packages/clawmate-companion/src/plugin-productivity.test.ts Final module group passed.",
+      "taskId": "configurable-motivation-rulesets",
+      "status": "passed",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "module"
+        ]
+      },
+      "tokens": [
+        "check",
+        "configurable-motivation-rulesets",
+        "module",
+        "node",
+        "--import",
+        "tsx",
+        "--test",
+        "packages/clawmate-companion/src/core/productivity/gamification.test.ts",
+        "packages/clawmate-companion/src/core/productivity/motivation-rules-tool.test.ts",
+        "packages/clawmate-companion/src/plugin-productivity.test.ts",
+        "final",
+        "group",
+        "passed."
+      ]
+    },
+    {
+      "id": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+      "recordedDigest": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "sha256": "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-typechecks.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-focused-rules-domain-tests.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-focused-rules-domain-tests.md",
+      "recordedDigest": "1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-focused-rules-domain-tests.md",
+        "sha256": "1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-focused-rules-domain-tests.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+      "recordedDigest": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "sha256": "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-plugin-consistency.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+      "recordedDigest": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "sha256": "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-module-motivation-module-tests.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+      "recordedDigest": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+        "sha256": "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-rules-tool-journey.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+      "recordedDigest": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "sha256": "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/batch-journey-default-compatibility-journey.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "type": "Evidence",
+      "title": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "taskId": "configurable-motivation-rulesets",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+      "recordedDigest": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "stale": false,
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "sha256": "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32"
+      },
+      "provenance": {
+        "kind": "recorded-evidence",
+        "canonical": true,
+        "fields": [
+          "state.json"
+        ]
+      },
+      "tokens": [
+        "evidence",
+        "e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+        ".openatdd/tasks/configurable-motivation-rulesets/evidence/finalize/epoch-2/check-broad-all-tests.md",
+        "configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "type": "CodePath",
+      "title": "`packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts`（新增）",
+      "path": "`packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts`（新增）",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "60packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2fmotivation-rules-tool.ts",
+        "60",
+        "ef",
+        "bc",
+        "88",
+        "e6",
+        "96",
+        "b0",
+        "e5",
+        "a2",
+        "9e",
+        "89",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts",
+        "新增"
+      ]
+    },
+    {
+      "id": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "type": "CodePath",
+      "title": "`packages/clawmate-companion/src/core/productivity/motivation-rules.ts`（新增）",
+      "path": "`packages/clawmate-companion/src/core/productivity/motivation-rules.ts`（新增）",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "60packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2fmotivation-rules.ts",
+        "60",
+        "ef",
+        "bc",
+        "88",
+        "e6",
+        "96",
+        "b0",
+        "e5",
+        "a2",
+        "9e",
+        "89",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/motivation-rules.ts",
+        "新增"
+      ]
+    },
+    {
+      "id": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-ruleset-service.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "type": "CodePath",
+      "title": "`packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts`（新增）",
+      "path": "`packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts`（新增）",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "60packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2fmotivation-ruleset-service.ts",
+        "60",
+        "ef",
+        "bc",
+        "88",
+        "e6",
+        "96",
+        "b0",
+        "e5",
+        "a2",
+        "9e",
+        "89",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts",
+        "新增"
+      ]
+    },
+    {
+      "id": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Ftools.ts%60%EF%BC%88%E4%BB%85%E6%9C%80%E5%B0%8F%E6%8E%A5%E7%BA%BF%EF%BC%89",
+      "type": "CodePath",
+      "title": "`packages/clawmate-companion/src/core/productivity/tools.ts`（仅最小接线）",
+      "path": "`packages/clawmate-companion/src/core/productivity/tools.ts`（仅最小接线）",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "60packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2ftools.ts",
+        "60",
+        "ef",
+        "bc",
+        "88",
+        "e4",
+        "bb",
+        "85",
+        "e6",
+        "9c",
+        "80",
+        "e5",
+        "b0",
+        "8f",
+        "8e",
+        "a5",
+        "e7",
+        "ba",
+        "bf",
+        "89",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/tools.ts",
+        "仅最小接线"
+      ]
+    },
+    {
+      "id": "path:%E5%AF%B9%E5%BA%94%E6%96%B0%E5%A2%9E%2F%E6%89%A9%E5%B1%95%E6%B5%8B%E8%AF%95%E6%96%87%E4%BB%B6",
+      "type": "CodePath",
+      "title": "对应新增/扩展测试文件",
+      "path": "对应新增/扩展测试文件",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "e5",
+        "af",
+        "b9",
+        "ba",
+        "94",
+        "e6",
+        "96",
+        "b0",
+        "a2",
+        "9e",
+        "2f",
+        "89",
+        "a9",
+        "b1",
+        "95",
+        "b5",
+        "8b",
+        "e8",
+        "87",
+        "e4",
+        "bb",
+        "b6",
+        "codepath",
+        "对应新增/扩展测试文件"
+      ]
+    },
+    {
+      "id": "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.md",
+      "type": "CodePath",
+      "title": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.md",
+      "path": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.md",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "packages",
+        "2fclawmate-companion",
+        "2fskills",
+        "2fxinmo-productivity",
+        "2fskill.md",
+        "codepath",
+        "packages/clawmate-companion/skills/xinmo-productivity/skill.md"
+      ]
+    },
+    {
+      "id": "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.zh.md",
+      "type": "CodePath",
+      "title": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md",
+      "path": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "packages",
+        "2fclawmate-companion",
+        "2fskills",
+        "2fxinmo-productivity",
+        "2fskill.zh.md",
+        "codepath",
+        "packages/clawmate-companion/skills/xinmo-productivity/skill.zh.md"
+      ]
+    },
+    {
+      "id": "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fgamification.ts",
+      "type": "CodePath",
+      "title": "packages/clawmate-companion/src/core/productivity/gamification.ts",
+      "path": "packages/clawmate-companion/src/core/productivity/gamification.ts",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2fgamification.ts",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/gamification.ts"
+      ]
+    },
+    {
+      "id": "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fruntime.ts",
+      "type": "CodePath",
+      "title": "packages/clawmate-companion/src/core/productivity/runtime.ts",
+      "path": "packages/clawmate-companion/src/core/productivity/runtime.ts",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      },
+      "tokens": [
+        "path",
+        "packages",
+        "2fclawmate-companion",
+        "2fsrc",
+        "2fcore",
+        "2fproductivity",
+        "2fruntime.ts",
+        "codepath",
+        "packages/clawmate-companion/src/core/productivity/runtime.ts"
+      ]
+    },
+    {
+      "id": "project-truth:current",
+      "type": "ProjectTruth",
+      "title": "Project truth",
+      "text": "# Project truth\n\nKeep only current, durable facts in this file and keep each entry short. Delete\nfacts that are no longer true; history stays in tasks, decisions, incidents,\nand Git.\n\n## Product rules\n\n## Architecture boundaries\n\n## Technical decisions",
+      "path": ".openatdd/knowledge/project.md",
+      "source": {
+        "path": ".openatdd/knowledge/project.md",
+        "sha256": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+        "size": 253
+      },
+      "provenance": {
+        "kind": "project-truth",
+        "canonical": true,
+        "fields": [
+          "product-rules",
+          "architecture-boundaries",
+          "technical-decisions"
+        ]
+      },
+      "tokens": [
+        "project-truth",
+        "current",
+        "projecttruth",
+        "project",
+        "truth",
+        "keep",
+        "only",
+        "durable",
+        "facts",
+        "in",
+        "this",
+        "file",
+        "and",
+        "each",
+        "entry",
+        "short.",
+        "delete",
+        "that",
+        "are",
+        "no",
+        "longer",
+        "true",
+        "history",
+        "stays",
+        "tasks",
+        "decisions",
+        "incidents",
+        "git.",
+        "product",
+        "rules",
+        "architecture",
+        "boundaries",
+        "technical",
+        ".openatdd/knowledge/project.md"
+      ]
+    },
+    {
+      "id": "solution:configurable-motivation-rulesets",
+      "type": "Solution",
+      "title": "Solution for 将现有硬编码心魔游戏化升级为通用、版本化、可由 AI 提议配置的动力玩法规则引擎，并以保持现有心魔行为兼容的第一阶段纵向切片开始",
+      "text": "### 1. 规则模型与确定性计算\n\n新增 `motivation-rules.ts`：\n\n- `MotivationRules` 第一版仅包含：\n  - 完成任务基础奖励与小计上限；\n  - frog 完成加成；\n  - frog/habit/side 逾期惩罚；\n  - 连续达标完成率、达标奖励和连续加成上限；\n  - 专注时长门槛与奖励；\n  - 每日奖励/惩罚上限；\n  - 意志等级名称和阈值。\n- 导出内置 `XINMO_DEFAULT_RULESET`，数值与当前实现逐项一致。\n- `parseMotivationRulesDraft()` 递归拒绝未知字段、非有限数字、越界值、重复或无序等级；不依赖模型或工具声明完成运行时校验。\n- `evaluateDailyOutcome()` 是无 I/O 纯函数；输入规则、当前记录、当日摘要与时间，输出新记录和结算结果。\n- 固定成就定义仍在代码中，沿用现有顺序和一次性解锁行为。\n\n### 2. 版本注册表\n\n新增 `motivation-ruleset-service.ts`，复用 `JsonCollectionStore` 写入工作区级 `motivation-rulesets.json`：\n\n- 内置 `xinmo-default@1` 不必复制入文件，但始终可查询和激活。\n- 自定义版本一经确认即不可修改；再次调整必须创建新版本。\n- 待确认提议包含 `proposalId`、目标 `rulesetId/version`、名称、说明、规则、摘要、创建时间和状态。\n- 注册表保存唯一 `activeRef` 和启用历史；重复确认同一提议返回同一结果。\n- 切换旧版本只写新的启用记录，不复制或覆盖版本。\n- ID 使用现有 Node `crypto` 能力生成；存储继续沿用 0600、文件锁和原子 rename 行为。\n\n### 3. 结算版本绑定\n\n扩展 `GamificationDayCredit`，增加可选 `rulesetId`、`rulesetVersion`：\n\n- 已存在的旧 credit 没有引用时固定解释为 `xinmo-default@1`。\n- 当日已有 credit 时，无论当前活动版本如何变化，都继续使用该 credit 的规则版本进行修订和幂等重算。\n- 尚未结算的日期使用当前活动版本，并把引用写入 credit。\n- `gamification.json` 外层 `schemaVersion: 1` 和现有字段保持不变，新增字段为可选兼容扩展。\n- `DailyOutcomeResult` 增加 `ruleset` 引用；`clawmate_daily_review` 只做加法透传，不改变现有字段和 `companionMode` 判定。\n\n### 4. 工具和 Agent 指引\n\n新增独立 `motivation-rules-tool.ts`，由 `tools.ts` 注册：\n\n- `get_active`：查询当前版本、启用时间和摘要。\n- `list_versions`：列出内置及已确认版本。\n- `propose`：保存合法草案，返回待确认摘要，不激活。\n- `activate_proposal`：要求 `confirmed=true`，确认并激活提议。\n- `activate_version`：要求 `confirmed=true`，切换到既有版本，用于回滚。\n\n更新中英文 `xinmo-productivity` skill，要求 AI 在激活前展示名称、主要参数变化、预期影响和风险；用户没有明确同意时只能停留在提议状态。\n\n### 5. 测试与验证\n\n- 新增规则纯函数和严格校验测试，覆盖默认值、边界、未知字段、等级排序与极端值拒绝。\n- 新增规则集服务测试，覆盖提议、非法拒绝、显式确认、重复确认、版本切换和并发存储。\n- 扩展 gamification 测试，覆盖默认规则金丝雀、旧 credit、同日版本绑定、自定义结算、跨日切换和历史不重写。\n- 新增工具纵向测试，执行 `get_active → propose → invalid propose → activate_proposal → daily_review → activate_version`。\n- 运行现有 companion snapshot、productivity、plugin 注册、完整 Node 测试和 typecheck。",
+      "taskId": "configurable-motivation-rulesets",
+      "approvedAt": "2026-08-04T06:48:16.174Z",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "solution-contract",
+        "canonical": true,
+        "fields": [
+          "implementation",
+          "impactPaths",
+          "trace"
+        ]
+      },
+      "tokens": [
+        "solution",
+        "configurable-motivation-rulesets",
+        "for",
+        "将现有硬编码心魔游戏化升级为通用",
+        "版本化",
+        "可由",
+        "ai",
+        "提议配置的动力玩法规则引擎",
+        "并以保持现有心魔行为兼容的第一阶段纵向切片开始",
+        "1.",
+        "规则模型与确定性计算",
+        "新增",
+        "motivation-rules.ts",
+        "motivationrules",
+        "第一版仅包含",
+        "完成任务基础奖励与小计上限",
+        "frog",
+        "完成加成",
+        "frog/habit/side",
+        "逾期惩罚",
+        "连续达标完成率",
+        "达标奖励和连续加成上限",
+        "专注时长门槛与奖励",
+        "每日奖励/惩罚上限",
+        "意志等级名称和阈值",
+        "导出内置",
+        "xinmo_default_ruleset",
+        "数值与当前实现逐项一致",
+        "parsemotivationrulesdraft",
+        "递归拒绝未知字段",
+        "非有限数字",
+        "越界值",
+        "重复或无序等级",
+        "不依赖模型或工具声明完成运行时校验",
+        "evaluatedailyoutcome",
+        "是无",
+        "i/o",
+        "纯函数",
+        "输入规则",
+        "当前记录",
+        "当日摘要与时间",
+        "输出新记录和结算结果",
+        "固定成就定义仍在代码中",
+        "沿用现有顺序和一次性解锁行为",
+        "2.",
+        "版本注册表",
+        "motivation-ruleset-service.ts",
+        "复用",
+        "jsoncollectionstore",
+        "写入工作区级",
+        "motivation-rulesets.json",
+        "内置",
+        "xinmo-default",
+        "不必复制入文件",
+        "但始终可查询和激活",
+        "自定义版本一经确认即不可修改",
+        "再次调整必须创建新版本",
+        "待确认提议包含",
+        "proposalid",
+        "目标",
+        "rulesetid/version",
+        "名称",
+        "说明",
+        "规则",
+        "摘要",
+        "创建时间和状态",
+        "注册表保存唯一",
+        "activeref",
+        "和启用历史",
+        "重复确认同一提议返回同一结果",
+        "切换旧版本只写新的启用记录",
+        "不复制或覆盖版本",
+        "id",
+        "使用现有",
+        "node",
+        "crypto",
+        "能力生成",
+        "存储继续沿用",
+        "0600",
+        "文件锁和原子",
+        "rename",
+        "行为",
+        "3.",
+        "结算版本绑定",
+        "扩展",
+        "gamificationdaycredit",
+        "增加可选",
+        "rulesetid",
+        "rulesetversion",
+        "已存在的旧",
+        "credit",
+        "没有引用时固定解释为",
+        "当日已有",
+        "无论当前活动版本如何变化",
+        "都继续使用该",
+        "的规则版本进行修订和幂等重算",
+        "尚未结算的日期使用当前活动版本",
+        "并把引用写入",
+        "gamification.json",
+        "外层",
+        "schemaversion",
+        "和现有字段保持不变",
+        "新增字段为可选兼容扩展",
+        "dailyoutcomeresult",
+        "增加",
+        "ruleset",
+        "引用",
+        "clawmate_daily_review",
+        "只做加法透传",
+        "不改变现有字段和",
+        "companionmode",
+        "判定",
+        "4.",
+        "工具和",
+        "agent",
+        "指引",
+        "新增独立",
+        "motivation-rules-tool.ts",
+        "tools.ts",
+        "注册",
+        "get_active",
+        "查询当前版本",
+        "启用时间和摘要",
+        "list_versions",
+        "列出内置及已确认版本",
+        "propose",
+        "保存合法草案",
+        "返回待确认摘要",
+        "不激活",
+        "activate_proposal",
+        "要求",
+        "confirmed",
+        "true",
+        "确认并激活提议",
+        "activate_version",
+        "切换到既有版本",
+        "用于回滚",
+        "更新中英文",
+        "xinmo-productivity",
+        "skill",
+        "在激活前展示名称",
+        "主要参数变化",
+        "预期影响和风险",
+        "用户没有明确同意时只能停留在提议状态",
+        "5.",
+        "测试与验证",
+        "新增规则纯函数和严格校验测试",
+        "覆盖默认值",
+        "边界",
+        "未知字段",
+        "等级排序与极端值拒绝",
+        "新增规则集服务测试",
+        "覆盖提议",
+        "非法拒绝",
+        "显式确认",
+        "重复确认",
+        "版本切换和并发存储",
+        "gamification",
+        "测试",
+        "覆盖默认规则金丝雀",
+        "同日版本绑定",
+        "自定义结算",
+        "跨日切换和历史不重写",
+        "新增工具纵向测试",
+        "执行",
+        "invalid",
+        "daily_review",
+        "运行现有",
+        "companion",
+        "snapshot",
+        "productivity",
+        "plugin",
+        "完整",
+        "测试和",
+        "typecheck"
+      ]
+    },
+    {
+      "id": "task:configurable-motivation-rulesets",
+      "type": "Task",
+      "title": "将现有硬编码心魔游戏化升级为通用、版本化、可由 AI 提议配置的动力玩法规则引擎，并以保持现有心魔行为兼容的第一阶段纵向切片开始",
+      "text": "将现有硬编码心魔游戏化升级为通用、版本化、可由 AI 提议配置的动力玩法规则引擎，并以保持现有心魔行为兼容的第一阶段纵向切片开始",
+      "taskId": "configurable-motivation-rulesets",
+      "phase": "DELIVERED",
+      "createdAt": "2026-08-04T04:16:02.261Z",
+      "updatedAt": "2026-08-04T07:09:23.921Z",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-state",
+        "canonical": true,
+        "fields": [
+          "requirement",
+          "phase"
+        ]
+      },
+      "tokens": [
+        "task",
+        "configurable-motivation-rulesets",
+        "将现有硬编码心魔游戏化升级为通用",
+        "版本化",
+        "可由",
+        "ai",
+        "提议配置的动力玩法规则引擎",
+        "并以保持现有心魔行为兼容的第一阶段纵向切片开始"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge:0cb385a4299c3a061b711a3e",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:0e1b659605c20e66a82f12f5",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-check",
+      "to": "check:configurable-motivation-rulesets:focused",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "focused"
+        ]
+      }
+    },
+    {
+      "id": "edge:0e4931d663025a89120d15de",
+      "from": "check:configurable-motivation-rulesets:focused",
+      "type": "supported-by",
+      "to": "evidence:1a954b8ab08eb44d5fa1558fe56e35052712febe0ab30650a14c1265388f8b15",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:1002392e9588b4049f4fa624",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:13ed634c1a9ce285de27167e",
+      "from": "acceptance:configurable-motivation-rulesets:AC-01",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:15d8c20aeb0e4d841b00d3a4",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:15dfc194c986678d86a35e24",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:26d6b0b37f9240f07c0bb6e6",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:329a4aba1904b8949e4e4fe6",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-05",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "历史 credit 固定版本、激活历史、旧版本重新启用 两版本跨日结算、切换与历史快照回归",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-05"
+        ]
+      }
+    },
+    {
+      "id": "edge:32a14996eb830f08f42902ff",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:366e6482462b70b69658efe6",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-check",
+      "to": "check:configurable-motivation-rulesets:broad",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "broad"
+        ]
+      }
+    },
+    {
+      "id": "edge:36d9761e84c0640e61194b2d",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:3ee1ca095259cfd3c94b4247",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-01",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-01"
+        ]
+      }
+    },
+    {
+      "id": "edge:40a31dc04defae7b0b5c1c6f",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:471ac58601c17bc217fdab31",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:4cd264e9c1cc394910e6fd56",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:515dca3ab349c9736f136cec",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:556edb4533791dfb9779efa2",
+      "from": "check:configurable-motivation-rulesets:broad",
+      "type": "supported-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:5fe0a908e383e2122b69d76c",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-01",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "`xinmo-default@1`、旧 credit 默认绑定、保持 daily review/companion 接口 默认规则金丝雀、旧 JSON 夹具、现有 gamification/companion/store 测试",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-01"
+        ]
+      }
+    },
+    {
+      "id": "edge:60382fedf6d2f0cc0134fc69",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-04",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-04"
+        ]
+      }
+    },
+    {
+      "id": "edge:639be61b76e73b07f3fb5ccf",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-check",
+      "to": "check:configurable-motivation-rulesets:module",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "task-check",
+        "canonical": true,
+        "fields": [
+          "module"
+        ]
+      }
+    },
+    {
+      "id": "edge:6ae5ba5fd88f2999f48f94b8",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:6ffe049f4968a66b6e27625f",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:783b4ceb70479c727cb9750b",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:7b90805b5da42784a703fa38",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:7fe63e64944e952f598f88c5",
+      "from": "check:configurable-motivation-rulesets:broad",
+      "type": "supported-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:80edea9212c972cb6ddb2c7d",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:84720f8d5fa259e9a9aba6a2",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-02",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "严格草案解析、原子保存待确认提议 合法/非法/未知字段/越界值及无部分写入测试",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-02"
+        ]
+      }
+    },
+    {
+      "id": "edge:85340afd5d3c42f5d0103043",
+      "from": "acceptance:configurable-motivation-rulesets:AC-01",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:884b5ee26ee6c5d948f973b3",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:8a2d70f4e2da239c1260a9eb",
+      "from": "check:configurable-motivation-rulesets:broad",
+      "type": "supported-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:8f13a8a5e7ac2a9613f043a9",
+      "from": "acceptance:configurable-motivation-rulesets:AC-04",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:939539cf6c1d489852070e3c",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.md",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:93acf71694e931c335e67273",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:9650710ed4175feb40c3f359",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-ruleset-service.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:9b35213e228a04c08aad32c2",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:9c67eece37de73ecc782c951",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.zh.md",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:9cd390526bf7486a19bec5ab",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-03",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "显式确认、不可变版本、唯一活动引用和重复确认幂等 工具级提议→确认→重复确认→查询旅程",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-03"
+        ]
+      }
+    },
+    {
+      "id": "edge:9fbdf8aad99f3c404a60b990",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:a563cee7a86b2649439c03c8",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:a9f9aed2e4606d60aee95180",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-05",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-05"
+        ]
+      }
+    },
+    {
+      "id": "edge:aa55b81196b5aa7b110b9f8c",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:ad7e1c7a01418208da1ae3bc6c0cdaa4bc426787f0c26c643b874ef82ac7941a",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:ab41c2ce3caba57e92b12a40",
+      "from": "acceptance:configurable-motivation-rulesets:AC-05",
+      "type": "validated-by",
+      "to": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:ab768d66b575b7f7cf4c1879",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Ftools.ts%60%EF%BC%88%E4%BB%85%E6%9C%80%E5%B0%8F%E6%8E%A5%E7%BA%BF%EF%BC%89",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:adb108cfdf4a37dbfbd19b81",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-06",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "`clawmate_motivation_rules` 工具及 skill 使用边界 插件注册与完整管理/结算纵向集成测试",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-06"
+        ]
+      }
+    },
+    {
+      "id": "edge:ae960f3bc788ea5feee85c7c",
+      "from": "check:configurable-motivation-rulesets:module",
+      "type": "supported-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:b0615aba1e0e7d8c95420a01",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:b33db84fa39ff7e4d0a67e31",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-solution",
+      "to": "solution:configurable-motivation-rulesets",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "solution-contract",
+        "canonical": true,
+        "fields": [
+          "solution"
+        ]
+      }
+    },
+    {
+      "id": "edge:b53396adef656d78c339be55",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-06",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-06"
+        ]
+      }
+    },
+    {
+      "id": "edge:b76910abdfa9d8759598ee63",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-03",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-03"
+        ]
+      }
+    },
+    {
+      "id": "edge:b924c5615ba8b78b6b3e5a86",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:%E5%AF%B9%E5%BA%94%E6%96%B0%E5%A2%9E%2F%E6%89%A9%E5%B1%95%E6%B5%8B%E8%AF%95%E6%96%87%E4%BB%B6",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:bfa554a6722f9d9eeb21fab2",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fgamification.ts",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:bfde408ce3bdfbca1be583f0",
+      "from": "acceptance:configurable-motivation-rulesets:AC-01",
+      "type": "validated-by",
+      "to": "evidence:e5be7f1fe4b1f5dc61c0118b94da3e5602c9a1562c025a6e12ce966be1d9bc32",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:c453e2d43f06740295a509fa",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "touches-path",
+      "to": "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fruntime.ts",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "provenance": {
+        "kind": "contract-impact-path",
+        "canonical": true,
+        "fields": [
+          "solution.impactPaths"
+        ]
+      }
+    },
+    {
+      "id": "edge:c699c17037532ad569f4ffa4",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:c7621c990900581bebd8039a",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:c0cc991368f2c7f141eb5cb83a44a0842bcf08d2c411001d754efc961775af5b",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:cdd99eecfce507acd2f1c0d5",
+      "from": "acceptance:configurable-motivation-rulesets:AC-03",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:d2e56bf2775a980a78bcd34c",
+      "from": "solution:configurable-motivation-rulesets",
+      "type": "implements",
+      "to": "acceptance:configurable-motivation-rulesets:AC-04",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+        "sha256": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+        "size": 8739
+      },
+      "text": "纯规则结算、daily credit 版本引用、daily review 加法透传 自定义参数边界、同日重试/修订、规则引用断言",
+      "provenance": {
+        "kind": "acceptance-trace",
+        "canonical": true,
+        "fields": [
+          "AC-04"
+        ]
+      }
+    },
+    {
+      "id": "edge:d80541ecff91bb2684193d74",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:02d11d54082f38e33a58fd186a9d3e56b1ac2df437a50b44201a461801f50b52",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:d9cb80c277ddf656f72f279c",
+      "from": "acceptance:configurable-motivation-rulesets:AC-01",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:ddb5ef7a241a6645b322e5c4",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:74af724ae8048decf418d4958a049159c71d616b7040e90b8ed30308ef1919c2",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:de0be244e1c3d1fee738816c",
+      "from": "acceptance:configurable-motivation-rulesets:AC-06",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:de1356fe8e912503d11ef14f",
+      "from": "acceptance:configurable-motivation-rulesets:AC-02",
+      "type": "validated-by",
+      "to": "evidence:586151622a4bb57c1b3d901ea33f69db097055310c59592909a257bc8cf40407",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+        "sha256": "20e5b358f1aa78713935139563b9ab5c03c6dcb887999b3852a788c358f8eaae",
+        "size": 42863
+      },
+      "provenance": {
+        "kind": "state-reference",
+        "canonical": true,
+        "fields": [
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "edge:ee3b1866b32cf9c889bdb841",
+      "from": "task:configurable-motivation-rulesets",
+      "type": "has-acceptance",
+      "to": "acceptance:configurable-motivation-rulesets:AC-02",
+      "source": {
+        "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+        "sha256": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+        "size": 5243
+      },
+      "provenance": {
+        "kind": "acceptance-contract",
+        "canonical": true,
+        "fields": [
+          "AC-02"
+        ]
+      }
+    }
+  ],
+  "warnings": [],
+  "contentDigest": "7995ddacd8f35ab16bc235c82a7dce97361e1cd216757194b6bcefff64483221"
+}

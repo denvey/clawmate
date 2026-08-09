@@ -482,6 +482,8 @@ struct GatewayTaskOrigin {
     kind: String,
     agent_id: Option<String>,
     channel: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2599,7 +2601,10 @@ fn apply_snapshot(
                 task.origin.as_ref().map(|item| item.kind.as_str()).unwrap_or("migration"),
                 task.origin.as_ref().and_then(|item| item.agent_id.as_deref()),
                 task.origin.as_ref().and_then(|item| item.channel.as_deref()),
-                task.updated_at, task.codex_thread_id, task.workflow_state,
+                task.origin.as_ref().and_then(|item| item.created_at.as_deref())
+                    .or(task.created_at.as_deref())
+                    .unwrap_or(&task.updated_at),
+                task.codex_thread_id, task.workflow_state,
                 serde_json::to_string(&task.acceptance_criteria).unwrap_or_else(|_| "[]".into()),
                 serde_json::to_string(&task.acceptance_evidence).unwrap_or_else(|_| "[]".into()),
                 task.review_note, task.accepted_at, task.accepted_by, task.acceptance_source,
@@ -4459,6 +4464,29 @@ mod tests {
                 .as_deref(),
             Some("personal")
         );
+    }
+
+    #[test]
+    fn snapshot_preserves_task_origin_created_at() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let mut value = snapshot_json();
+        value["tasks"][0]["createdAt"] = json!("2026-07-10T08:00:00Z");
+        value["tasks"][0]["updatedAt"] = json!("2026-07-11T10:00:00Z");
+        value["tasks"][0]["origin"]["createdAt"] = json!("2026-07-09T23:30:00Z");
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(value).expect("deserialize snapshot");
+
+        apply_snapshot(&mut connection, &snapshot).expect("apply snapshot");
+
+        let origin_created_at: String = connection
+            .query_row(
+                "SELECT origin_created_at FROM tasks WHERE id = 'task-1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("load task origin timestamp");
+        assert_eq!(origin_created_at, "2026-07-09T23:30:00Z");
     }
 
     #[test]

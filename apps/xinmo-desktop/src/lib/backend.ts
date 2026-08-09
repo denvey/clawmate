@@ -615,6 +615,23 @@ export async function updateTask(taskId: string, input: DesktopTaskUpdate): Prom
   return call<DesktopTask>("update_task", { taskId, input });
 }
 
+export function applyMockTaskDeleteScope(task: DesktopTask, scope?: TaskDeleteScope): boolean {
+  if (!task.linkedProvider) return true;
+  if (!scope) throw new Error("关联任务删除前必须选择仅本地、仅飞书或两端");
+  if (scope === "all") return true;
+
+  if (scope === "local") {
+    task.provider = task.linkedProvider;
+    task.originType = task.linkedProvider;
+  } else {
+    delete task.externalUrl;
+  }
+  delete task.linkedProvider;
+  task.revision += 1;
+  task.syncState = "pending";
+  return false;
+}
+
 export async function deleteTask(taskId: string, scope?: TaskDeleteScope): Promise<void> {
   if (!isTauri) {
     if (mockState.focusSession.taskId === taskId && mockState.focusSession.status !== "idle") {
@@ -622,6 +639,10 @@ export async function deleteTask(taskId: string, scope?: TaskDeleteScope): Promi
     }
     const index = mockState.tasks.findIndex((item) => item.id === taskId);
     if (index < 0) throw new Error("任务不存在");
+    if (!applyMockTaskDeleteScope(mockState.tasks[index], scope)) {
+      mockState.sync.pendingEvents += 1;
+      return;
+    }
     mockState.tasks.splice(index, 1);
     mockState.recommendations = mockState.recommendations.filter((item) => item.taskId !== taskId);
     if (mockState.dailyPlan?.taskIds.includes(taskId)) {

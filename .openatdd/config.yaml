@@ -1,0 +1,13 @@
+version: 1
+notification:
+  mode: draft
+verification:
+  web: playwright
+  require_fresh_evidence: true
+impact_analysis:
+  enabled: true
+memory:
+  strategy: scoped
+# authorization_overlays extends the built-in set of risk overlays that require
+# a resolved authorization decision; it can only add overlays, never remove one.
+# authorization_overlays: payment, authentication

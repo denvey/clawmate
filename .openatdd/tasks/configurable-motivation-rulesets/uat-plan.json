@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "environment": "local",
+  "entryUrl": null,
+  "batches": [
+    {
+      "id": "journey",
+      "name": "AI proposal, explicit activation, deterministic settlement, trace, and rollback",
+      "runner": "command",
+      "reuseSession": true,
+      "steps": [
+        {
+          "id": "ac-01-1",
+          "acceptanceId": "AC-01",
+          "action": "加载快照并使用既有测试摘要执行每日结算和陪伴快照生成。",
+          "expected": "现有 JSON 可直接读取；意志、连续、成就、分层奖惩、日上限、等级、`companionMode`、anchor 和公开返回字段与当前行为一致。",
+          "checkpoint": false
+        },
+        {
+          "id": "ac-02-2",
+          "acceptanceId": "AC-02",
+          "action": "提交一份合法规则草案，再提交包含未知字段、越界数值或不支持条件的草案。",
+          "expected": "合法草案获得稳定的提议 ID、版本和可读摘要，但不改变活动版本；非法草案被拒绝且不产生部分写入。",
+          "checkpoint": false
+        },
+        {
+          "id": "ac-03-3",
+          "acceptanceId": "AC-03",
+          "action": "先查询当前版本，再模拟用户明确确认并激活该提议。",
+          "expected": "工作区只有一个活动版本；查询结果包含规则集 ID、版本、启用时间和规则摘要；重复确认不会创建重复版本或重复副作用。",
+          "checkpoint": false
+        },
+        {
+          "id": "ac-04-4",
+          "acceptanceId": "AC-04",
+          "action": "对一个尚未结算的日期执行每日复盘。",
+          "expected": "AI 可以决定建议采用怎样的规则参数和玩法组合，但不能直接写入结算结果；启用后结算严格符合该版本并记录规则版本；相同日期和版本重复执行不会重复累计奖励、惩罚、连续或解锁。",
+          "checkpoint": false
+        },
+        {
+          "id": "ac-05-5",
+          "acceptanceId": "AC-05",
+          "action": "切换到另一版本并结算新的日期，然后再次读取旧日期和累计快照。",
+          "expected": "新日期使用新版本；旧日期保留原规则版本和既有结算事实；切换或回滚本身不重复解锁成就、不重算历史、不损坏连续链。",
+          "checkpoint": false
+        },
+        {
+          "id": "ac-06-6",
+          "acceptanceId": "AC-06",
+          "action": "依次执行查询当前版本、提交提议、拒绝非法提议、确认合法提议、执行复盘、查询追溯信息和切回旧版本。",
+          "expected": "每一步都有结构化成功或失败结果；没有任何一步要求模型直接修改内部结算状态；原任务、计时、监督和验收流程继续可用。",
+          "checkpoint": true
+        }
+      ]
+    }
+  ],
+  "estimatedRoundTrips": 1,
+  "failureRecovery": "Repair preview failures before freeze; after freeze, use the issue flow and rerun one complete finalization."
+}

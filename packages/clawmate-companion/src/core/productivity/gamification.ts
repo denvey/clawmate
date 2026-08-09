@@ -1,3 +1,16 @@
+import {
+  affinityLevel,
+  evaluateMotivationRules,
+  MOTIVATION_AFFINITY_MAX,
+  MOTIVATION_AFFINITY_MIN,
+  type MotivationRules,
+} from "./motivation-rules";
+import {
+  MotivationRulesetService,
+  XINMO_DEFAULT_RULESET_REF,
+  type MotivationRulesetRef,
+  type MotivationRulesetVersion,
+} from "./motivation-ruleset-service";
 import { JsonCollectionStore } from "./store";
 import type { DailyCompletionSummary } from "./types";
 
@@ -6,6 +19,7 @@ export interface GamificationServiceOptions {
   workspaceId?: string;
   legacyAgentId?: string;
   now?: () => Date;
+  rulesets?: MotivationRulesetService;
 }
 
 interface GamificationDayCredit {
@@ -14,6 +28,8 @@ interface GamificationDayCredit {
   focusSeconds: number;
   completedPlanned: number;
   streakCredited: boolean;
+  rulesetId?: string;
+  rulesetVersion?: number;
 }
 
 interface UnlockedAchievement {
@@ -63,6 +79,7 @@ export interface DailyOutcomeResult {
   streakCredited: boolean;
   newlyUnlocked: AchievementInfo[];
   snapshot: GamificationSnapshot;
+  ruleset: { rulesetId: string; version: number; name: string };
 }
 
 interface AchievementDefinition {
@@ -78,28 +95,7 @@ interface AchievementContext {
   comeback: boolean;
 }
 
-// 阈值与上限都是确定性规则：模型只叙述结果，不参与计算。
-const STREAK_COMPLETION_THRESHOLD = 0.6;
-const DAILY_AFFINITY_CAP = 40;
-// 逾期惩罚的每日下限：一天最多回落这么多意志，克制而非摧毁性（心魔文档也警告过双倍惩罚会让人摆烂）。
-const DAILY_PENALTY_CAP = 24;
-// 分层奖励加成：完成青蛙额外多得，支线不额外加。
-const FROG_REWARD_BONUS = 3;
-// 分层逾期惩罚：青蛙逾期重罚、习惯次之、支线不罚。
-const OVERDUE_PENALTY_BY_TIER = { frog: 6, habit: 2, side: 0 } as const;
-const AFFINITY_MAX = 1000;
 const DAY_CREDIT_HISTORY_LIMIT = 60;
-const FOCUS_CREDIT_SECONDS = 1500;
-const COMEBACK_GAP_DAYS = 3;
-
-const AFFINITY_LEVELS: Array<{ threshold: number; name: string }> = [
-  { threshold: 900, name: "同频" },
-  { threshold: 700, name: "知己" },
-  { threshold: 450, name: "战友" },
-  { threshold: 250, name: "伙伴" },
-  { threshold: 100, name: "熟悉" },
-  { threshold: 0, name: "初识" },
-];
 
 const ACHIEVEMENTS: AchievementDefinition[] = [
   {
@@ -168,10 +164,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function affinityLevel(affinity: number): string {
-  return AFFINITY_LEVELS.find((level) => affinity >= level.threshold)?.name ?? "初识";
-}
-
 function diffDays(fromDate: string, toDate: string): number {
   const from = Date.parse(`${fromDate}T00:00:00Z`);
   const to = Date.parse(`${toDate}T00:00:00Z`);
@@ -196,31 +188,53 @@ function emptyRecord(timestamp: string): GamificationRecord {
   };
 }
 
-function toAchievementInfo(unlocked: UnlockedAchievement): AchievementInfo {
+function normalizeRecord(record: GamificationRecord | undefined, timestamp: string): GamificationRecord {
+  if (!record) return emptyRecord(timestamp);
+  return {
+    ...record,
+    achievements: Array.isArray(record.achievements) ? [...record.achievements] : [],
+    dayCredits: Array.isArray(record.dayCredits) ? [...record.dayCredits] : [],
+  };
+}
+
+function toAchievementInfo(unlocked: UnlockedAchievement, rules: MotivationRules): AchievementInfo {
   const definition = ACHIEVEMENTS.find((item) => item.id === unlocked.id);
   return {
     id: unlocked.id,
     title: definition?.title ?? unlocked.id,
-    description: definition?.description ?? "",
+    description: unlocked.id === "comeback"
+      ? `中断 ${rules.streak.comebackGapDays} 天以上后重新达成今日计划`
+      : definition?.description ?? "",
     unlockedAt: unlocked.unlockedAt,
   };
 }
 
-function toSnapshot(record: GamificationRecord): GamificationSnapshot {
+function toSnapshot(record: GamificationRecord, rules: MotivationRules): GamificationSnapshot {
   return {
     affinity: record.affinity,
-    level: affinityLevel(record.affinity),
+    level: affinityLevel(rules, record.affinity),
     currentStreak: record.currentStreak,
     longestStreak: record.longestStreak,
     totalCompletedTasks: record.totalCompletedTasks,
     totalFocusSeconds: record.totalFocusSeconds,
-    achievements: record.achievements.map(toAchievementInfo),
+    achievements: record.achievements.map((item) => toAchievementInfo(item, rules)),
   };
+}
+
+function creditRulesetRef(credit: GamificationDayCredit | undefined): MotivationRulesetRef | undefined {
+  return credit?.rulesetId && Number.isInteger(credit.rulesetVersion) && (credit.rulesetVersion ?? 0) > 0
+    ? { rulesetId: credit.rulesetId, version: credit.rulesetVersion! }
+    : undefined;
+}
+
+function resultRuleset(version: MotivationRulesetVersion) {
+  return { rulesetId: version.rulesetId, version: version.version, name: version.name };
 }
 
 export class GamificationService {
   private readonly store: JsonCollectionStore<GamificationRecord>;
   private readonly now: () => Date;
+  private readonly rulesets: MotivationRulesetService;
 
   constructor(options: GamificationServiceOptions = {}) {
     this.store = new JsonCollectionStore<GamificationRecord>({
@@ -230,23 +244,25 @@ export class GamificationService {
       fileName: "gamification.json",
     });
     this.now = options.now ?? (() => new Date());
+    this.rulesets = options.rulesets ?? new MotivationRulesetService(options);
   }
 
   async getSnapshot(): Promise<GamificationSnapshot> {
-    const items = await this.store.list();
+    const [items, active] = await Promise.all([this.store.list(), this.rulesets.getActive()]);
     const timestamp = this.now().toISOString();
-    return toSnapshot(items[0] ?? emptyRecord(timestamp));
+    return toSnapshot(normalizeRecord(items[0], timestamp), active.rules);
   }
 
   async recordDailyOutcome(summary: DailyCompletionSummary): Promise<DailyOutcomeResult> {
     const timestamp = this.now().toISOString();
-    return this.store.transaction((items) => {
-      const record = items[0] ? { ...items[0] } : emptyRecord(timestamp);
+    return this.store.transaction(async (items) => {
+      const record = normalizeRecord(items[0], timestamp);
       const previous = record.dayCredits.find((credit) => credit.date === summary.date);
-      const focusSeconds = Math.max(0, Math.floor(summary.trackedSeconds));
-      const streakEligible = summary.planned > 0 && summary.completionRate >= STREAK_COMPLETION_THRESHOLD;
-      // 已按连续天数记入的日期不会因重算被降级，避免补报数据破坏历史链。
-      const streakCredited = (previous?.streakCredited ?? false) || streakEligible;
+      const selectedRuleset = previous
+        ? await this.rulesets.resolveVersion(creditRulesetRef(previous) ?? XINMO_DEFAULT_RULESET_REF)
+        : await this.rulesets.getActive();
+      const rules = selectedRuleset.rules;
+      const streakEligible = summary.planned > 0 && summary.completionRate >= rules.streak.completionThreshold;
 
       let comeback = false;
       if (streakEligible && !previous?.streakCredited) {
@@ -259,7 +275,7 @@ export class GamificationService {
             record.currentStreak += 1;
             record.lastStreakDate = summary.date;
           } else if (gap > 1) {
-            comeback = gap > COMEBACK_GAP_DAYS;
+            comeback = gap > rules.streak.comebackGapDays;
             record.currentStreak = 1;
             record.lastStreakDate = summary.date;
           }
@@ -268,27 +284,12 @@ export class GamificationService {
         record.longestStreak = Math.max(record.longestStreak, record.currentStreak);
       }
 
-      const streakBonus = streakCredited ? Math.min(record.currentStreak, 10) : 0;
-      // 正向奖励：完成度 + 连续 + 专注 + 连续加成，青蛙完成额外加成（分层奖励梯度）。
-      const frogReward = (summary.completedByTier?.frog ?? 0) * FROG_REWARD_BONUS;
-      const affinityReward = Math.min(
-        Math.min(summary.completed * 5, 15)
-          + (streakCredited ? 10 : 0)
-          + (focusSeconds >= FOCUS_CREDIT_SECONDS ? 5 : 0)
-          + streakBonus
-          + frogReward,
-        DAILY_AFFINITY_CAP,
-      );
-      // 惩罚獠牙：逾期任务按分层扣意志（青蛙重罚、习惯次之、支线不罚），有每日下限，克制不摧毁。
-      const overdueByTier = summary.overdueByTier ?? { frog: 0, habit: 0, side: 0 };
-      const affinityPenalty = Math.min(
-        overdueByTier.frog * OVERDUE_PENALTY_BY_TIER.frog
-          + overdueByTier.habit * OVERDUE_PENALTY_BY_TIER.habit
-          + overdueByTier.side * OVERDUE_PENALTY_BY_TIER.side,
-        DAILY_PENALTY_CAP,
-      );
-      // 当日净意志变化：奖励减惩罚，可为负。存入 dayCredits 以保持重算幂等。
-      const affinityEarned = affinityReward - affinityPenalty;
+      const evaluation = evaluateMotivationRules({
+        rules,
+        summary,
+        currentStreak: record.currentStreak,
+        previousStreakCredited: previous?.streakCredited,
+      });
 
       record.totalCompletedTasks = Math.max(
         0,
@@ -296,21 +297,23 @@ export class GamificationService {
       );
       record.totalFocusSeconds = Math.max(
         0,
-        record.totalFocusSeconds - (previous?.focusSeconds ?? 0) + focusSeconds,
+        record.totalFocusSeconds - (previous?.focusSeconds ?? 0) + evaluation.focusSeconds,
       );
       const previousAffinity = record.affinity;
       record.affinity = clamp(
-        record.affinity - (previous?.affinityEarned ?? 0) + affinityEarned,
-        0,
-        AFFINITY_MAX,
+        record.affinity - (previous?.affinityEarned ?? 0) + evaluation.affinityEarned,
+        MOTIVATION_AFFINITY_MIN,
+        MOTIVATION_AFFINITY_MAX,
       );
 
       const credit: GamificationDayCredit = {
         date: summary.date,
-        affinityEarned,
-        focusSeconds,
+        affinityEarned: evaluation.affinityEarned,
+        focusSeconds: evaluation.focusSeconds,
         completedPlanned: summary.completed,
-        streakCredited,
+        streakCredited: evaluation.streakCredited,
+        rulesetId: selectedRuleset.rulesetId,
+        rulesetVersion: selectedRuleset.version,
       };
       record.dayCredits = [
         ...record.dayCredits.filter((item) => item.date !== summary.date),
@@ -326,7 +329,7 @@ export class GamificationService {
         if (!definition.satisfied(context)) continue;
         const unlocked = { id: definition.id, unlockedAt: timestamp };
         record.achievements = [...record.achievements, unlocked];
-        newlyUnlocked.push(toAchievementInfo(unlocked));
+        newlyUnlocked.push(toAchievementInfo(unlocked, rules));
       }
 
       record.revision += 1;
@@ -337,11 +340,12 @@ export class GamificationService {
         result: {
           creditedDate: summary.date,
           affinityDelta: record.affinity - previousAffinity,
-          affinityReward,
-          affinityPenalty,
-          streakCredited,
+          affinityReward: evaluation.affinityReward,
+          affinityPenalty: evaluation.affinityPenalty,
+          streakCredited: evaluation.streakCredited,
           newlyUnlocked,
-          snapshot: toSnapshot(record),
+          snapshot: toSnapshot(record, rules),
+          ruleset: resultRuleset(selectedRuleset),
         },
       };
     });

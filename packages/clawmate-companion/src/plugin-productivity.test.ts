@@ -43,6 +43,7 @@ test("plugin registers Xinmo productivity, memory, and daily review tools", asyn
     "clawmate_recommend_tasks",
     "clawmate_daily_plan",
     "clawmate_daily_review",
+    "clawmate_motivation_rules",
     "clawmate_supervision_schedule",
     "clawmate_memory",
     "clawmate_mood",

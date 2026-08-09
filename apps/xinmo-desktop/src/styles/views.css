@@ -285,6 +285,20 @@
 .data-source-note { padding: 10px 12px; border-radius: var(--r-sm); background: var(--fill); color: var(--muted); font-size: var(--fs-footnote); line-height: 1.5; }
 .setting-stack { align-items: stretch; flex-direction: column; justify-content: center; gap: 10px; padding: 12px 0; }
 .setting-stack > div { display: flex; justify-content: space-between; }
+.pet-scale-setting > small { color: var(--faint); font-size: var(--fs-caption); line-height: 1.45; }
+.pet-scale-controls { display: grid !important; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; gap: 10px; }
+.pet-scale-controls .icon-button { width: 34px; height: 34px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); }
+.pet-scale-controls .icon-button:hover { color: var(--ink); }
+.pet-scale-controls .icon-button:disabled { opacity: 0.35; cursor: default; }
+.pet-scale-controls input { min-width: 0; cursor: pointer; }
+.setting-stack > .pet-character-segment {
+  display: grid;
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pet-character-segment button { min-height: 34px; padding: 5px 8px; line-height: 1.25; }
 .settings-subheading { margin-top: var(--sp-5); padding-top: 4px; }
 .consent-row { min-height: 52px; }
 .vision-settings, .gateway-settings, .schedule-settings { display: grid; }

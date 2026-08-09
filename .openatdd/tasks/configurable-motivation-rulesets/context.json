@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "taskId": "configurable-motivation-rulesets",
+  "lane": "deep",
+  "createdAt": "2026-08-04T06:48:16.216Z",
+  "implementation": [
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+      "type": "AcceptanceContract",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+      "digest": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+      "relevance": 12,
+      "reasons": [
+        "implementation-outcomes"
+      ],
+      "nodeIds": [
+        "acceptance:configurable-motivation-rulesets:AC-01",
+        "acceptance:configurable-motivation-rulesets:AC-02",
+        "acceptance:configurable-motivation-rulesets:AC-03",
+        "acceptance:configurable-motivation-rulesets:AC-04",
+        "acceptance:configurable-motivation-rulesets:AC-05",
+        "acceptance:configurable-motivation-rulesets:AC-06"
+      ]
+    },
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "type": "SolutionContract",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "digest": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      "relevance": 12,
+      "reasons": [
+        "approved-implementation-boundary"
+      ],
+      "nodeIds": [
+        "solution:configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "graph:project-truth:current",
+      "type": "ProjectTruth",
+      "path": ".openatdd/knowledge/project.md",
+      "digest": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+      "relevance": 11,
+      "reasons": [
+        "current-project-boundary"
+      ],
+      "nodeIds": [
+        "project-truth:current"
+      ]
+    },
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/state.json",
+      "type": "TaskState",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+      "digest": "a9ef2e78abae7bfad755236cb52b5a34a1f495a43dfed4e383d061b66b8c7654",
+      "relevance": 10,
+      "reasons": [
+        "current-task-state"
+      ],
+      "nodeIds": [
+        "task:configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "graph:path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "type": "ImpactPath",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "digest": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      "relevance": 9,
+      "reasons": [
+        "matched:新增,packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/motivation-rules.ts,新增,clawmate",
+        "matched:新增,packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/tools.ts,仅最小接线,clawmate",
+        "matched:新增,对应新增/扩展测试文件",
+        "matched:packages/clawmate-companion/skills/xinmo-productivity/skill.md,clawmate",
+        "matched:packages/clawmate-companion/skills/xinmo-productivity/skill.zh.md,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/gamification.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/runtime.ts,clawmate"
+      ],
+      "nodeIds": [
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-ruleset-service.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Ftools.ts%60%EF%BC%88%E4%BB%85%E6%9C%80%E5%B0%8F%E6%8E%A5%E7%BA%BF%EF%BC%89",
+        "path:%E5%AF%B9%E5%BA%94%E6%96%B0%E5%A2%9E%2F%E6%89%A9%E5%B1%95%E6%B5%8B%E8%AF%95%E6%96%87%E4%BB%B6",
+        "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.md",
+        "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.zh.md",
+        "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fgamification.ts",
+        "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fruntime.ts"
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+      "type": "AcceptanceContract",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md",
+      "digest": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+      "relevance": 69,
+      "reasons": [
+        "verification-source-of-truth",
+        "matched:ai,默认心魔玩法保持兼容,已有,gamification.json,或工作区尚未创建自定义玩法,加载快照并使用既有测试摘要执行每日结算和陪伴快照生成,现有,json,可直接读取,意志,连续,成就,分层奖惩,日上限,等级,companionmode,anchor,和公开返回字段与当前行为一致",
+        "matched:ai,版本,规则管理可通过,clawmate,完成完整旅程,插件启用生产力功能,具有规则管理入口,依次执行查询当前版本,提交提议,拒绝非法提议,确认合法提议,执行复盘,查询追溯信息和切回旧版本,每一步都有结构化成功或失败结果,没有任何一步要求模型直接修改内部结算状态,原任务,计时,监督和验收流程继续可用",
+        "matched:ai,意志,连续,日上限,等级,版本,设计规则,代码按已确认版本结算,激活一份改变日结参数的合法玩法,例如连续门槛,分层奖励/惩罚,专注奖励,每日上限或意志等级之一,对一个尚未结算的日期执行每日复盘,可以决定建议采用怎样的规则参数和玩法组合,但不能直接写入结算结果,启用后结算严格符合该版本并记录规则版本,相同日期和版本重复执行不会重复累计奖励,惩罚,连续或解锁",
+        "matched:ai,已有,只能创建待确认提议,工作区已有一个活动玩法版本,提交一份合法规则草案,再提交包含未知字段,越界数值或不支持条件的草案,合法草案获得稳定的提议,id,版本和可读摘要,但不改变活动版本,非法草案被拒绝且不产生部分写入,版本",
+        "matched:连续,成就,版本,切换版本不重写历史,至少两个已确认版本,且旧版本已经结算过一个日期,切换到另一版本并结算新的日期,然后再次读取旧日期和累计快照,新日期使用新版本,旧日期保留原规则版本和既有结算事实,切换或回滚本身不重复解锁成就,不重算历史,不损坏连续链",
+        "matched:id,明确确认后才激活版本,存在一份合法待确认提议,先查询当前版本,再模拟用户明确确认并激活该提议,工作区只有一个活动版本,查询结果包含规则集,版本,启用时间和规则摘要,重复确认不会创建重复版本或重复副作用"
+      ],
+      "nodeIds": [
+        "acceptance:configurable-motivation-rulesets:AC-01",
+        "acceptance:configurable-motivation-rulesets:AC-02",
+        "acceptance:configurable-motivation-rulesets:AC-03",
+        "acceptance:configurable-motivation-rulesets:AC-04",
+        "acceptance:configurable-motivation-rulesets:AC-05",
+        "acceptance:configurable-motivation-rulesets:AC-06"
+      ]
+    },
+    {
+      "id": "graph:project-truth:current",
+      "type": "ProjectTruth",
+      "path": ".openatdd/knowledge/project.md",
+      "digest": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+      "relevance": 11,
+      "reasons": [
+        "current-project-expectations"
+      ],
+      "nodeIds": [
+        "project-truth:current"
+      ]
+    },
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/state.json",
+      "type": "TaskState",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/state.json",
+      "digest": "a9ef2e78abae7bfad755236cb52b5a34a1f495a43dfed4e383d061b66b8c7654",
+      "relevance": 10,
+      "reasons": [
+        "verification-boundary-and-status"
+      ],
+      "nodeIds": [
+        "task:configurable-motivation-rulesets"
+      ]
+    },
+    {
+      "id": "graph:path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+      "type": "ImpactPath",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "digest": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      "relevance": 9,
+      "reasons": [
+        "matched:新增,packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/motivation-rules.ts,新增,clawmate",
+        "matched:新增,packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/tools.ts,仅最小接线,clawmate",
+        "matched:新增,对应新增/扩展测试文件",
+        "matched:packages/clawmate-companion/skills/xinmo-productivity/skill.md,clawmate",
+        "matched:packages/clawmate-companion/skills/xinmo-productivity/skill.zh.md,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/gamification.ts,clawmate",
+        "matched:packages/clawmate-companion/src/core/productivity/runtime.ts,clawmate"
+      ],
+      "nodeIds": [
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules-tool.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-rules.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fmotivation-ruleset-service.ts%60%EF%BC%88%E6%96%B0%E5%A2%9E%EF%BC%89",
+        "path:%60packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Ftools.ts%60%EF%BC%88%E4%BB%85%E6%9C%80%E5%B0%8F%E6%8E%A5%E7%BA%BF%EF%BC%89",
+        "path:%E5%AF%B9%E5%BA%94%E6%96%B0%E5%A2%9E%2F%E6%89%A9%E5%B1%95%E6%B5%8B%E8%AF%95%E6%96%87%E4%BB%B6",
+        "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.md",
+        "path:packages%2Fclawmate-companion%2Fskills%2Fxinmo-productivity%2Fskill.zh.md",
+        "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fgamification.ts",
+        "path:packages%2Fclawmate-companion%2Fsrc%2Fcore%2Fproductivity%2Fruntime.ts"
+      ]
+    },
+    {
+      "id": "source:.openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "type": "SolutionContract",
+      "path": ".openatdd/tasks/configurable-motivation-rulesets/solution.md",
+      "digest": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+      "relevance": 9,
+      "reasons": [
+        "acceptance-trace-and-impact-paths"
+      ],
+      "nodeIds": [
+        "solution:configurable-motivation-rulesets"
+      ]
+    }
+  ],
+  "sourceDigests": {
+    ".openatdd/knowledge/project.md": "57fcc688074f22122caea591119c3558150e63208494023e69635da6074f328c",
+    ".openatdd/tasks/configurable-motivation-rulesets/acceptance.md": "83bbe3a48115ab82835542022d298e5aa1c3a5bb20fabe45ace696c5f37447d0",
+    ".openatdd/tasks/configurable-motivation-rulesets/solution.md": "162f56cfecad71e82b36a2a0c09efba4475093573974e9e96db76571767dc06c",
+    ".openatdd/tasks/configurable-motivation-rulesets/state.json": "a9ef2e78abae7bfad755236cb52b5a34a1f495a43dfed4e383d061b66b8c7654"
+  },
+  "graphDigest": "501567715e10b61313e1d9ef21f8b51873caea917c4906ac23012f45c68b03cb",
+  "warnings": [],
+  "digest": "4372bcd81c0ccb96b5bd0271c1ea8d559160736ef57017d8710e0bd83317ea39"
+}

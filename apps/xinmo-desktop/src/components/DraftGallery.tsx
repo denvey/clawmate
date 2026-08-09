@@ -1,22 +1,41 @@
+import { useState } from "react";
 import { CompanionCard } from "./CompanionCard";
 import { CompanionPet, type PetDialogMessage } from "./PetWindow";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
 import type { CompanionMode } from "../types";
 
 const MODES: CompanionMode[] = ["push", "care", "neutral"];
-const NOTIFICATION_PREVIEW: PetDialogMessage[] = [{
-  id: "draft-supervision-preview",
-  source: "supervision",
-  label: "注意力偏离",
-  text: "好像有点跑偏了，先回到当前任务吧。",
-  dismissible: true,
-}];
+const NOTIFICATION_PREVIEW: PetDialogMessage[] = [
+  {
+    id: "draft-daily-briefing",
+    source: "pomodoro",
+    label: "心魔来信",
+    text: "晚上啦，我这会儿元气还挺满的，像刚把电量充到 90%。你现在是在收尾，还是准备换个轻松点的状态？",
+    dismissible: true,
+  },
+  {
+    id: "draft-code-audit",
+    source: "supervision",
+    label: "心魔来信",
+    text: "傍晚啦，我这会儿状态还挺亮的，像刚把一小段代码跑通那种清爽感～你现在是在继续推进吗？",
+    dismissible: true,
+  },
+  {
+    id: "draft-evening-review",
+    source: "break",
+    label: "心魔来信",
+    text: "傍晚了，我这会儿是认真但不紧绷的状态，像把桌面收干净准备继续写下去。",
+    dismissible: true,
+  },
+];
 
 /**
  * 阶段0 静态草稿画廊（纯前端 mock，不接真实数据）。
  * 通过 ?draft=1 进入，用于对比两个视觉基调 × 两档角色露面 + 桌宠窗，供选型。
  */
 export function DraftGallery() {
+  const [notificationPreview, setNotificationPreview] = useState(NOTIFICATION_PREVIEW);
+
   return (
     <div className="draft-gallery">
       <h1>心魔角色露面 · 静态草稿对比</h1>
@@ -65,7 +84,13 @@ export function DraftGallery() {
           </div>
           <small>监督通知 · 走近后切换高清半身提醒动作</small>
           <div className="draft-pet is-notification-preview">
-            <CompanionPet companion={COMPANION_FIXTURES.push} dialogMessages={NOTIFICATION_PREVIEW} />
+            <CompanionPet
+              companion={COMPANION_FIXTURES.push}
+              dialogMessages={notificationPreview}
+              onDismissDialogMessage={(message) => {
+                setNotificationPreview((current) => current.filter((candidate) => candidate.id !== message.id));
+              }}
+            />
           </div>
         </div>
       </div>

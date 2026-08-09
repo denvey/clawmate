@@ -1,0 +1,932 @@
+{
+  "schemaVersion": 1,
+  "taskId": "configurable-motivation-rulesets",
+  "status": "passed",
+  "createdAt": "2026-08-04T07:09:09.664Z",
+  "candidateFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+  "inventoryCount": 124,
+  "candidateFiles": [
+    {
+      "path": "README.md",
+      "mode": 420,
+      "size": 17167,
+      "sha256": "bad6b1427b802bdb4f7de353973a12580a8919ce7593badd9695ca5216b23768",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/docs/tts-integration-checklist.md",
+      "mode": 420,
+      "size": 15098,
+      "sha256": "8697c07ffcd508c651e9d7268c3b76a233d07daa209109874939047e83b60172",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/docs/tts-smart-voice-strategy.md",
+      "mode": 420,
+      "size": 2905,
+      "sha256": "2b09cc6128416d9bfb615031ab1f36932ba570c1c2d99fd59e393fdf025fd40a",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/docs/tts-v1-spec-proposal.md",
+      "mode": 420,
+      "size": 11849,
+      "sha256": "4baa063e3dfc47aec34d9358fc3f39a46bb7dec7071e4a4a6e92a0de1664a1a6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/docs/xinmo-architecture.md",
+      "mode": 420,
+      "size": 19620,
+      "sha256": "283c83a9188d07bfab6711ac469d62f146a509255cd25f686718c3a4bb261adf",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion-tts/SKILL.md",
+      "mode": 420,
+      "size": 2446,
+      "sha256": "d2c422510b393375fe34fa02d77ee23854c0ad1328d044a12240f3279647850f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion-tts/SKILL.zh.md",
+      "mode": 420,
+      "size": 2313,
+      "sha256": "10d57eafda5d173c61880558568c7ed3f090aaa81dc8cece9e4b0c108aa40688",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/SKILL.md",
+      "mode": 420,
+      "size": 5120,
+      "sha256": "89a4263c6b2518329b6a9ce4448938ed8a4123f57a9c6245b62aaab2866b813a",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/SKILL.zh.md",
+      "mode": 420,
+      "size": 4800,
+      "sha256": "76feafc6b51848cf006aadb49720d5bb74080ff011e2ad10e4ca3f4624ad92d2",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke-anime/README.md",
+      "mode": 420,
+      "size": 5377,
+      "sha256": "9584a35fa64e5ce48b5a71bb17c88e66db150ff61d4ea0d88789045cfb66a01c",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke-anime/character-prompt.md",
+      "mode": 420,
+      "size": 5920,
+      "sha256": "14b9440a6d45ebc26524a23575da8bdc3dc0bc59fea273be1865dacb6ac5c19b",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke-anime/images/reference.png",
+      "mode": 420,
+      "size": 1371916,
+      "sha256": "e023afac70ca671177c7c7bf3d1bc7359770a3997b01b85da1d84aa89a455f3d",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke-anime/meta.json",
+      "mode": 420,
+      "size": 2244,
+      "sha256": "47bfa6d26265a4b360778adf8b583c14723915842c532c490de2c7850022afd9",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/README.md",
+      "mode": 420,
+      "size": 5022,
+      "sha256": "8c33ad4613da5515473fdda540bb2c2d28db3293218ee4e58c4921fc8f29c21b",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/character-prompt.md",
+      "mode": 420,
+      "size": 6621,
+      "sha256": "af54e76ba0fc74d150b449f0ef08f8fa65278f93d0d61288a91c8eb08b79d571",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/images/reference.png",
+      "mode": 420,
+      "size": 2848591,
+      "sha256": "bbc8de5997037585bde3247f82fe05e5403d6dae45c42fb0bd4d6c66db4a89b4",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/meta.json",
+      "mode": 420,
+      "size": 2063,
+      "sha256": "73233240ef0a6d187fd820fa9f56f9d2dd9be3a713391608b1fba936a9faf9da",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/phone.png",
+      "mode": 420,
+      "size": 199236,
+      "sha256": "78fcfb8a6680d4c8362111743e069198755973e211cce9fc52c5a0e14af648ee",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/reference copy.png",
+      "mode": 420,
+      "size": 3273979,
+      "sha256": "95651f9a333c6736b679c3d0052fcc98f7d2481f02e0d7a41de4136e1c61ebbe",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/reference.png",
+      "mode": 420,
+      "size": 7011198,
+      "sha256": "e3992604a7dac3f924bf2c32c2e08cf1ccac144f7f7ab0cac0939023eb8dec81",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/assets/characters/brooke/reference1.png",
+      "mode": 420,
+      "size": 2283455,
+      "sha256": "2dfd56250fa4dd5861050f43db327b13e1b6dda31c737f1356a27012050dd0b4",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/scripts/probe-modelscope-async.ts",
+      "mode": 420,
+      "size": 12234,
+      "sha256": "3d153318f61ab0842469d6e8d31929dc260ddb80b3208fb6c3f51d973e61a081",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/clawmate-companion/scripts/probe-openai-edits.ts",
+      "mode": 420,
+      "size": 12788,
+      "sha256": "a59fea7b131163b77dc30661167127fdb9755a8724a33a5475e29473706c28f3",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.md",
+      "mode": 420,
+      "size": 17614,
+      "sha256": "4aaebb0ba0748f05ef84928af33895ed0e78fb144c49877eb07719441839577d",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/skills/xinmo-productivity/SKILL.zh.md",
+      "mode": 420,
+      "size": 15673,
+      "sha256": "b77b9ad4232cf23166d74349a316f01a7547d59606a4ce4e7018cb4be27846b5",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/character-creator.ts",
+      "mode": 420,
+      "size": 4960,
+      "sha256": "22bb4ecb5b99f2fc6e519306e7f95aadee9679cd1a7a6ba179a37f819772b689",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/characters.ts",
+      "mode": 420,
+      "size": 7090,
+      "sha256": "d9fd7446bcec337cab01c2908f92f787ca7cd6d43bd8472b9e064c710bcccbd4",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-presence.test.ts",
+      "mode": 420,
+      "size": 5242,
+      "sha256": "bf5e6cdf1d05899175f9f753aaf9828de656e42ea3541744aae5d14255f39cec",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-presence.ts",
+      "mode": 420,
+      "size": 12920,
+      "sha256": "cdf8eb4b555014bf47cfe767035e0fd0e6017a973604b847294acf34fa8766e6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-state.test.ts",
+      "mode": 420,
+      "size": 4173,
+      "sha256": "11b187110cfa77e27a51a03c4375aaa655fd924e0e02ef59338e477c5088e121",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-state.ts",
+      "mode": 420,
+      "size": 10423,
+      "sha256": "f0cad1c7803aecbe16d8060b23fd34948bb1524567f23749ac9ba33c40d5b685",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-test.test.ts",
+      "mode": 420,
+      "size": 2989,
+      "sha256": "7d6ecfa404132ddbd30ffe540842b3bc4f060df7cd09716d41c7a0919a6ae2b2",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/companion-test.ts",
+      "mode": 420,
+      "size": 8583,
+      "sha256": "504021a0b7c1c245a2e4843240046ed001fca815b7e1830865904206b0e4d1ec",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/config.ts",
+      "mode": 420,
+      "size": 10550,
+      "sha256": "1e8ee6a02c1049f8ce147c6657cd11ddbeaf21e0cdfd6e88cdf6102fc70cbbbb",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/errors.ts",
+      "mode": 420,
+      "size": 864,
+      "sha256": "9ae5326c1e15754e9d13164310c69e0b0a106cc201250c6bbf25e0becd77f868",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/logger.ts",
+      "mode": 420,
+      "size": 1184,
+      "sha256": "e76e1f9a5a689bb301c9707334e960cac7c652014de14232e8bdcb2ca97ac8f6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/openclaw-paths.ts",
+      "mode": 420,
+      "size": 1016,
+      "sha256": "327ae9433529240db9bc1d2278499d402a62f9d1db635e1696dcada7e812ec9a",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/pipeline.ts",
+      "mode": 420,
+      "size": 8544,
+      "sha256": "407d05e319eec3ff073ebded6d7507add716a127c349699b52dc72b523a64dbc",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/prepare.ts",
+      "mode": 420,
+      "size": 4883,
+      "sha256": "588bba066394f3631928a09946d430e4f45799e88a6ad90082a282c23ad8165c",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/DESIGN.md",
+      "mode": 420,
+      "size": 15896,
+      "sha256": "b5dc9a382532fbe4808660491c71d0347476ae2e87fe8e0851b8d8a1fbdc481c",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/README.md",
+      "mode": 420,
+      "size": 4536,
+      "sha256": "b197032004667fddcb94219b50befdb81c84f96e5ca7186e3a792407cd177536",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/adapters.test.ts",
+      "mode": 420,
+      "size": 45107,
+      "sha256": "8f3c22e2837752031dfc91c23ec33991af6ebbb78ed9935df3df9b2c29846d16",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/classification-worker.test.ts",
+      "mode": 420,
+      "size": 2560,
+      "sha256": "bbd12774455e8a4bf3f928fac8223ef8e78bdc4f0f421c6f31692e50ff9e3cb4",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/classification-worker.ts",
+      "mode": 420,
+      "size": 3925,
+      "sha256": "a9de791ab15054f646c0c46b0abfcbbad13e8e74f9a9d78bf271dfd2953c0615",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/cli.test.ts",
+      "mode": 420,
+      "size": 1630,
+      "sha256": "045024986a3643272d442a9fedec607fdde01f1c09628c93e4c21579bcb09abd",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/cli.ts",
+      "mode": 420,
+      "size": 4855,
+      "sha256": "2049a20e13aa7c6510928a2aa0a34cb52a181fb5a28418f99a576b69b50a7b86",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/codex-mcp.test.ts",
+      "mode": 420,
+      "size": 2472,
+      "sha256": "21cb49d4a322ef6e02ce43331661defb9a7459c9ad95a4edcb7032e4b2803e95",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/codex-mcp.ts",
+      "mode": 420,
+      "size": 7591,
+      "sha256": "214361825b4a4dc5c1502cc07022e623c9aef362b64802424068d5f05e7748c6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/companion-snapshot.test.ts",
+      "mode": 420,
+      "size": 7025,
+      "sha256": "ce5175ae5b7489e7ef5622e2b8eb820c63ba14df7f35340b50aa8c8604a02d92",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/companion-snapshot.ts",
+      "mode": 420,
+      "size": 5943,
+      "sha256": "1ac59b52d4f72e3d7ec9384726a12f5a8f05bf19339a33e601ac893ccf29799e",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/daily-plan.ts",
+      "mode": 420,
+      "size": 5707,
+      "sha256": "cf1e07dd702bdaaab19f96ef12c9f67d5fcadb578f12b544f8a4572ee277f8ff",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/daily-review.ts",
+      "mode": 420,
+      "size": 4635,
+      "sha256": "ff868bc60b6ca638c94e8325821e8565165a92b16c4411231dd4887ab8f2a8b6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/data-source-policy.ts",
+      "mode": 420,
+      "size": 4013,
+      "sha256": "713d818d61bfe567843b7946f975a24e212234afb87c101e1796ec4ecdefe4eb",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/execution-services.ts",
+      "mode": 420,
+      "size": 12248,
+      "sha256": "3f1ce4d891dafec94bb7d8ee47984a460e8721c1de264ee5f5776610ad117391",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/feishu-okr-provider.ts",
+      "mode": 420,
+      "size": 18580,
+      "sha256": "cb1f3b5c625d62b07ef9781b2104e2649fc5b936a048d0d87f0683647bac8ef8",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/feishu-task-provider.ts",
+      "mode": 420,
+      "size": 28143,
+      "sha256": "02e119ddf9939000f86324f9fc2d7f218cde32add8dd6a993e96b1197cbdfd29",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/gamification.test.ts",
+      "mode": 420,
+      "size": 11417,
+      "sha256": "58f0fdb7e5525d0e32f1b4ccbee8602c6863e194170f12024df31be53c367956",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/gamification.ts",
+      "mode": 420,
+      "size": 11461,
+      "sha256": "902ca1f16fb9d9aee66db7b12819507cc80caacf18506eb47ab9d5c31205fa55",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/index.ts",
+      "mode": 420,
+      "size": 843,
+      "sha256": "868e839cc4954ee37b675bd9e3cb21886a9976fb1c15282c02e0487913a22cbd",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/local-providers.ts",
+      "mode": 420,
+      "size": 22540,
+      "sha256": "8e894d33d16e61d07fc6148b84a9b76d67aa947ce803f81b2a486a1d7f70889f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/memory.ts",
+      "mode": 420,
+      "size": 7238,
+      "sha256": "fe691c7c7b7949dae1afc882a4ad73a0dede7d8829dd7e17961e1329c59f5856",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/motivation-rules-tool.test.ts",
+      "mode": 420,
+      "size": 4406,
+      "sha256": "76faf69a9d1b7a5af251fecf50315d70d785203418b4851fa83d0affd9b5bd7b",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/motivation-rules-tool.ts",
+      "mode": 420,
+      "size": 4508,
+      "sha256": "96c7d05ee8c7c060e6222f8410d1eb220d2de902ffdac1b11415fcc2e5a47b30",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/motivation-rules.test.ts",
+      "mode": 420,
+      "size": 4576,
+      "sha256": "bba8ecfc83cdfb39490391b0f047d719dcdf5b62aa278013fbb91cf04e8b80b7",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/motivation-rules.ts",
+      "mode": 420,
+      "size": 12226,
+      "sha256": "eef50f7142d3a983c8ce8c2d20c0fc1abf6032311a8474cc6b1ce6fa8e0bac5c",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/motivation-ruleset-service.ts",
+      "mode": 420,
+      "size": 12282,
+      "sha256": "5b23a069c4f2bdb272892f59310499c3d33c49e276b10257b383b12b84265ef7",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-daily.ts",
+      "mode": 420,
+      "size": 2579,
+      "sha256": "eef8f2729ca5c5ff969a65cae76c786a27be183acff27644f8dda34ab66417e3",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-execution-actions.ts",
+      "mode": 420,
+      "size": 11085,
+      "sha256": "e3cb2d9b9f7ae32d20d2692cc4f40789ca4d72e8170f26dcff5b1f2bc8b4aa1b",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-gateway.ts",
+      "mode": 420,
+      "size": 9670,
+      "sha256": "3f0131953dc029b9f33adcc5184ac1a5fee1f2861e13b068f01b716adfbf7646",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-okr-actions.ts",
+      "mode": 420,
+      "size": 3306,
+      "sha256": "eb32327482afb0aac85601206af67ba3e2be40e00f2d62401d30c4d903843ac1",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-runtime-actions.ts",
+      "mode": 420,
+      "size": 1658,
+      "sha256": "1a4199e3993bcae941a2964076751624484579530df32496afb4abb95c139233",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-sync.test.ts",
+      "mode": 420,
+      "size": 51710,
+      "sha256": "4527afc51b3a3e70bfb4d26865bbb493e5a45ea805183d26a2e036fa707c8774",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-sync.ts",
+      "mode": 420,
+      "size": 32464,
+      "sha256": "3b0d335c49d4f544d8d0f5978e9ac3703f88852d414bf004dfbf8b9c51cd06b7",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-task-actions.ts",
+      "mode": 420,
+      "size": 5968,
+      "sha256": "adcb17048c4d7b4a2775f00144151fefff118346d2d7c886b8249f1c093faa57",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/observer-validation.ts",
+      "mode": 420,
+      "size": 7191,
+      "sha256": "d51c03d329c66834f4a2f1881b7f87d5ba3e11fe7c18cc6375d084f8d775d049",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/openclaw-agent-runtime.d.ts",
+      "mode": 420,
+      "size": 902,
+      "sha256": "802c039cbf57745ae1ce5fa84455224e0ac8d21925f9daddebd8bac8998f9e12",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/openclaw-gateway-runtime.d.ts",
+      "mode": 420,
+      "size": 530,
+      "sha256": "8643569f900e0ff40c19068a403c3cec2daf4c3b63e18dc0b3b3227753b6d90d",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/policy-providers.ts",
+      "mode": 420,
+      "size": 24449,
+      "sha256": "505454454603a76496483c7e8701ff87e4904fecc73eb668f150828133ae085f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/ports.ts",
+      "mode": 420,
+      "size": 2588,
+      "sha256": "f6bb8665b2a855a9bf78ddf03766b0a43782ffe0a52c597da71d919326f40494",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/productivity.test.ts",
+      "mode": 420,
+      "size": 35027,
+      "sha256": "93af8482da6a48b5a5772ad0416e5575aa1ddc8e6074757471c1e5bc931e4211",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/protocol.ts",
+      "mode": 420,
+      "size": 11362,
+      "sha256": "ada61f0ef81525594d0a93037c3785065607e85e21ddedc7809b71a69f638ba7",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/recommendation.ts",
+      "mode": 420,
+      "size": 3736,
+      "sha256": "96b4a8c70225d6a1afd42a2de18b511c93778f7c82c1acf57ca09bf53ca1084b",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/runtime.ts",
+      "mode": 420,
+      "size": 6215,
+      "sha256": "8dfd7648f2394880711b8a776ef197a8716b2109de5f7d745d599eacaadf2d3d",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/screenshot-analysis.test.ts",
+      "mode": 420,
+      "size": 3135,
+      "sha256": "adae7ce17a9e3b6b1814619db9da32e1b1dd8fc040836704f2aed81b81f1bbc1",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/screenshot-analysis.ts",
+      "mode": 420,
+      "size": 7066,
+      "sha256": "d250066e2ab9def2f7e2f5232dcecc39ada8d70c99bae1376c5d6d71eb632774",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/store.test.ts",
+      "mode": 420,
+      "size": 3582,
+      "sha256": "9e13efb0989f004df6a304a19cb5d898fb66a4bfbf25d6e019178278572139ed",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/store.ts",
+      "mode": 420,
+      "size": 7348,
+      "sha256": "11f660e4dd24f5ee3552bc4121f320cf90ae32e8cea40c8ea3e36cb23cc75219",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/supervision-schedule-config.ts",
+      "mode": 420,
+      "size": 6243,
+      "sha256": "0b049f8c2cb5fda956fefaff13e900c7c9aa142d366c56e01ae183019f1c8d25",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/supervision-schedule-tool.ts",
+      "mode": 420,
+      "size": 5928,
+      "sha256": "bda0fb806cb4da7b485368dc3aa730743c90d4ea0411c18e0aa38c91d5d27fcc",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/supervision-schedule.test.ts",
+      "mode": 420,
+      "size": 8761,
+      "sha256": "517ff56f81de2d604e3994c5bd67a4b13759d35ffdae1ed79b63d77ffa4919eb",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/supervision-schedule.ts",
+      "mode": 420,
+      "size": 19994,
+      "sha256": "c3d9d1a311788d8fd71dee17889d39812206a1404fa5bf9b26b84562669f151a",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/task-acceptance.ts",
+      "mode": 420,
+      "size": 3229,
+      "sha256": "f1308e7a9f221beab1f2cb6d19594948bd4a41de0e33d360f409ac21e871571f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/task-draft-improvement.test.ts",
+      "mode": 420,
+      "size": 2665,
+      "sha256": "b6871322a4d4a17f8240c7e9ad0609328351cf95aaadca7e1e348b1b7336aba0",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/task-draft-improvement.ts",
+      "mode": 420,
+      "size": 6551,
+      "sha256": "47f38ad5f31ab95588267bfb7e9674a24eabcf00b9cf1b4f9af4b0791c1739c6",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/task-links.ts",
+      "mode": 420,
+      "size": 3282,
+      "sha256": "da15ff81c4fb89a37c75feeaceae053900d19b48047268274ccc4eebcf6489fb",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/task-state.ts",
+      "mode": 420,
+      "size": 3112,
+      "sha256": "69fe2a411e6bd4ca095e84d3e59ffe30a22558d6c7d5ec23d6da0a690e479cea",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/toggl-time-provider.ts",
+      "mode": 420,
+      "size": 6951,
+      "sha256": "44508b28e5e778bfb8c1bf4740d6d5ed167a6febff95dc0c47164bbc97a5c26f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/tools.ts",
+      "mode": 420,
+      "size": 51971,
+      "sha256": "3c71ff86f340a802ca297b3a3d1b55b3742415253133d5f60e51a5d09ee0f875",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/productivity/types.ts",
+      "mode": 420,
+      "size": 13335,
+      "sha256": "5bab27d4c266a46f4dfed824e582d5017f93ca8512e7a0a567b7b84f2ae7af96",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/dashscope-aliyun.ts",
+      "mode": 420,
+      "size": 11899,
+      "sha256": "f5f5bc41538a3405b33a8b92705c0cecce4e540ea9ec413a16c692d05822bee0",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/env.ts",
+      "mode": 420,
+      "size": 943,
+      "sha256": "9f21a40c17c0cd5e3dfca6a74e192506b29037fcff3d554158f55e2059edcd43",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/fal.ts",
+      "mode": 420,
+      "size": 11288,
+      "sha256": "11cafa91eb56fdbeaa5bcb4419e8f2848a030916db8e7f396119f049b95cda02",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/gemini.ts",
+      "mode": 420,
+      "size": 8049,
+      "sha256": "d22b088324d71fd5a8970ea69fe64f5e747880c8050f40a535a171839253c974",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/http-async.ts",
+      "mode": 420,
+      "size": 6312,
+      "sha256": "2e6486353b70761bbf695bcfffa42075c5e81502fffe773985b0b0858d9121d7",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/mock.ts",
+      "mode": 420,
+      "size": 2207,
+      "sha256": "c3bc6f5b7ae681ec514d0d2efbe40bf58a62becf23ef719180f446d1a15e3792",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/modelscope.ts",
+      "mode": 420,
+      "size": 15934,
+      "sha256": "7f8e2cbc61d93516aa0af8d2e9d10b705939512155bba6522e533b02ee572ded",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/openai-compatible.ts",
+      "mode": 420,
+      "size": 14704,
+      "sha256": "f1303377fe8c9b1f82209f395fb241c6c650344b6287c1dd867047c0024a11fb",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/registry.ts",
+      "mode": 420,
+      "size": 5538,
+      "sha256": "aa0cdbc0a1a1e2ee8622ad1752a6ff4f2a92d60e55de926c047913e684e67338",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/shared.ts",
+      "mode": 420,
+      "size": 6288,
+      "sha256": "8a7258409c57d054333e6c7a28babe9d117b403e746a779a2d10b67054584dc4",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/providers/volcengine-ark.ts",
+      "mode": 420,
+      "size": 9865,
+      "sha256": "bf5f10cee9ce503f4d8faee6078615bfb409a030c51df953be20258e06183945",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/router.ts",
+      "mode": 420,
+      "size": 2090,
+      "sha256": "74f23b0347756c8b41c79e5fdd333c8fa84e5fb37bbf54d2b98f0bd21a099009",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/sticker.test.ts",
+      "mode": 420,
+      "size": 2966,
+      "sha256": "646c2655ede78887a1c15fb8794b6e6b628b463b5894230ee248861f0bccedee",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/sticker.ts",
+      "mode": 420,
+      "size": 5065,
+      "sha256": "a139a77b596eedadf1233cbc4e20b6041d43eef8415d8a1f30c5ea9446bd6820",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/time-state.ts",
+      "mode": 420,
+      "size": 1373,
+      "sha256": "c6f28ca517b095d1f9924cee5d131fd9ea94bf136f15d44ac644fb1ca17f0511",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/tts.ts",
+      "mode": 420,
+      "size": 2822,
+      "sha256": "51dbf19bae0647899d09ffe5e51d780a5bae20af716e4665df6537fbfb9794ba",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/tts/aliyun-clone.ts",
+      "mode": 420,
+      "size": 14044,
+      "sha256": "b39d3256b7779298c1121ec50b8178ccf351ccb332825daea6f8f0c1b4a010de",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/tts/aliyun.ts",
+      "mode": 420,
+      "size": 2727,
+      "sha256": "c3830bdc96c8b76cc19c3986a7433cabb67123856100e233fafcc2bcd0db7847",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/tts/ffmpeg.ts",
+      "mode": 420,
+      "size": 1110,
+      "sha256": "3be7b288e8e274aa20d0e02e82c1100c807ed9cdd362038ed84e5e460517b14f",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/types.ts",
+      "mode": 420,
+      "size": 5419,
+      "sha256": "2b96e10145876f31d0148b424f240885ed57cced989462118288b4f82ff532b8",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/world-state.test.ts",
+      "mode": 420,
+      "size": 3914,
+      "sha256": "0ed4f697a5c0ec3a456c0c32612ff8ef0e5712558101374a677e27c2a85169c1",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/core/world-state.ts",
+      "mode": 420,
+      "size": 6624,
+      "sha256": "e25085c387ee916ba291563831b984ca022d952ea59f4fe0b82525144ab71dae",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/installer-config.test.ts",
+      "mode": 420,
+      "size": 2164,
+      "sha256": "8a4192d18ace2c7102582b78eeabb8d258b71569eaab26c1cf1056c3a6e98fa3",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/plugin-productivity.test.ts",
+      "mode": 420,
+      "size": 5293,
+      "sha256": "a18504bfbdba3c1de96a7b20a8a59db7380b10de2f37f1af1fcde0866ffe6b29",
+      "type": "file"
+    },
+    {
+      "path": "packages/clawmate-companion/src/plugin.ts",
+      "mode": 420,
+      "size": 81774,
+      "sha256": "a67a9e81b94c5e590b569e37f4d9b06cb2b3c2d12f74baf4b95baf2166ec548f",
+      "type": "file"
+    }
+  ],
+  "manifestPath": ".openatdd/tasks/configurable-motivation-rulesets/finalization.manifest.json",
+  "manifestDigest": "34cb1ac36e7ca819147c65f1a2540f84b9775bae2a5e80d917263eb12fe7830e",
+  "profileDigest": "9f92d5cba4ffe9c9d2fd13a44d6118fff3242293115a1fa7cb41f5d0d77068d8",
+  "commandResults": [
+    {
+      "id": "plugin-manifest-smoke",
+      "argv": [
+        "npm",
+        "run",
+        "clawmate:plugin:check"
+      ],
+      "durationMs": 210,
+      "exitCode": 0,
+      "evidencePath": ".openatdd/tasks/configurable-motivation-rulesets/preview/plugin-manifest-smoke.md",
+      "stdout": "\n> @clawmate/clawmate@0.3.3 clawmate:plugin:check\n> node packages/clawmate-companion/scripts/check-manifest-id.mjs\n\nManifest consistency check passed.\n"
+    }
+  ],
+  "metrics": {
+    "mode": "dry-run",
+    "startedAt": "2026-08-04T07:09:09.428Z",
+    "wallTimeMs": 327,
+    "dryRunRuns": 1,
+    "finalRuns": 0,
+    "commandInvocations": 1,
+    "cliInvocations": 1,
+    "commandDurationMs": 210,
+    "checkGroupRuns": {
+      "focused": 0,
+      "module": 0,
+      "broad": 0
+    },
+    "uatJourneyRuns": 0,
+    "uatBatchRuns": 0,
+    "browserRoundTrips": 0,
+    "affectedHistoryPasses": 0,
+    "historyRuns": 0,
+    "historyCacheHits": 0,
+    "historyEpochReuse": 0,
+    "skippedCheckGroups": [],
+    "checkGroupSignatureReuse": [],
+    "evidenceWrites": 1,
+    "evidenceWritesByPhase": {
+      "entry-points": 1
+    },
+    "phaseDurationsMs": {
+      "preflight": 1,
+      "entry-points": 211,
+      "handoff-preview": 2,
+      "source-stability": 22
+    },
+    "linkChecks": 0,
+    "warnings": []
+  },
+  "errors": []
+}

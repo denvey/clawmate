@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "taskId": "configurable-motivation-rulesets",
+  "status": "passed",
+  "completedAt": "2026-08-04T07:09:23.921Z",
+  "sourceFingerprint": "7c559c8ac81fe6b766646794f9c19e438909b0cf27df5a758219911712956556",
+  "inventoryCount": 124,
+  "manifestDigest": "34cb1ac36e7ca819147c65f1a2540f84b9775bae2a5e80d917263eb12fe7830e",
+  "profileDigest": "9f92d5cba4ffe9c9d2fd13a44d6118fff3242293115a1fa7cb41f5d0d77068d8",
+  "verificationEpoch": 2,
+  "metrics": {
+    "mode": "final",
+    "startedAt": "2026-08-04T07:09:09.687Z",
+    "wallTimeMs": 14256,
+    "dryRunRuns": 1,
+    "finalRuns": 1,
+    "commandInvocations": 7,
+    "cliInvocations": 7,
+    "commandDurationMs": 14184,
+    "checkGroupRuns": {
+      "focused": 1,
+      "module": 1,
+      "broad": 1
+    },
+    "uatJourneyRuns": 1,
+    "uatBatchRuns": 1,
+    "browserRoundTrips": 1,
+    "affectedHistoryPasses": 0,
+    "historyRuns": 0,
+    "historyCacheHits": 0,
+    "historyEpochReuse": 0,
+    "skippedCheckGroups": [],
+    "checkGroupSignatureReuse": [],
+    "evidenceWrites": 7,
+    "evidenceWritesByPhase": {
+      "checks": 5,
+      "uat": 2
+    },
+    "phaseDurationsMs": {
+      "preflight": 1,
+      "checks": 13713,
+      "uat": 478,
+      "acceptance-mapping": 0,
+      "history": 0,
+      "handoff-readiness": 42
+    },
+    "linkChecks": 0,
+    "warnings": [
+      "browserRoundTrips 1 exceeded budget 0."
+    ]
+  },
+  "affectedHistory": []
+}

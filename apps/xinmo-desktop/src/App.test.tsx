@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
@@ -707,6 +707,15 @@ describe("desktop interaction model", () => {
     const interval = screen.getByRole("slider", { name: "截屏间隔" });
     expect(interval.getAttribute("min")).toBe("1");
     expect(interval.getAttribute("step")).toBe("1");
+    const petScale = screen.getByRole("slider", { name: "桌宠缩放比例" });
+    expect(petScale.getAttribute("min")).toBe("0.75");
+    expect(petScale.getAttribute("max")).toBe("1.6");
+    fireEvent.change(petScale, { target: { value: "1.25" } });
+    expect(screen.getByText("125%")).toBeTruthy();
+    const petCharacters = screen.getByRole("group", { name: "桌宠人物" });
+    expect(within(petCharacters).getByRole("button", { name: "校园制服 H3" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(within(petCharacters).getByRole("button", { name: "红发箍学姐" }));
+    expect(within(petCharacters).getByRole("button", { name: "红发箍学姐" }).getAttribute("aria-pressed")).toBe("true");
 
     await user.click(focusGroup);
     expect(focusGroup.getAttribute("aria-expanded")).toBe("false");
@@ -775,7 +784,7 @@ describe("desktop interaction model", () => {
     const save = vi.spyOn(backend, "saveDataSources");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
-    expect(screen.getByText("本地控制 · 版本 0.1.24")).toBeTruthy();
+    expect(screen.getByText("本地控制 · 版本 0.1.28")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
 
     const okrModes = screen.getByRole("group", { name: "OKR 数据来源" });
