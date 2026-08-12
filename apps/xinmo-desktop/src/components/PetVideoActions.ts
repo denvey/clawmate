@@ -43,6 +43,7 @@ export const PET_CHARACTER_OPTIONS: ReadonlyArray<{
 export interface PetVideoActionAsset {
   videoPath: string;
   installed: boolean;
+  nativeAlphaSrc?: string;
   precutSrc?: string;
   fallbackSrc?: string;
   reducedMotionSrc?: string;
@@ -253,6 +254,12 @@ export const PET_VIDEO_ACTIONS: Record<PetVideoAction, PetVideoActionAsset> = {
 
 const H3_PET_ROOT = "/pets/yunji-campus-h3";
 const H3_VIDEO_DURATION_MS = 4_458;
+export function h3MacOSAlphaVideo(videoPath: string): string {
+  const relativeVideoPath = videoPath.startsWith(`${H3_PET_ROOT}/video/`)
+    ? videoPath.slice(`${H3_PET_ROOT}/video/`.length)
+    : videoPath.split("/").at(-1) ?? videoPath;
+  return `${H3_PET_ROOT}/motion/macos-alpha/${relativeVideoPath.replace(/\.mp4$/i, ".mov")}`;
+}
 type H3PetActionOverride = {
   durationMs: number;
   fallbackAction: PetVideoAction;
@@ -305,10 +312,12 @@ export const H3_PET_VIDEO_ACTIONS = Object.fromEntries(
     const override = H3_PET_ACTION_OVERRIDES[action as keyof typeof H3_PET_ACTION_OVERRIDES];
     const fallbackAction = override?.fallbackAction ?? action;
     const poster = `${H3_PET_ROOT}/motion/${fallbackAction}-poster.webp`;
+    const videoPath = `${H3_PET_ROOT}/video/${override?.videoFile ?? action}.mp4`;
     return [action, {
       ...PET_VIDEO_ACTIONS[action],
-      videoPath: `${H3_PET_ROOT}/video/${override?.videoFile ?? action}.mp4`,
+      videoPath,
       installed: true,
+      nativeAlphaSrc: h3MacOSAlphaVideo(videoPath),
       precutSrc: undefined,
       fallbackSrc: poster,
       reducedMotionSrc: poster,

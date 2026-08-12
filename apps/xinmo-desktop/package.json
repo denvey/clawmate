@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:h3-macos-alpha": "node scripts/build-h3-macos-alpha.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri"

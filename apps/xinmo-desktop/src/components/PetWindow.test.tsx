@@ -39,8 +39,8 @@ describe("CompanionPet", () => {
     act(() => vi.advanceTimersByTime(220));
 
     expect(container.querySelector(".pet-presence")?.getAttribute("data-video-stage")).toBe("action");
-    expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("attention");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/attention.mp4");
+    expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("pat-shy");
+    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/pat-shy.mp4");
 
     fireEvent.doubleClick(pet);
 
@@ -724,7 +724,7 @@ describe("CompanionPet", () => {
     expect(companionActionDurationMs("review")).toBe(4_050);
     expect(companionActionDurationMs("jumping")).toBe(4_500);
     expect(singleInteractionActionForCharacter("classic")).toBe("attention");
-    expect(singleInteractionActionForCharacter("campus-h3")).toBe("attention");
+    expect(singleInteractionActionForCharacter("campus-h3")).toBe("pat-shy");
     expect(directInteractionActionForCharacter("classic")).toBe("encourage");
     expect(directInteractionActionForCharacter("campus-h3")).toBe("flirt-close");
     expect(rewardActionForSequence(1, "campus-h3", 0)).toBe("success");

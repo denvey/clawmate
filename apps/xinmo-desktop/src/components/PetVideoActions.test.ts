@@ -45,9 +45,13 @@ describe("pet video characters", () => {
       );
       expect(H3_PET_VIDEO_ACTIONS[action].presentation).toBe("portrait");
       expect(H3_PET_VIDEO_ACTIONS[action].precutSrc).toBeUndefined();
+      expect(H3_PET_VIDEO_ACTIONS[action].nativeAlphaSrc)
+        .toContain("/motion/macos-alpha/");
     }
     expect(H3_PET_VIDEO_ACTIONS.idle.seamlessFromIdle).toBe(true);
     expect(H3_PET_VIDEO_ACTIONS.idle.videoPath).toContain("/video/idle.mp4");
+    expect(H3_PET_VIDEO_ACTIONS.idle.nativeAlphaSrc)
+      .toContain("/motion/macos-alpha/idle.mov");
     expect(H3_PET_VIDEO_ACTIONS.success).toMatchObject({
       durationMs: 15_084,
       seamlessFromIdle: false,
@@ -60,12 +64,16 @@ describe("pet video characters", () => {
       videoPath: expect.stringContaining("/video/dunhuang-reward.mp4"),
       fallbackSrc: expect.stringContaining("/motion/dunhuang-reward-poster.webp"),
     });
-    expect(H3_PET_VIDEO_ACTIONS.attention.durationMs).toBe(5_167);
+    expect(H3_PET_VIDEO_ACTIONS.attention).toMatchObject({
+      durationMs: 5_167,
+      nativeAlphaSrc: expect.stringContaining("/motion/macos-alpha/attention.mov"),
+    });
     expect(H3_PET_VIDEO_ACTIONS.confirm.durationMs).toBe(5_167);
     expect(H3_PET_VIDEO_ACTIONS["flirt-close"]).toMatchObject({
       durationMs: 15_084,
       seamlessFromIdle: false,
       videoPath: expect.stringContaining("/video/playful-show.mp4"),
+      nativeAlphaSrc: expect.stringContaining("/motion/macos-alpha/playful-show.mov"),
       fallbackSrc: expect.stringContaining("/motion/confirm-poster.webp"),
     });
     expect(H3_PET_VIDEO_ACTIONS["pat-shy"]).toMatchObject({

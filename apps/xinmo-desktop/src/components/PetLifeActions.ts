@@ -1,4 +1,4 @@
-import type { PetVideoAction, PetVideoActionAsset } from "./PetVideoActions";
+import { h3MacOSAlphaVideo, type PetVideoAction, type PetVideoActionAsset } from "./PetVideoActions";
 import type { PetRewardAction } from "./PetRewardActions";
 
 export const H3_PET_LIFE_ACTION_NAMES = [
@@ -93,9 +93,12 @@ const H3_LIFE_DURATION_MS = 13_667;
 const H3_IDLE_POSTER = "/pets/yunji-campus-h3/motion/idle-poster.webp";
 
 export const H3_PET_LIFE_ACTIONS = Object.fromEntries(
-  H3_PET_LIFE_ACTION_NAMES.map((action) => [action, {
-    videoPath: `${H3_LIFE_ROOT}/${action}.mp4`,
+  H3_PET_LIFE_ACTION_NAMES.map((action) => {
+    const videoPath = `${H3_LIFE_ROOT}/${action}.mp4`;
+    return [action, {
+    videoPath,
     installed: true,
+    nativeAlphaSrc: h3MacOSAlphaVideo(videoPath),
     fallbackSrc: H3_IDLE_POSTER,
     reducedMotionSrc: H3_IDLE_POSTER,
     presentation: "portrait" as const,
@@ -103,7 +106,8 @@ export const H3_PET_LIFE_ACTIONS = Object.fromEntries(
     durationMs: H3_LIFE_DURATION_MS,
     spriteAnimation: "idle" as const,
     seamlessFromIdle: true,
-  }]),
+  }];
+  }),
 ) as Record<PetLifeAction, PetVideoActionAsset>;
 
 export function petLifePeriodForHour(hour: number): PetLifePeriod {

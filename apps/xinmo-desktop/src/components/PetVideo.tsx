@@ -270,6 +270,7 @@ function hasVisibleVideoSubject(image: ImageData): boolean {
 
 export function PetVideo({
   src,
+  nativeAlphaSrc,
   precutSrc,
   fallbackSrc,
   reducedMotionSrc,
@@ -284,6 +285,7 @@ export function PetVideo({
   onLoopBoundary,
 }: {
   src?: string;
+  nativeAlphaSrc?: string;
   precutSrc?: string;
   fallbackSrc?: string;
   reducedMotionSrc?: string;
@@ -299,6 +301,9 @@ export function PetVideo({
 }) {
   const reducedMotion = useReducedMotion();
   const videoRef = useRef<VideoFrameElement>(null);
+  const activeNativeAlphaRef = useRef<HTMLVideoElement>(null);
+  const nativeAlphaSourceRef = useRef(nativeAlphaSrc);
+  const nativeAlphaPromotionTokenRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null);
   const maskBuffers = useRef<BackgroundMaskBuffers | undefined>(undefined);
@@ -306,6 +311,9 @@ export function PetVideo({
   const previousPlaybackTimeRef = useRef<number | undefined>(undefined);
   const paintedSrcRef = useRef<string | undefined>(undefined);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [nativeAlphaFailed, setNativeAlphaFailed] = useState(false);
+  const [nativeAlphaReady, setNativeAlphaReady] = useState(false);
+  const [activeNativeAlphaSrc, setActiveNativeAlphaSrc] = useState<string>();
   const [precutFailed, setPrecutFailed] = useState(false);
   const [precutReady, setPrecutReady] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
@@ -313,6 +321,20 @@ export function PetVideo({
   const [handoffActive, setHandoffActive] = useState(false);
 
   useEffect(() => setVideoFailed(false), [src]);
+  useEffect(() => {
+    nativeAlphaSourceRef.current = nativeAlphaSrc;
+    nativeAlphaPromotionTokenRef.current += 1;
+    setNativeAlphaFailed(false);
+    setNativeAlphaReady(Boolean(
+      nativeAlphaSrc && activeNativeAlphaSrc === nativeAlphaSrc
+    ));
+    if (!nativeAlphaSrc) {
+      setActiveNativeAlphaSrc(undefined);
+    }
+  }, [activeNativeAlphaSrc, nativeAlphaSrc]);
+  useEffect(() => () => {
+    nativeAlphaPromotionTokenRef.current += 1;
+  }, []);
   useEffect(() => {
     setPrecutFailed(false);
     setPrecutReady(false);
@@ -325,6 +347,51 @@ export function PetVideo({
   useEffect(() => {
     onLoopBoundaryRef.current = onLoopBoundary;
   }, [onLoopBoundary]);
+  useEffect(() => {
+    const video = activeNativeAlphaRef.current;
+    if (!video || !activeNativeAlphaSrc || !nativeAlphaReady) return;
+    const playback = video.play();
+    playback?.catch(() => undefined);
+  }, [activeNativeAlphaSrc, nativeAlphaReady]);
+
+  const handleNativeAlphaCanPlay = useCallback((
+    video: HTMLVideoElement,
+    loadedSrc: string,
+  ) => {
+    if (loadedSrc !== nativeAlphaSourceRef.current) return;
+    const playback = video.play();
+    playback?.catch(() => undefined);
+    const promotionToken = ++nativeAlphaPromotionTokenRef.current;
+    let decodedFrames = 0;
+
+    const promote = () => {
+      if (
+        promotionToken !== nativeAlphaPromotionTokenRef.current
+        || loadedSrc !== nativeAlphaSourceRef.current
+      ) return;
+      setNativeAlphaReady(true);
+      setActiveNativeAlphaSrc(loadedSrc);
+    };
+
+    const waitForDecodedFrame = () => {
+      if (
+        promotionToken !== nativeAlphaPromotionTokenRef.current
+        || loadedSrc !== nativeAlphaSourceRef.current
+      ) return;
+      decodedFrames += 1;
+      if (decodedFrames >= 3) {
+        promote();
+        return;
+      }
+      video.requestVideoFrameCallback?.(waitForDecodedFrame);
+    };
+
+    if (video.requestVideoFrameCallback) {
+      video.requestVideoFrameCallback(waitForDecodedFrame);
+    } else {
+      promote();
+    }
+  }, []);
 
   const observePlaybackPosition = useCallback((video: HTMLVideoElement) => {
     const playbackTime = video.currentTime;
@@ -480,21 +547,39 @@ export function PetVideo({
     return () => window.clearTimeout(timer);
   }, [durationMs, loop, onEnded, precutFailed, precutReady, precutSrc, reducedMotion]);
 
-  const showsPrecut = Boolean(precutSrc && !reducedMotion && !precutFailed);
-  const showsVideo = Boolean(!showsPrecut && src && !reducedMotion && !videoFailed);
+  const showsNativeAlpha = Boolean(
+    nativeAlphaSrc
+    && supportsMacOSAlphaVideo()
+    && !reducedMotion
+    && !nativeAlphaFailed
+  );
+  const showsPrecut = Boolean(
+    !showsNativeAlpha && precutSrc && !reducedMotion && !precutFailed
+  );
+  const showsVideo = Boolean(
+    !showsNativeAlpha && !showsPrecut && src && !reducedMotion && !videoFailed
+  );
   const activeFallbackSrc = reducedMotion ? reducedMotionSrc : fallbackSrc;
   const transitionSrc = fallbackSrc ?? reducedMotionSrc;
-  const currentFrameReady = showsPrecut ? precutReady : Boolean(src && paintedSrc === src);
+  const currentFrameReady = showsNativeAlpha
+    ? nativeAlphaReady
+    : showsPrecut ? precutReady : Boolean(src && paintedSrc === src);
   const showsInitialPoster = showsVideo
     && !paintedSrc
     && loop
     && Boolean(transitionSrc && !fallbackFailed);
-  const showsFallbackImage = !showsPrecut
+  const showsFallbackImage = !showsNativeAlpha
+    && !showsPrecut
     && !showsVideo
     && Boolean(activeFallbackSrc && !fallbackFailed);
-  const renderer = showsPrecut
-    ? "precut-animation"
+  const renderer = showsNativeAlpha
+    ? "native-alpha-video"
+    : showsPrecut ? "precut-animation"
     : showsVideo ? "video" : showsFallbackImage ? "fallback-image" : "sprite-fallback";
+  const incomingNativeAlphaSrc = showsNativeAlpha
+    && nativeAlphaSrc !== activeNativeAlphaSrc
+    ? nativeAlphaSrc
+    : undefined;
 
   return (
     <div
@@ -506,6 +591,48 @@ export function PetVideo({
       data-frame-ready={currentFrameReady ? "true" : "false"}
       data-handoff-duration-ms={handoffDurationMs}
     >
+      {showsNativeAlpha && activeNativeAlphaSrc && (
+        <video
+          key={activeNativeAlphaSrc}
+          ref={activeNativeAlphaRef}
+          className="pet-video__native-alpha pet-video__native-alpha--active"
+          src={activeNativeAlphaSrc}
+          muted
+          playsInline
+          preload="auto"
+          autoPlay
+          loop={activeNativeAlphaSrc === nativeAlphaSrc && loop}
+          aria-label={label}
+          onEnded={activeNativeAlphaSrc === nativeAlphaSrc ? onEnded : undefined}
+          onTimeUpdate={(event) => observePlaybackPosition(event.currentTarget)}
+          onError={() => setNativeAlphaFailed(true)}
+        />
+      )}
+      {incomingNativeAlphaSrc && (
+        <video
+          key={incomingNativeAlphaSrc}
+          className="pet-video__native-alpha pet-video__native-alpha--incoming"
+          src={incomingNativeAlphaSrc}
+          muted
+          playsInline
+          preload="auto"
+          autoPlay
+          loop={loop}
+          aria-hidden="true"
+          onCanPlay={(event) => handleNativeAlphaCanPlay(event.currentTarget, incomingNativeAlphaSrc)}
+          onError={() => setNativeAlphaFailed(true)}
+        />
+      )}
+      {showsNativeAlpha && !activeNativeAlphaSrc && transitionSrc && (
+        <img
+          className="pet-video__transition"
+          src={transitionSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          onError={() => setFallbackFailed(true)}
+        />
+      )}
       {showsPrecut && precutSrc && (
         <img
           key={precutSrc}
@@ -564,7 +691,13 @@ export function PetVideo({
           onError={() => setFallbackFailed(true)}
         />
       )}
-      {!showsPrecut && !showsVideo && !showsFallbackImage && fallback}
+      {!showsNativeAlpha && !showsPrecut && !showsVideo && !showsFallbackImage && fallback}
     </div>
   );
+}
+
+export function supportsMacOSAlphaVideo(
+  userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent,
+): boolean {
+  return /Macintosh|Mac OS X/.test(userAgent);
 }

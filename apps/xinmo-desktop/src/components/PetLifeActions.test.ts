@@ -21,6 +21,7 @@ describe("H3 life actions", () => {
         presentation: "portrait",
         seamlessFromIdle: true,
         videoPath: `/pets/yunji-campus-h3/video/life/${action}.mp4`,
+        nativeAlphaSrc: `/pets/yunji-campus-h3/motion/macos-alpha/life/${action}.mov`,
       });
     }
   });

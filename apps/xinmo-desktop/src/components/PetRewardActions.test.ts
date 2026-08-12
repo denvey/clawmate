@@ -17,6 +17,7 @@ describe("H3 reward actions", () => {
         presentation: "portrait",
         seamlessFromIdle: false,
         videoPath: expect.stringContaining(`/video/reward/${action}.mp4`),
+        nativeAlphaSrc: expect.stringContaining(`/motion/macos-alpha/reward/${action}.mov`),
       });
     }
     expect(H3_PET_REWARD_ACTIONS["reward-extra-05"].durationMs).toBe(15_084);

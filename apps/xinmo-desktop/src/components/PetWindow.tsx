@@ -233,8 +233,7 @@ export function rewardActionForSequence(
 }
 
 export function singleInteractionActionForCharacter(character: PetCharacterId): PetVideoAction {
-  void character;
-  return "attention";
+  return character === "campus-h3" ? "pat-shy" : "attention";
 }
 
 export function companionActionDurationMs(animation: PetAnimation): number {
@@ -363,7 +362,7 @@ export function petWindowPointIsInteractive(localX: number, localY: number): boo
   if (hitsInteractiveControl) return true;
 
   return Array.from(document.querySelectorAll(
-    ".pet-video__precut, .pet-video__canvas:not(.is-awaiting-frame), .pet-video__handoff.is-active, .pet-video__fallback, .pet-video__transition, .pet-sprite, .pet-portrait, .pet-glyph",
+    ".pet-video__native-alpha--active, .pet-video__precut, .pet-video__canvas:not(.is-awaiting-frame), .pet-video__handoff.is-active, .pet-video__fallback, .pet-video__transition, .pet-sprite, .pet-portrait, .pet-glyph",
   )).some((element) => pointIsInsideElement(element, localX, localY));
 }
 
@@ -860,6 +859,7 @@ export function CompanionPet({
             {hasVideo ? (
               <PetVideo
                 src={videoSrc}
+                nativeAlphaSrc={selectedVideoAsset.nativeAlphaSrc}
                 precutSrc={selectedVideoAsset.precutSrc}
                 fallbackSrc={selectedVideoAsset.fallbackSrc}
                 reducedMotionSrc={selectedVideoAsset.reducedMotionSrc}

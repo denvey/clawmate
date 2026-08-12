@@ -1,4 +1,4 @@
-import type { PetVideoAction, PetVideoActionAsset } from "./PetVideoActions";
+import { h3MacOSAlphaVideo, type PetVideoAction, type PetVideoActionAsset } from "./PetVideoActions";
 
 export const H3_PET_REWARD_ACTION_NAMES = [
   "reward-extra-01",
@@ -49,9 +49,12 @@ const H3_REWARD_DURATIONS_MS: Record<PetRewardAction, number> = {
 };
 
 export const H3_PET_REWARD_ACTIONS = Object.fromEntries(
-  H3_PET_REWARD_ACTION_NAMES.map((action) => [action, {
-    videoPath: `${H3_REWARD_ROOT}/${action}.mp4`,
+  H3_PET_REWARD_ACTION_NAMES.map((action) => {
+    const videoPath = `${H3_REWARD_ROOT}/${action}.mp4`;
+    return [action, {
+    videoPath,
     installed: true,
+    nativeAlphaSrc: h3MacOSAlphaVideo(videoPath),
     fallbackSrc: H3_REWARD_FALLBACK,
     reducedMotionSrc: H3_REWARD_FALLBACK,
     presentation: "portrait" as const,
@@ -59,7 +62,8 @@ export const H3_PET_REWARD_ACTIONS = Object.fromEntries(
     durationMs: H3_REWARD_DURATIONS_MS[action],
     spriteAnimation: "jumping" as const,
     seamlessFromIdle: false,
-  }]),
+  }];
+  }),
 ) as Record<PetRewardAction, PetVideoActionAsset>;
 
 export const H3_PET_REWARD_POOL: readonly PetRewardRenderableAction[] = [

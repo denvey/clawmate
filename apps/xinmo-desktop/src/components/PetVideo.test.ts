@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PetVideo, removeVideoMatte } from "./PetVideo";
+import { PetVideo, removeVideoMatte, supportsMacOSAlphaVideo } from "./PetVideo";
 
 afterEach(() => {
   cleanup();
@@ -137,6 +137,113 @@ describe("removeVideoMatte", () => {
 });
 
 describe("PetVideo", () => {
+  it("recognizes the macOS WebKit user agent required for HEVC alpha playback", () => {
+    expect(supportsMacOSAlphaVideo(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+    )).toBe(true);
+    expect(supportsMacOSAlphaVideo(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    )).toBe(false);
+  });
+
+  it("plays HEVC alpha directly on macOS without mounting the Canvas pipeline", () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const { container } = render(createElement(PetVideo, {
+      src: "/idle.mp4",
+      nativeAlphaSrc: "/idle-alpha.mov",
+      fallbackSrc: "/idle-poster.webp",
+      loop: true,
+      durationMs: 4_458,
+      presentation: "portrait",
+      label: "idle",
+    }));
+
+    const incoming = container.querySelector(".pet-video__native-alpha--incoming") as HTMLVideoElement;
+    expect(incoming.getAttribute("src")).toBe("/idle-alpha.mov");
+    expect(container.querySelector("canvas")).toBeNull();
+    expect(container.querySelector(".pet-video")?.getAttribute("data-renderer"))
+      .toBe("native-alpha-video");
+
+    fireEvent.canPlay(incoming);
+    expect(container.querySelectorAll(".pet-video__native-alpha")).toHaveLength(1);
+    expect(container.querySelector(".pet-video__native-alpha--active")?.getAttribute("src"))
+      .toBe("/idle-alpha.mov");
+    expect(container.querySelector(".pet-video")?.getAttribute("data-frame-ready")).toBe("true");
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("pre-rolls native alpha frames and atomically replaces the previous clip", () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const props = {
+      src: "/idle.mp4",
+      nativeAlphaSrc: "/idle-alpha.mov",
+      fallbackSrc: "/idle-poster.webp",
+      loop: true,
+      durationMs: 4_458,
+      presentation: "portrait" as const,
+      label: "idle",
+    };
+    const { container, rerender } = render(createElement(PetVideo, props));
+    fireEvent.canPlay(container.querySelector(".pet-video__native-alpha--incoming") as HTMLVideoElement);
+
+    rerender(createElement(PetVideo, {
+      ...props,
+      src: "/action.mp4",
+      nativeAlphaSrc: "/action-alpha.mov",
+      loop: false,
+      label: "action",
+    }));
+    const incoming = container.querySelector(".pet-video__native-alpha--incoming") as HTMLVideoElement & {
+      requestVideoFrameCallback?: (callback: () => void) => number;
+    };
+    const callbacks: Array<() => void> = [];
+    incoming.requestVideoFrameCallback = vi.fn((callback) => {
+      callbacks.push(callback);
+      return callbacks.length;
+    });
+
+    fireEvent.canPlay(incoming);
+    expect(container.querySelector(".pet-video__native-alpha--active")?.getAttribute("src"))
+      .toBe("/idle-alpha.mov");
+    act(() => callbacks.shift()?.());
+    act(() => callbacks.shift()?.());
+    expect(container.querySelector(".pet-video__native-alpha--active")?.getAttribute("src"))
+      .toBe("/idle-alpha.mov");
+
+    act(() => callbacks.shift()?.());
+    expect(container.querySelector(".pet-video__native-alpha--active")?.getAttribute("src"))
+      .toBe("/action-alpha.mov");
+    expect(container.querySelector(".pet-video__native-alpha--retiring")).toBeNull();
+    expect(container.querySelectorAll(".pet-video__native-alpha:not(.pet-video__native-alpha--incoming)"))
+      .toHaveLength(1);
+  });
+
+  it("falls back to the existing video and Canvas renderer outside macOS", () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const { container } = render(createElement(PetVideo, {
+      src: "/idle.mp4",
+      nativeAlphaSrc: "/idle-alpha.mov",
+      loop: true,
+      durationMs: 4_458,
+      presentation: "portrait",
+      label: "idle",
+    }));
+
+    expect(container.querySelector(".pet-video__native-alpha")).toBeNull();
+    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toBe("/idle.mp4");
+    expect(container.querySelector(".pet-video__canvas")).toBeTruthy();
+    expect(container.querySelector(".pet-video")?.getAttribute("data-renderer")).toBe("video");
+  });
+
   it("renders a pre-cut animation without mounting the video or Canvas pipeline", () => {
     vi.useFakeTimers();
     const onLoopBoundary = vi.fn();
