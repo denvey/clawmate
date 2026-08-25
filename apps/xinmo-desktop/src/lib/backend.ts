@@ -14,6 +14,7 @@ import type {
   DesktopTaskUpdate,
   DesktopTaskRuntime,
   DesktopTrendPoint,
+  InboxPromotionInput,
   ProductivityDataSources,
   SupervisionScheduleUpdate,
   SyncConfig,
@@ -22,6 +23,7 @@ import type {
   SyncIssueResolutionResult,
   SyncRecoveryEntry,
   TaskDeleteScope,
+  TaskDraftInput,
   TaskDraftImprovement,
   VisionConfig,
 } from "../types";
@@ -157,6 +159,45 @@ const mockState: DashboardState = {
       syncState: "synced",
     },
   ],
+  inboxItems: [
+    {
+      id: "inbox-preview-idea",
+      title: "给任务执行增加一个更清楚的等待状态",
+      lifecycleStage: "inbox",
+      capturedText: "给任务执行增加一个更清楚的等待状态",
+      capturedAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+      status: "todo",
+      priority: 1,
+      tier: "side",
+      completedPomodoros: 0,
+      classificationStatus: "unclassified",
+      classificationLocked: false,
+      originType: "desktop",
+      originChannel: "inbox_capture",
+      provider: "local",
+      revision: 1,
+      syncState: "synced",
+    },
+    {
+      id: "inbox-preview-note",
+      title: "研究一下发布前自动检查能不能更简单",
+      lifecycleStage: "inbox",
+      capturedText: "研究一下发布前自动检查能不能更简单",
+      capturedAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      status: "todo",
+      priority: 1,
+      tier: "side",
+      completedPomodoros: 0,
+      classificationStatus: "unclassified",
+      classificationLocked: false,
+      originType: "desktop",
+      originChannel: "inbox_capture",
+      provider: "local",
+      revision: 1,
+      syncState: "synced",
+    },
+  ],
+  archivedInboxItems: [],
   taskRuntimes: [{
     taskId: "task-desktop",
     state: "running",
@@ -517,11 +558,15 @@ export async function startCodexTask(taskId: string, expectedRevision: number): 
     if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
     if (["completed", "cancelled"].includes(task.status)) throw new Error("已结束的任务不能启动 Codex；请先重开任务");
     if (!task.codexProjectId) throw new Error("请先在任务详情中选择 Codex 项目");
+    if (!(task.acceptanceCriteria ?? []).length) throw new Error("开始执行前请先补齐验收标准，或去 Codex 规划");
     const codexProject = mockCodexProjects().find((project) => project.id === task.codexProjectId);
     if (!codexProject) throw new Error("这个任务绑定的 Codex 项目在本机不存在，请重新选择项目");
     const active = mockState.taskRuntimes?.find((runtime) => runtime.taskId === taskId
       && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state));
     if (active) throw new Error("这个任务已有正在运行或等待处理的 Codex turn");
+    if (task.workflowState && !["ready", "changes_requested"].includes(task.workflowState)) {
+      throw new Error("只有待执行或待返工的任务才能启动 Codex");
+    }
     task.codexThreadId ??= crypto.randomUUID();
     task.status = "in_progress";
     task.workflowState = "executing";
@@ -532,6 +577,7 @@ export async function startCodexTask(taskId: string, expectedRevision: number): 
     setMockRuntime({
       taskId,
       state: "running",
+      mode: "execution",
       updatedAt: new Date().toISOString(),
       detail: `浏览器预览：Codex 正在 ${codexProject.name} 执行`,
       threadId: task.codexThreadId,
@@ -540,6 +586,76 @@ export async function startCodexTask(taskId: string, expectedRevision: number): 
     return structuredClone(task);
   }
   return call<DesktopTask>("start_codex_task", { taskId, expectedRevision });
+}
+
+export async function startCodexPlanning(taskId: string, expectedRevision: number): Promise<DesktopTask> {
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    if (["completed", "cancelled"].includes(task.status)) throw new Error("已结束的任务不能进入 Codex 规划");
+    if (!task.codexProjectId) throw new Error("请先在任务详情中选择 Codex 项目");
+    const codexProject = mockCodexProjects().find((project) => project.id === task.codexProjectId);
+    if (!codexProject) throw new Error("这个任务绑定的 Codex 项目在本机不存在，请重新选择项目");
+    const active = mockState.taskRuntimes?.find((runtime) => runtime.taskId === taskId
+      && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state));
+    if (active) throw new Error("这个任务已有正在运行或等待处理的 Codex turn");
+    task.codexThreadId ??= crypto.randomUUID();
+    task.status = "todo";
+    task.workflowState = "defining";
+    delete task.reviewNote;
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    setMockRuntime({
+      taskId,
+      state: "running",
+      mode: "planning",
+      updatedAt: new Date().toISOString(),
+      detail: `浏览器预览：Codex 正在 ${codexProject.name} 规划任务`,
+      threadId: task.codexThreadId,
+      turnId: crypto.randomUUID(),
+    }, taskId);
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("start_codex_planning", { taskId, expectedRevision });
+}
+
+export async function saveCodexTaskDefinition(
+  taskId: string,
+  expectedRevision: number,
+  acceptanceCriteria: string[],
+  ready = false,
+): Promise<DesktopTask> {
+  const normalized = [...new Set(acceptanceCriteria.map((item) => item.trim()).filter(Boolean))];
+  if (ready && normalized.length === 0) throw new Error("保存为待执行前，至少添加一条验收标准");
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    const previous = task.acceptanceCriteria ?? [];
+    const nextWorkflow = ready ? "ready" : task.workflowState === "ready" && normalized.length === 0 ? "defining" : task.workflowState;
+    if (JSON.stringify(previous) === JSON.stringify(normalized) && nextWorkflow === task.workflowState && (!ready || task.status === "todo")) {
+      return structuredClone(task);
+    }
+    task.acceptanceCriteria = normalized;
+    task.workflowState = nextWorkflow;
+    if (ready) {
+      task.status = "todo";
+      task.acceptanceEvidence = [];
+      delete task.reviewNote;
+    }
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("save_codex_task_definition", {
+    taskId,
+    expectedRevision,
+    acceptanceCriteria: normalized,
+    ready,
+  });
 }
 
 export async function steerCodexTask(taskId: string, prompt: string): Promise<void> {
@@ -565,7 +681,7 @@ export async function interruptCodexTask(taskId: string, expectedRevision: numbe
     const runtime = mockState.taskRuntimes?.find((item) => item.taskId === taskId);
     if (!runtime?.turnId) throw new Error("这个任务当前没有可中断的 Codex turn");
     task.status = "todo";
-    task.workflowState = "ready";
+    task.workflowState = runtime.mode === "planning" ? "defining" : "ready";
     delete task.reviewNote;
     task.revision += 1;
     task.syncState = "pending";
@@ -574,7 +690,7 @@ export async function interruptCodexTask(taskId: string, expectedRevision: numbe
       ...runtime,
       state: "interrupted",
       updatedAt: new Date().toISOString(),
-      detail: "Codex 已由你中断，可稍后继续",
+      detail: runtime.mode === "planning" ? "Codex 规划已由你中断，可稍后继续" : "Codex 已由你中断，可稍后继续",
     }, taskId);
     return structuredClone(task);
   }
@@ -717,18 +833,145 @@ export async function createTask(title: string, context?: { projectId?: string; 
   });
 }
 
-export async function improveTaskDraft(title: string): Promise<TaskDraftImprovement> {
-  const normalized = title.trim();
-  if (!normalized) throw new Error("请先输入任务，再使用 AI 完善");
+export async function captureInboxItem(text: string): Promise<DesktopTask> {
+  const capturedText = text.trim();
+  if (!capturedText) throw new Error("先记下一句话再保存");
+  if (!isTauri) {
+    const capturedAt = new Date().toISOString();
+    const item: DesktopTask = {
+      id: crypto.randomUUID(),
+      title: capturedText,
+      lifecycleStage: "inbox",
+      capturedText,
+      capturedAt,
+      status: "todo",
+      priority: 1,
+      tier: "side",
+      completedPomodoros: 0,
+      classificationStatus: "unclassified",
+      classificationReason: "仍在收件箱，转为任务后再确认归属",
+      classificationLocked: false,
+      originType: "desktop",
+      originChannel: "inbox_capture",
+      provider: "local",
+      revision: 1,
+      syncState: "pending",
+    };
+    (mockState.inboxItems ??= []).unshift(item);
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(item);
+  }
+  return call<DesktopTask>("capture_inbox_item", { text: capturedText });
+}
+
+export async function promoteInboxItem(itemId: string, input: InboxPromotionInput): Promise<DesktopTask> {
+  const title = input.title.trim();
+  if (!title) throw new Error("转为任务前需要一个标题");
+  const acceptanceCriteria = [...new Set((input.acceptanceCriteria ?? []).map((item) => item.trim()).filter(Boolean))];
+  if (!isTauri) {
+    const inbox = mockState.inboxItems ?? [];
+    const index = inbox.findIndex((item) => item.id === itemId);
+    if (index < 0) throw new Error("这条想法已不在收件箱中");
+    const current = inbox[index];
+    if (current.revision !== input.expectedRevision) throw new Error("这条想法已更新，请刷新后重试");
+    const task: DesktopTask = {
+      ...current,
+      title,
+      description: input.description?.trim() || undefined,
+      lifecycleStage: "task",
+      archivedAt: undefined,
+      acceptanceCriteria,
+      classificationReason: "从收件箱转为任务，等待确认目标路径",
+      revision: current.revision + 1,
+      syncState: "pending",
+    };
+    inbox.splice(index, 1);
+    mockState.tasks.push(task);
+    mockState.sync.pendingEvents += 1;
+    if (input.addToToday) {
+      await updateDailyPlan(
+        [...new Set([...(mockState.dailyPlan?.taskIds ?? []), task.id])],
+        mockState.dailyPlan?.note,
+      );
+    }
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("promote_inbox_item", { itemId, input: { ...input, title, acceptanceCriteria } });
+}
+
+export async function archiveInboxItem(itemId: string, expectedRevision: number): Promise<DesktopTask> {
+  if (!isTauri) {
+    const inbox = mockState.inboxItems ?? [];
+    const index = inbox.findIndex((item) => item.id === itemId);
+    if (index < 0) throw new Error("这条想法已不在收件箱中");
+    const current = inbox[index];
+    if (current.revision !== expectedRevision) throw new Error("这条想法已更新，请刷新后重试");
+    const archived = {
+      ...current,
+      lifecycleStage: "archived" as const,
+      archivedAt: new Date().toISOString(),
+      revision: current.revision + 1,
+      syncState: "pending" as const,
+    };
+    inbox.splice(index, 1);
+    (mockState.archivedInboxItems ??= []).unshift(archived);
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(archived);
+  }
+  return call<DesktopTask>("archive_inbox_item", { itemId, expectedRevision });
+}
+
+export async function restoreInboxItem(itemId: string, expectedRevision: number): Promise<DesktopTask> {
+  if (!isTauri) {
+    const archivedItems = mockState.archivedInboxItems ?? [];
+    const index = archivedItems.findIndex((item) => item.id === itemId);
+    if (index < 0) throw new Error("这条想法不在已归档列表中");
+    const current = archivedItems[index];
+    if (current.revision !== expectedRevision) throw new Error("这条想法已更新，请刷新后重试");
+    const restored = {
+      ...current,
+      lifecycleStage: "inbox" as const,
+      archivedAt: undefined,
+      revision: current.revision + 1,
+      syncState: "pending" as const,
+    };
+    archivedItems.splice(index, 1);
+    (mockState.inboxItems ??= []).unshift(restored);
+    mockState.sync.pendingEvents += 1;
+    return structuredClone(restored);
+  }
+  return call<DesktopTask>("restore_inbox_item", { itemId, expectedRevision });
+}
+
+export async function improveTaskDraft(draft: TaskDraftInput): Promise<TaskDraftImprovement> {
+  const normalizedTitle = draft.title.trim();
+  if (!normalizedTitle) throw new Error("请先输入任务，再使用 AI 完善");
+  const normalizedDescription = draft.description?.trim() || undefined;
+  const normalizedCriteria = [...new Set((draft.acceptanceCriteria ?? [])
+    .map((criterion) => criterion.trim())
+    .filter(Boolean))];
   if (!isTauri) {
     return {
-      title: normalized,
+      title: normalizedTitle,
+      description: normalizedDescription ?? `明确“${normalizedTitle}”的实施范围、关键约束与预期结果。`,
+      acceptanceCriteria: normalizedCriteria.length > 0 ? normalizedCriteria : [
+        "主要目标已完成，并能在实际界面或流程中验证",
+        "相关自动化检查通过，且没有新增明显回归",
+      ],
       suggestedSteps: [],
-      reason: "浏览器预览不会调用 OpenClaw，原任务草稿已保留。",
+      reason: normalizedDescription || normalizedCriteria.length > 0
+        ? "浏览器预览不会调用 OpenClaw，已根据当前任务定义生成可确认的优化稿。"
+        : "浏览器预览不会调用 OpenClaw，已补齐可确认的任务定义。",
       analyzedBy: "openclaw",
     };
   }
-  return call<TaskDraftImprovement>("improve_task_draft", { title: normalized });
+  return call<TaskDraftImprovement>("improve_task_draft", {
+    draft: {
+      title: normalizedTitle,
+      description: normalizedDescription,
+      acceptanceCriteria: normalizedCriteria,
+    },
+  });
 }
 
 export async function acceptDailyCandidates(candidateIds: string[]): Promise<void> {

@@ -246,7 +246,7 @@ export class ObserverSyncService {
       this.runtime.okr.listObjectives(),
       this.runtime.okr.listKeyResults(),
       this.runtime.projects.list(),
-      this.runtime.tasks.listTasks(),
+      this.runtime.tasks.listTasks({ lifecycleStages: ["task", "inbox", "archived"] }),
       this.runtime.dailyCandidates.list(date),
       this.runtime.classificationQueue.list(),
       this.runtime.time.getCurrent(),
@@ -260,7 +260,8 @@ export class ObserverSyncService {
     const stableObjectives = [...objectives].sort((a, b) => a.id.localeCompare(b.id));
     const stableKeyResults = [...keyResults].sort((a, b) => a.id.localeCompare(b.id));
     const stableProjects = [...projects].sort((a, b) => a.id.localeCompare(b.id));
-    const stableTasks = [...tasks].sort((a, b) => a.id.localeCompare(b.id));
+    const stableWorkItems = [...tasks].sort((a, b) => a.id.localeCompare(b.id));
+    const stableTasks = stableWorkItems.filter((task) => (task.lifecycleStage ?? "task") === "task");
     const stableDailyCandidates = [...dailyCandidates].sort((a, b) => a.id.localeCompare(b.id));
     const tasksNeedingQueue = stableTasks.filter(taskNeedsClassification);
     if (tasksNeedingQueue.length > 0) {
@@ -335,7 +336,7 @@ export class ObserverSyncService {
       objectives: stableObjectives,
       keyResults: stableKeyResults,
       projects: stableProjects,
-      tasks: stableTasks,
+      tasks: stableWorkItems,
       dailyCandidates: stableDailyCandidates,
       classificationJobs,
       currentTimeEntry,
@@ -367,7 +368,7 @@ export class ObserverSyncService {
       objectives: stableObjectives,
       keyResults: stableKeyResults,
       projects: stableProjects,
-      tasks: stableTasks,
+      tasks: stableWorkItems,
       dailyCandidates: stableDailyCandidates,
       classificationJobs,
       recommendations,
@@ -513,7 +514,9 @@ export class ObserverSyncService {
           });
         }
       }
-      if (preparedAction.type === "task.create" && taskResult.task?.classification.status === "unclassified") {
+      if ((preparedAction.type === "task.create" || preparedAction.type === "task.update")
+        && (taskResult.task?.lifecycleStage ?? "task") === "task"
+        && taskResult.task.classification.status === "unclassified") {
         await this.runtime.classificationQueue.enqueue(taskResult.task.id);
       }
       return taskResult;

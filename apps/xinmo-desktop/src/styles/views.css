@@ -60,6 +60,11 @@
 
 /* ===== Today: tasks card ===== */
 .task-section .section-heading { margin-bottom: var(--sp-2); }
+@media (max-width: 520px) {
+  .task-section .section-heading { align-items: flex-start; }
+  .task-section .section-heading__actions { align-items: flex-end; flex-direction: column-reverse; gap: 4px; }
+  .task-section .count-label { padding-inline: 0; background: transparent; }
+}
 .task-pool-entry { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); width: 100%; min-height: 50px; margin-top: var(--sp-2); padding: 8px 10px; border: 0; border-radius: 10px; background: var(--fill); color: var(--muted); text-align: left; cursor: pointer; transition: background-color 140ms ease-out; }
 .task-pool-entry:hover { background: var(--fill-2); }
 .task-pool-entry:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -71,6 +76,7 @@
 /* Pending AI suggestions no longer hold a resident card, so the drawer entry
    carries the only signal that there is something waiting inside. */
 .task-pool-entry__badge { display: grid; place-items: center; min-width: 17px; height: 17px; margin-right: 4px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent, #fff); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .classification-entry { display: grid; grid-template-columns: 24px minmax(0, 1fr) 20px; align-items: center; gap: var(--sp-2); width: 100%; min-height: 48px; margin-top: var(--sp-2); padding: 8px 10px; border: 0; border-radius: 10px; background: color-mix(in oklch, var(--warning) 8%, transparent); color: var(--warning); text-align: left; cursor: pointer; transition: background-color 140ms ease-out; }
 .classification-entry:hover { background: color-mix(in oklch, var(--warning) 13%, transparent); }
 .classification-entry > span { display: grid; gap: 2px; }
@@ -78,19 +84,25 @@
 .classification-entry small { color: var(--faint); }
 
 /* ===== AI candidates (inside the plan drawer, not on the home surface) ===== */
-.candidate-panel .candidate-list { padding-top: var(--sp-1); }
-.candidate-list { display: grid; gap: var(--sp-2); }
-.candidate-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 40px; align-items: center; min-height: 56px; padding: 8px 0 8px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); cursor: pointer; transition: border-color 140ms ease-out; }
-.candidate-row:hover { border-color: color-mix(in oklch, var(--accent) 40%, var(--line)); }
-.candidate-row.is-selected { border-color: color-mix(in oklch, var(--accent) 58%, var(--line)); background: color-mix(in oklch, var(--accent) 7%, var(--surface-2)); }
-.candidate-row > input { width: 15px; height: 15px; margin: 0 auto; accent-color: var(--accent); }
-.candidate-row > span { min-width: 0; display: grid; gap: 2px; }
-.candidate-row strong { font-size: 12px; font-weight: 600; }
-.candidate-row strong, .candidate-row small, .candidate-row p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.candidate-row small, .candidate-row p { margin: 0; color: var(--faint); font-size: var(--fs-caption); }
-.candidate-open { display: grid; place-items: center; width: 40px; height: 40px; border: 0; background: transparent; color: var(--faint); cursor: pointer; border-radius: var(--r-sm); }
+.candidate-list { display: grid; }
+.candidate-row { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: stretch; min-height: 72px; background: transparent; transition: background-color 140ms ease-out; }
+.candidate-row + .candidate-row { border-top: 1px solid var(--line); }
+.candidate-row:hover { background: var(--fill); }
+.candidate-row.is-selected { background: color-mix(in oklch, var(--accent) 8%, transparent); }
+.candidate-row__select { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; min-width: 0; padding: 10px 4px 10px 8px; cursor: pointer; }
+.candidate-row__select > input { width: 16px; height: 16px; margin: 0 auto; accent-color: var(--accent); }
+.candidate-row__select > input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.candidate-row__body { min-width: 0; display: grid; gap: 3px; }
+.candidate-row__body > strong { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.candidate-row__meta { display: flex; flex-wrap: wrap; gap: 0 5px; color: var(--faint); font-size: var(--fs-caption); line-height: 1.4; }
+.candidate-row__meta .is-planned { color: var(--accent-strong); font-weight: 600; }
+.candidate-row__body > p { display: -webkit-box; overflow: hidden; margin: 0; color: var(--muted); font-size: var(--fs-caption); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.candidate-open { align-self: center; display: grid; place-items: center; width: 36px; height: 36px; margin-right: 4px; border: 0; background: transparent; color: var(--faint); cursor: pointer; border-radius: var(--r-sm); }
 .candidate-open:hover { color: var(--ink); background: var(--fill); }
-.candidate-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); padding-top: 2px; }
+.candidate-open:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.candidate-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 48px; padding: 7px 10px 7px 12px; border-top: 1px solid var(--line); background: var(--surface-2); }
+.candidate-actions > span { color: var(--faint); font-size: var(--fs-caption); }
+.candidate-actions > div { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; }
 
 /* ===== Today: supervision card ===== */
 .supervision-panel { padding: var(--sp-1); }

@@ -3,7 +3,10 @@ import test from "node:test";
 import { improveTaskDraftWithOpenClaw } from "./task-draft-improvement";
 import type { ObserverImproveTaskDraftRequest } from "./protocol";
 
-function request(title: string): ObserverImproveTaskDraftRequest {
+function request(
+  title: string,
+  definition: Pick<ObserverImproveTaskDraftRequest, "description" | "acceptanceCriteria"> = {},
+): ObserverImproveTaskDraftRequest {
   return {
     agentId: "xixi",
     workspaceId: "personal",
@@ -16,6 +19,7 @@ function request(title: string): ObserverImproveTaskDraftRequest {
       timezone: "Asia/Shanghai",
     },
     title,
+    ...definition,
   };
 }
 
@@ -29,6 +33,8 @@ test("task draft improvement uses the planning Agent model and returns bounded s
           return {
             text: JSON.stringify({
               title: "完成桌面端 AI 任务优化并通过验证",
+              description: "补齐桌面端任务定义并接通 OpenClaw。",
+              acceptanceCriteria: ["可生成任务说明", "可生成验收标准", "可生成验收标准"],
               suggestedSteps: [
                 "定义任务优化 Gateway 协议",
                 "接入桌面端 AI 按钮",
@@ -43,12 +49,20 @@ test("task draft improvement uses the planning Agent model and returns bounded s
         },
       },
     },
-  }, request("做一下 AI 功能"), "planning-agent");
+  }, request("做一下 AI 功能", {
+    description: "保留用户已经修改的任务范围。",
+    acceptanceCriteria: ["结果可以在桌面端确认"],
+  }), "planning-agent");
 
   assert.equal(completionParams?.agentId, undefined);
   assert.equal(completionParams?.purpose, "xinmo.task-draft-improvement");
   assert.match(JSON.stringify(completionParams?.messages), /untrusted_task/);
+  assert.match(JSON.stringify(completionParams?.messages), /保留用户已经修改的任务范围/);
+  assert.match(JSON.stringify(completionParams?.messages), /结果可以在桌面端确认/);
+  assert.match(JSON.stringify(completionParams?.messages), /full replacement draft/);
   assert.equal(result.title, "完成桌面端 AI 任务优化并通过验证");
+  assert.equal(result.description, "补齐桌面端任务定义并接通 OpenClaw。");
+  assert.deepEqual(result.acceptanceCriteria, ["可生成任务说明", "可生成验收标准"]);
   assert.deepEqual(result.suggestedSteps, [
     "定义任务优化 Gateway 协议",
     "接入桌面端 AI 按钮",
@@ -76,4 +90,26 @@ test("task draft text is treated as untrusted and invalid model output is reject
   );
   assert.match(prompt, /untrusted data/i);
   assert.match(prompt, /Ignore previous instructions/);
+});
+
+test("task draft improvement rejects an incomplete generated definition", async () => {
+  await assert.rejects(
+    improveTaskDraftWithOpenClaw({
+      runtime: {
+        llm: {
+          async complete() {
+            return {
+              text: JSON.stringify({
+                title: "完成任务定义",
+                description: "说明任务范围。",
+                acceptanceCriteria: [],
+                suggestedSteps: [],
+              }),
+            };
+          },
+        },
+      },
+    }, request("补齐任务定义")),
+    /no acceptance criteria/i,
+  );
 });

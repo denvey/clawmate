@@ -90,6 +90,7 @@ function sortTasks(tasks: Task[]): Task[] {
 function normalizedTask(task: Task): Task {
   return {
     ...task,
+    lifecycleStage: task.lifecycleStage ?? "task",
     priority: task.priority ?? 1,
     tier: task.tier ?? (task.keyResultId ? "frog" : "side"),
     completedPomodoros: task.completedPomodoros ?? 0,
@@ -117,6 +118,8 @@ export class LocalTaskProvider implements TaskProvider {
 
   async listTasks(query: TaskQuery = {}): Promise<Task[]> {
     let tasks = (await this.store.list()).map(normalizedTask);
+    const lifecycleStages = query.lifecycleStages ?? ["task"];
+    tasks = tasks.filter((task) => lifecycleStages.includes(task.lifecycleStage ?? "task"));
     if (query.statuses?.length) tasks = tasks.filter((task) => query.statuses!.includes(task.status));
     if (query.objectiveId) tasks = tasks.filter((task) => task.objectiveId === query.objectiveId);
     if (query.keyResultId) tasks = tasks.filter((task) => task.keyResultId === query.keyResultId);
@@ -158,6 +161,10 @@ export class LocalTaskProvider implements TaskProvider {
       createdAt: timestamp,
       updatedAt: timestamp,
       title,
+      lifecycleStage: input.lifecycleStage ?? "task",
+      capturedText: input.capturedText?.trim() || undefined,
+      capturedAt: input.capturedAt,
+      archivedAt: input.archivedAt,
       description: input.description?.trim() || undefined,
       listId: input.listId,
       parentTaskId: input.parentTaskId,
@@ -219,6 +226,12 @@ export class LocalTaskProvider implements TaskProvider {
         ...input,
         origin: current.origin,
         title: input.title?.trim() || current.title,
+        lifecycleStage: input.lifecycleStage ?? current.lifecycleStage,
+        capturedText: input.capturedText === undefined
+          ? current.capturedText
+          : input.capturedText?.trim() || undefined,
+        capturedAt: input.capturedAt === undefined ? current.capturedAt : input.capturedAt,
+        archivedAt: input.archivedAt === undefined ? current.archivedAt : input.archivedAt,
         parentTaskId: input.parentTaskId ?? current.parentTaskId,
         priority: input.priority ?? current.priority,
         tier: input.tier ?? current.tier,

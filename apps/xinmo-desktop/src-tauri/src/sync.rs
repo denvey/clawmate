@@ -56,9 +56,19 @@ pub(crate) struct SyncConfig {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TaskDraftImprovement {
     title: String,
+    description: Option<String>,
+    acceptance_criteria: Option<Vec<String>>,
     suggested_steps: Vec<String>,
     reason: Option<String>,
     analyzed_by: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TaskDraftInput {
+    title: String,
+    description: Option<String>,
+    acceptance_criteria: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -114,6 +124,14 @@ struct GatewayTask {
     #[serde(default)]
     created_at: Option<String>,
     title: String,
+    #[serde(default = "default_work_item_stage")]
+    lifecycle_stage: String,
+    #[serde(default)]
+    captured_text: Option<String>,
+    #[serde(default)]
+    captured_at: Option<String>,
+    #[serde(default)]
+    archived_at: Option<String>,
     description: Option<String>,
     status: String,
     #[serde(default = "default_task_priority")]
@@ -175,6 +193,10 @@ fn default_task_priority() -> i64 {
     1
 }
 
+fn default_work_item_stage() -> String {
+    "task".into()
+}
+
 const LOGICAL_DUPLICATE_WINDOW_SECONDS: i64 = 5 * 60;
 
 fn normalized_duplicate_text(value: Option<&str>) -> String {
@@ -229,6 +251,9 @@ fn gateway_task_timestamp(value: &str) -> i64 {
 }
 
 fn is_logical_gateway_duplicate(local: &GatewayTask, remote: &GatewayTask) -> bool {
+    if local.lifecycle_stage != "task" || remote.lifecycle_stage != "task" {
+        return false;
+    }
     if gateway_task_provider(local) != "local" || gateway_task_provider(remote) != "feishu" {
         return false;
     }
@@ -2127,6 +2152,29 @@ fn normalize_task_draft_improvement(
     if improvement.title.is_empty() {
         return Err("OpenClaw 返回的任务标题为空，请重试".into());
     }
+    improvement.description = improvement
+        .description
+        .map(|description| description.trim().chars().take(2_000).collect::<String>())
+        .filter(|description| !description.is_empty());
+    if improvement.description.is_none() {
+        return Err("OpenClaw 返回的任务说明为空，请重试".into());
+    }
+    improvement.acceptance_criteria = improvement.acceptance_criteria.map(|criteria| {
+        let mut seen = HashSet::new();
+        criteria
+            .into_iter()
+            .map(|criterion| criterion.trim().chars().take(300).collect::<String>())
+            .filter(|criterion| !criterion.is_empty() && seen.insert(criterion.clone()))
+            .take(8)
+            .collect()
+    });
+    if improvement
+        .acceptance_criteria
+        .as_ref()
+        .is_none_or(Vec::is_empty)
+    {
+        return Err("OpenClaw 未返回验收标准，请重试".into());
+    }
     let mut seen = HashSet::new();
     improvement.suggested_steps = improvement
         .suggested_steps
@@ -2145,13 +2193,26 @@ fn normalize_task_draft_improvement(
 
 #[tauri::command]
 pub(crate) async fn improve_task_draft(
-    title: String,
+    draft: TaskDraftInput,
     state: State<'_, AppState>,
 ) -> Result<TaskDraftImprovement, String> {
-    let title = title.trim().chars().take(500).collect::<String>();
+    let title = draft.title.trim().chars().take(500).collect::<String>();
     if title.is_empty() {
         return Err("请先输入任务，再使用 AI 完善".into());
     }
+    let description = draft
+        .description
+        .map(|description| description.trim().chars().take(5_000).collect::<String>())
+        .filter(|description| !description.is_empty());
+    let mut seen = HashSet::new();
+    let acceptance_criteria = draft
+        .acceptance_criteria
+        .unwrap_or_default()
+        .into_iter()
+        .map(|criterion| criterion.trim().chars().take(500).collect::<String>())
+        .filter(|criterion| !criterion.is_empty() && seen.insert(criterion.clone()))
+        .take(20)
+        .collect::<Vec<_>>();
     let config = {
         let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
         let config = read_config(&connection)?;
@@ -2178,6 +2239,8 @@ pub(crate) async fn improve_task_draft(
             "workspaceId": config.workspace_id,
             "device": device_payload(&config),
             "title": title,
+            "description": description,
+            "acceptanceCriteria": acceptance_criteria,
         }),
     )
     .await?;
@@ -2614,9 +2677,14 @@ fn apply_snapshot(
                 "side"
             });
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, 'synced')
-             ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
+            "INSERT INTO tasks (id, title, lifecycle_stage, captured_text, captured_at, archived_at, description, status, priority, tier, due_at, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, 'synced')
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title,
+               lifecycle_stage = excluded.lifecycle_stage,
+               captured_text = excluded.captured_text,
+               captured_at = excluded.captured_at,
+               archived_at = excluded.archived_at,
+               description = excluded.description,
                status = excluded.status, priority = excluded.priority, tier = excluded.tier,
                due_at = excluded.due_at, planned_start_at = excluded.planned_start_at,
                planned_end_at = excluded.planned_end_at,
@@ -2649,7 +2717,8 @@ fn apply_snapshot(
                linked_provider = excluded.linked_provider,
                revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'
              WHERE excluded.revision >= tasks.revision AND tasks.sync_state = 'synced'",
-            params![task.id, task.title, task.description, task.status, task.priority, tier, task.due_at,
+            params![task.id, task.title, task.lifecycle_stage, task.captured_text, task.captured_at,
+                task.archived_at, task.description, task.status, task.priority, tier, task.due_at,
                 task.planned_start_at, task.planned_end_at,
                 serde_json::to_string(&task.blocked_by_task_ids).unwrap_or_else(|_| "[]".into()),
                 serde_json::to_string(&task.related_task_ids).unwrap_or_else(|_| "[]".into()),
@@ -3802,6 +3871,12 @@ mod tests {
     fn task_draft_improvement_is_bounded_and_deduplicated() {
         let improvement = normalize_task_draft_improvement(TaskDraftImprovement {
             title: "  完成 AI 任务优化  ".into(),
+            description: Some("  补齐任务说明与验收标准  ".into()),
+            acceptance_criteria: Some(vec![
+                "可以编辑任务说明".into(),
+                "可以编辑任务说明".into(),
+                "可以保存验收标准".into(),
+            ]),
             suggested_steps: vec![
                 "接入 Gateway".into(),
                 "接入 Gateway".into(),
@@ -3817,6 +3892,14 @@ mod tests {
         .expect("normalize task draft improvement");
 
         assert_eq!(improvement.title, "完成 AI 任务优化");
+        assert_eq!(
+            improvement.description.as_deref(),
+            Some("补齐任务说明与验收标准")
+        );
+        assert_eq!(
+            improvement.acceptance_criteria,
+            Some(vec!["可以编辑任务说明".into(), "可以保存验收标准".into()])
+        );
         assert_eq!(improvement.suggested_steps.len(), 5);
         assert_eq!(improvement.suggested_steps[0], "接入 Gateway");
         assert_eq!(

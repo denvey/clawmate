@@ -1,5 +1,6 @@
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskTier = "frog" | "habit" | "side";
+export type WorkItemStage = "inbox" | "task" | "archived";
 export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_acceptance" | "changes_requested" | "accepted";
 export type TaskRuntimeState = "queued" | "running" | "waiting_approval" | "waiting_input" | "interrupted" | "failed" | "completed";
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
@@ -17,6 +18,10 @@ export interface ProductivityDataSources {
 export interface DesktopTask {
   id: string;
   title: string;
+  lifecycleStage?: WorkItemStage;
+  capturedText?: string;
+  capturedAt?: string;
+  archivedAt?: string;
   description?: string;
   status: TaskStatus;
   priority: number;
@@ -122,6 +127,7 @@ export interface DesktopDailyCandidate {
 export interface DesktopTaskRuntime {
   taskId: string;
   state: TaskRuntimeState;
+  mode?: "planning" | "execution";
   updatedAt: string;
   detail?: string;
   threadId?: string;
@@ -434,6 +440,8 @@ export interface DashboardState {
   planningAgentId: string;
   dataSources: ProductivityDataSources;
   tasks: DesktopTask[];
+  inboxItems?: DesktopTask[];
+  archivedInboxItems?: DesktopTask[];
   /** Optional live projection supplied by a future local Session Controller. */
   taskRuntimes?: DesktopTaskRuntime[];
   codexController?: CodexControllerSnapshot;
@@ -479,11 +487,27 @@ export interface SyncConfig {
   lastError?: string;
 }
 
+export interface TaskDraftInput {
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string[];
+}
+
 export interface TaskDraftImprovement {
   title: string;
+  description: string;
+  acceptanceCriteria: string[];
   suggestedSteps: string[];
   reason?: string;
   analyzedBy: "openclaw";
+}
+
+export interface InboxPromotionInput {
+  expectedRevision: number;
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string[];
+  addToToday?: boolean;
 }
 
 export interface VisionConfig {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CalendarCheck, CheckCircle2, CircleAlert, Columns3, History, Settings, Target, TimerReset, X } from "lucide-react";
+import { CalendarCheck, CheckCircle2, CircleAlert, Columns3, History, Inbox, Menu, Plus, Settings, Target, TimerReset, X } from "lucide-react";
 import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -31,7 +31,9 @@ import { DeviationAlertBanner } from "./components/AppChrome";
 import { CaptureToast } from "./components/CaptureToast";
 import { CompanionCard } from "./components/CompanionCard";
 import { DraftGallery } from "./components/DraftGallery";
+import { InboxView } from "./components/InboxDrawer";
 import { PetWindow } from "./components/PetWindow";
+import { QuickCapture } from "./components/QuickCapture";
 import { TaskEditor } from "./components/TaskEditor";
 import { TodayView } from "./views/TodayView";
 import { GoalsView } from "./views/GoalsView";
@@ -48,11 +50,30 @@ export { LegacyTimeEntryBanner } from "./components/LegacyBanner";
 export { TodayView } from "./views/TodayView";
 export { GoalsView } from "./views/GoalsView";
 
-type View = "today" | "execution" | "goals" | "records" | "settings";
+type View = "today" | "inbox" | "execution" | "goals" | "records" | "settings";
 
 function initialView(): View {
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "execution" || view === "goals" || view === "records" || view === "settings" ? view : "today";
+  return view === "inbox" || view === "execution" || view === "goals" || view === "records" || view === "settings" ? view : "today";
+}
+
+function emptyTaskDraft(): DesktopTask {
+  return {
+    id: "new-task-draft",
+    title: "",
+    status: "todo",
+    priority: 1,
+    tier: "side",
+    completedPomodoros: 0,
+    classificationStatus: "unclassified",
+    classificationReason: "保存后等待 AI 归类",
+    classificationLocked: false,
+    originType: "desktop",
+    originChannel: "direct_create",
+    provider: "local",
+    revision: 0,
+    syncState: "pending",
+  };
 }
 
 function MainApp() {
@@ -63,9 +84,13 @@ function MainApp() {
   const [actionNotice, setActionNotice] = useState<{ message: string; error?: boolean }>();
   const [deviationAlert, setDeviationAlert] = useState<SupervisionDeviationAlert>();
   const [editingTaskId, setEditingTaskId] = useState<string>();
+  const [creatingTask, setCreatingTask] = useState(false);
   const [returnView, setReturnView] = useState<Exclude<View, "settings">>("today");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("focus");
   const [confirmation, setConfirmation] = useState<ConfirmationOptions>();
+  const [sideDrawerOpen, setSideDrawerOpen] = useState(false);
+  const [globalCaptureOpen, setGlobalCaptureOpen] = useState(false);
+  const [quickAddRequest, setQuickAddRequest] = useState(0);
   const compactWindowLayout = useRef<{ size: PhysicalSize; position: PhysicalPosition } | undefined>(undefined);
   const windowResizeQueue = useRef<Promise<void>>(Promise.resolve());
 
@@ -218,7 +243,34 @@ function MainApp() {
     if (view !== "settings") setReturnView(view);
     setSettingsGroup(group);
     setView("settings");
+    setSideDrawerOpen(false);
+    setGlobalCaptureOpen(false);
   };
+
+  const navigate = (nextView: View) => {
+    setView(nextView);
+    setSideDrawerOpen(false);
+    setGlobalCaptureOpen(false);
+  };
+
+  const openQuickCapture = () => {
+    setSideDrawerOpen(false);
+    if (view === "today") {
+      setGlobalCaptureOpen(false);
+      setQuickAddRequest((request) => request + 1);
+      return;
+    }
+    setGlobalCaptureOpen(true);
+  };
+
+  useEffect(() => {
+    if (!sideDrawerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSideDrawerOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [sideDrawerOpen]);
 
   const requestConfirmation = useCallback<ConfirmationRequester>((options) => {
     setConfirmation(options);
@@ -305,7 +357,19 @@ function MainApp() {
     <ConfirmationContext.Provider value={requestConfirmation}>
     <main className="app-shell">
       <header className="app-header">
-        <div className="brand-copy"><strong>心魔</strong><span>Xinmo</span></div>
+        <div className="header-leading">
+          <button
+            className="icon-button header-menu"
+            type="button"
+            onClick={() => setSideDrawerOpen(true)}
+            aria-label="打开侧边栏"
+            aria-expanded={sideDrawerOpen}
+            title="收件箱与设置"
+          >
+            <Menu size={18} />
+          </button>
+          <div className="brand-copy"><strong>心魔</strong><span>Xinmo</span></div>
+        </div>
         <button
           className="header-status"
           onClick={() => {
@@ -319,11 +383,57 @@ function MainApp() {
           <span className={`sync-label is-${sync.kind}`}>{sync.label}</span>
         </button>
         <div className="header-actions">
-          <button className="icon-button" onClick={() => openSettings("focus")} aria-label="打开设置" title="设置">
-            <Settings size={18} />
+          <button
+            className="icon-button header-quick-add"
+            type="button"
+            onClick={openQuickCapture}
+            aria-label="快速添加"
+            aria-expanded={view === "today" ? undefined : globalCaptureOpen}
+            title={view === "today" ? "聚焦快速输入" : "展开快速输入"}
+          >
+            <Plus size={19} />
           </button>
         </div>
       </header>
+
+      {sideDrawerOpen && (
+        <div className="side-drawer-layer">
+          <button className="side-drawer__backdrop" type="button" onClick={() => setSideDrawerOpen(false)} aria-label="点击外部关闭侧边栏" />
+          <aside className="side-drawer" aria-label="侧边栏">
+            <header>
+              <div className="brand-copy"><strong>心魔</strong><span>工作台</span></div>
+              <button className="icon-button" type="button" onClick={() => setSideDrawerOpen(false)} aria-label="关闭侧边栏"><X size={17} /></button>
+            </header>
+            <nav aria-label="管理入口">
+              <button type="button" className={view === "inbox" ? "is-active" : ""} onClick={() => navigate("inbox")}>
+                <Inbox size={18} />
+                <span><strong>收件箱</strong><small>整理稍后处理的想法</small></span>
+                <em>{dashboard.inboxItems?.length ?? 0}</em>
+              </button>
+              <button type="button" className={view === "settings" ? "is-active" : ""} onClick={() => openSettings("focus")}>
+                <Settings size={18} />
+                <span><strong>设置</strong><small>专注、监督与同步</small></span>
+              </button>
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {globalCaptureOpen && view !== "today" && (
+        <div className="global-capture-bar">
+          <QuickCapture
+            busy={Boolean(busyAction)}
+            run={run}
+            autoFocus
+            onCompleted={() => setGlobalCaptureOpen(false)}
+            onCreateTask={() => {
+              setGlobalCaptureOpen(false);
+              setEditingTaskId(undefined);
+              setCreatingTask(true);
+            }}
+          />
+        </div>
+      )}
 
       {error && <div className="error-banner">{error}</div>}
       {actionNotice && (
@@ -336,31 +446,32 @@ function MainApp() {
       {deviationAlert && (
         <DeviationAlertBanner
           alert={deviationAlert}
-          onReturnToTask={() => { setView("today"); setDeviationAlert(undefined); }}
+          onReturnToTask={() => { navigate("today"); setDeviationAlert(undefined); }}
           onDismiss={() => setDeviationAlert(undefined)}
         />
       )}
 
       <div className="app-content">
-        {view !== "settings" && view !== "execution" && dashboard.companion && (
+        {view !== "settings" && view !== "execution" && view !== "inbox" && dashboard.companion && (
           <CompanionCard
             companion={dashboard.companion}
             compact={view === "today" && dashboard.focusSession.status !== "idle"}
             anchor={companionAnchor}
           />
         )}
-        {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
+        {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onCreateTask={() => { setEditingTaskId(undefined); setCreatingTask(true); }} onOpenInbox={() => navigate("inbox")} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} quickAddRequest={quickAddRequest} />}
+        {view === "inbox" && <InboxView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onClose={() => navigate("today")} onOpenTask={setEditingTaskId} />}
         {view === "execution" && <ExecutionView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} />}
         {view === "goals" && <GoalsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} />}
-        {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => setView("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
-        {view === "settings" && <SettingsView dashboard={dashboard} refresh={refresh} initialGroup={settingsGroup} onBack={() => setView(returnView)} />}
+        {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => navigate("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
+        {view === "settings" && <SettingsView dashboard={dashboard} refresh={refresh} initialGroup={settingsGroup} onBack={() => navigate(returnView)} />}
       </div>
 
       {view !== "settings" && <nav className="app-nav" aria-label="主导航">
-        <button className={view === "today" ? "is-active" : ""} onClick={() => setView("today")}><CalendarCheck size={18} /><span>今天</span></button>
-        <button className={view === "execution" ? "is-active" : ""} onClick={() => setView("execution")}><Columns3 size={18} /><span>执行</span></button>
-        <button className={view === "goals" ? "is-active" : ""} onClick={() => setView("goals")}><Target size={18} /><span>目标</span></button>
-        <button className={view === "records" ? "is-active" : ""} onClick={() => setView("records")}><History size={18} /><span>记录</span></button>
+        <button className={view === "today" || view === "inbox" ? "is-active" : ""} onClick={() => navigate("today")}><CalendarCheck size={18} /><span>今天</span></button>
+        <button className={view === "execution" ? "is-active" : ""} onClick={() => navigate("execution")}><Columns3 size={18} /><span>执行</span></button>
+        <button className={view === "goals" ? "is-active" : ""} onClick={() => navigate("goals")}><Target size={18} /><span>目标</span></button>
+        <button className={view === "records" ? "is-active" : ""} onClick={() => navigate("records")}><History size={18} /><span>记录</span></button>
       </nav>}
 
       {editingTaskId && dashboard.tasks.find((task) => task.id === editingTaskId) && (
@@ -390,6 +501,23 @@ function MainApp() {
               () => openCodexThread(task.codexThreadId!),
               "已返回关联的 Codex 主任务",
             );
+          }}
+        />
+      )}
+      {creatingTask && (
+        <TaskEditor
+          key="new-task"
+          task={emptyTaskDraft()}
+          dashboard={dashboard}
+          creating
+          addToTodayOnCreate
+          onClose={() => setCreatingTask(false)}
+          onSaved={async () => { setCreatingTask(false); await refresh(); setActionNotice({ message: "任务已创建并加入今天" }); }}
+          onDeleted={async () => undefined}
+          onOpenExternal={() => undefined}
+          onOpenCodex={(task) => {
+            if (!task.codexThreadId) return;
+            void run(`open-codex-${task.id}`, () => openCodexThread(task.codexThreadId!), "已返回关联的 Codex 主任务");
           }}
         />
       )}

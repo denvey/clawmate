@@ -239,4 +239,71 @@ final result: passed
 
 The most recent change is the character-centered 260/300px window strategy documented above. Its automated checks pass, but revised visual evidence is not available because browser control disconnected and the native debug build remained blocked in Cargo build-script wait. Packaging must wait for a fresh preview screenshot or restored browser capture.
 
+---
+
+# Task Definition And Codex Planning QA Addendum
+
+## Comparison Target
+
+- Source visual truth: `/var/folders/29/4jf7lv_x6hx7879dy9br3t8w0000gn/T/codex-clipboard-8018fe32-84f3-4ab2-95b4-204c9fa8bc1d.png`
+- Normalized source capture: `design-qa-assets/task-definition-source-normalized.png`
+- Browser-rendered implementation: `design-qa-assets/task-definition-implementation.png`
+- Side-by-side comparison evidence: `design-qa-assets/task-definition-comparison.png`
+- Browser URL: `http://127.0.0.1:1420/`
+
+## Viewport And Normalization
+
+- Source pixels: 1061 × 1521, matching an approximately 530 × 760 CSS viewport at 2× display density.
+- Source normalization: downsampled to 530 × 760 pixels before comparison.
+- Implementation viewport: 530 × 760 CSS px; browser device pixel ratio 2. The Browser screenshot API returned a normalized 530 × 760 image.
+- Comparison canvas: 1140 × 760 pixels, placing the normalized source and implementation in one side-by-side input.
+- State difference is intentional: the source shows the pre-change editor with an expanded Codex section; the implementation introduces the requested execution-definition section and keeps Codex as a collapsible workbench. The comparison therefore judges continuity of hierarchy, tokens, density, and control styling rather than claiming pixel identity for newly added content.
+
+## Primary Interactions Tested
+
+- Opened an existing task and confirmed visible, editable `任务说明` and numbered `验收标准` fields.
+- Triggered `AI 补齐`; the browser preview filled one description and two acceptance criteria, enabling `保存为待执行`.
+- Added a Codex project and confirmed both `去 Codex 规划` and `保存并开始 Codex` became enabled when their prerequisites were satisfied.
+- Cleared the definition and entered Codex planning. The task remained in the `待定义` column and displayed `正在规划`; it did not enter `AI 处理中` or `等待验收`.
+- Confirmed the planning task reused a tracked Codex project and exposed `追加要求`, `中断`, and `查看进度` actions.
+- Browser console warnings/errors checked: none.
+
+## Required Fidelity Surfaces
+
+- Fonts and typography: the existing system font stack, 12–17 px hierarchy, compact captions, and control weights are preserved. New section headings and helper copy match the editor's existing optical weight and line-height.
+- Spacing and layout rhythm: the new definition card uses the same 12 px internal rhythm, existing radius tokens, paired-field alignment, and sticky footer behavior. At the normalized mobile-width viewport, controls remain inside the modal without horizontal overflow.
+- Colors and visual tokens: new controls reuse `--accent`, `--accent-soft`, `--surface`, `--fill`, `--line`, and existing muted text tokens. AI, planning, ready, and execution actions remain semantically distinguishable without introducing a foreign palette.
+- Image quality and asset fidelity: this task editor contains no custom raster artwork. Existing Lucide vector icons remain sharp at the normalized viewport; no source imagery was replaced or approximated.
+- Copy and content: labels distinguish `执行定义`, `Codex 规划`, and true execution. Helper copy explicitly explains that planning binds the current task and that later execution reuses the same main Codex session.
+
+## Comparison History
+
+### Initial finding
+
+- P1: the pre-change editor exposed neither editable task-definition fields nor a way to start a planning-only Codex turn, so users could not complete the `待定义 → 待执行` transition from this screen.
+- P1: the existing controller projected every completed Codex turn into `等待验收`, which would misclassify planning as delivery.
+
+### Fixes applied
+
+- Added an execution-definition card with description, editable acceptance criteria, add/remove controls, and AI completion.
+- Added `保存为待执行`, `去 Codex 规划`, and `保存并开始 Codex` with explicit prerequisite gating.
+- Added planning/execution mode to Codex bindings and runtimes. Planning completion no longer projects delivery terminal state or sends the execution-complete notification.
+- Kept planning activity in the `待定义` column with planning-specific runtime labels; true execution continues to use `AI 处理中` and `等待验收`.
+
+### Post-fix evidence
+
+- The normalized implementation preserves the source editor's visual language while making the new definition step the primary content between scheduling basics and Codex settings.
+- Browser interaction confirmed that incomplete definitions can enter planning, while execution stays disabled until acceptance criteria and a Codex project are present.
+- No actionable P0, P1, or P2 visual or interaction findings remain for this change.
+
+## Findings
+
+- No blocking findings. The added section increases vertical density as required by the new workflow, but remains scrollable, legible, and visually consistent with the source editor.
+
+## Follow-up Polish
+
+- P3: a future iteration could add a compact completion indicator such as `2 条标准已填写` to the collapsed Codex summary, but it is not needed for the current workflow.
+
+final result: passed
+
 final result: blocked

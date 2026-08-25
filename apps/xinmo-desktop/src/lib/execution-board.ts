@@ -39,6 +39,10 @@ export function executionColumnForTask(task: DesktopTask, runtime?: DesktopTaskR
   if (task.status === "completed") return "completed";
 
   if (runtime) {
+    if (runtime.mode === "planning") {
+      if (runtime.state === "waiting_approval" || runtime.state === "waiting_input") return "waiting_user";
+      return "defining";
+    }
     if (runtime.state === "queued" || runtime.state === "running") return "executing";
     if (runtime.state === "waiting_approval" || runtime.state === "waiting_input") return "waiting_user";
     if (runtime.state === "failed") return "changes_requested";
@@ -61,6 +65,18 @@ export function executionColumnForTask(task: DesktopTask, runtime?: DesktopTaskR
 
 export function runtimeLabel(runtime: DesktopTaskRuntime | undefined): string | undefined {
   if (!runtime) return undefined;
+  if (runtime.mode === "planning") {
+    const planningLabels: Record<DesktopTaskRuntime["state"], string> = {
+      queued: "等待规划",
+      running: "正在规划",
+      waiting_approval: "规划等待审批",
+      waiting_input: "规划等待输入",
+      interrupted: "规划已中断",
+      failed: "规划失败",
+      completed: "规划待确认",
+    };
+    return planningLabels[runtime.state];
+  }
   const labels: Record<DesktopTaskRuntime["state"], string> = {
     queued: "等待执行",
     running: "正在执行",

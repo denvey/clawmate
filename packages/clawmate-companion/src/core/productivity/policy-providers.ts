@@ -232,6 +232,8 @@ function mergeTasksUsingLinks(local: Task[], remote: Task[], links: TaskLink[]):
 }
 
 function taskMatchesQuery(task: Task, query: TaskQuery): boolean {
+  const lifecycleStages = query.lifecycleStages ?? ["task"];
+  if (!lifecycleStages.includes(task.lifecycleStage ?? "task")) return false;
   if (query.statuses?.length && !query.statuses.includes(task.status)) return false;
   if (query.objectiveId && task.objectiveId !== query.objectiveId) return false;
   if (query.keyResultId && task.keyResultId !== query.keyResultId) return false;

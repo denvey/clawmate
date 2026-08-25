@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
 import type { FocusSessionState } from "../types";
-import { appendPetDialogMessage, bottomAnchoredWindowY, clampPetScale, CompanionPet, companionActionDurationMs, companionAnimation, directInteractionActionForCharacter, dragAnimationForHorizontalDelta, dragAnimationForWindowMove, dragMoveEventBelongsToGesture, idleActionForSequence, idleGestureDelayMs, idleGestureForSequence, notificationActionForAnimation, notificationActionForMessage, PET_DIALOG_MESSAGE_ENTER_DURATION_MS, PET_DIALOG_MESSAGE_EXIT_DURATION_MS, PetWindow, petDialogReservedSpace, petFigureStageHeight, petHitTestPollDelay, petWindowPointIsInteractive, petWindowSizeForMode, pomodoroCompletionCue, rewardActionForSequence, rightAnchoredWindowX, singleInteractionActionForCharacter, type PetDialogMessage } from "./PetWindow";
+import { appendPetDialogMessage, bottomAnchoredWindowY, clampPetScale, CompanionPet, companionActionDurationMs, companionAnimation, directInteractionActionForCharacter, dragAnimationForHorizontalDelta, dragAnimationForWindowMove, dragMoveEventBelongsToGesture, idleActionForSequence, idleGestureDelayMs, idleGestureForSequence, notificationActionForAnimation, notificationActionForMessage, PET_DIALOG_MESSAGE_ENTER_DURATION_MS, PET_DIALOG_MESSAGE_EXIT_DURATION_MS, PetWindow, petDialogReservedSpace, petDragGestureMoved, petDragTargetIsAllowed, petFigureStageHeight, petHitTestPollDelay, petWindowPointIsInteractive, petWindowSizeForMode, pomodoroCompletionCue, rewardActionForSequence, rightAnchoredWindowX, singleInteractionActionForCharacter, type PetDialogMessage } from "./PetWindow";
 import { H3_PET_LIFE_ACTIONS } from "./PetLifeActions";
 import { H3_PET_REWARD_ACTIONS } from "./PetRewardActions";
 import { H3_PET_VIDEO_ACTIONS, PET_VIDEO_ACTION_NAMES, PET_VIDEO_ACTIONS } from "./PetVideoActions";
@@ -895,9 +895,31 @@ describe("CompanionPet", () => {
     expect(dragMoveEventBelongsToGesture(false, 1_250, 1_251)).toBe(false);
   });
 
+  it("suppresses a click only after the pointer or window actually moved", () => {
+    expect(petDragGestureMoved({ x: 100, y: 100 }, { x: 102, y: 102 })).toBe(false);
+    expect(petDragGestureMoved({ x: 100, y: 100 }, { x: 104, y: 100 })).toBe(true);
+    expect(petDragGestureMoved(undefined, undefined, true)).toBe(true);
+  });
+
+  it("allows dragging from the character and dialog body without stealing control clicks", () => {
+    const figure = document.createElement("div");
+    figure.className = "pet-figure";
+    const bubbleStack = document.createElement("div");
+    bubbleStack.className = "pet-bubble-stack";
+    const bubbleBody = document.createElement("span");
+    const closeButton = document.createElement("button");
+    closeButton.dataset.petInteractive = "true";
+    bubbleStack.append(bubbleBody, closeButton);
+
+    expect(petDragTargetIsAllowed(figure)).toBe(true);
+    expect(petDragTargetIsAllowed(bubbleBody)).toBe(true);
+    expect(petDragTargetIsAllowed(closeButton)).toBe(false);
+    expect(petDragTargetIsAllowed(document.createElement("div"))).toBe(false);
+  });
+
   it("polls quickly only while the cursor is near the ignored pet window", () => {
-    expect(petHitTestPollDelay(false)).toBe(80);
-    expect(petHitTestPollDelay(true)).toBe(16);
+    expect(petHitTestPollDelay(false)).toBe(40);
+    expect(petHitTestPollDelay(true)).toBe(8);
   });
 
   it("keeps the pet bottom edge fixed when the conversation changes window height", () => {
@@ -933,7 +955,45 @@ describe("CompanionPet", () => {
     try {
       expect(petWindowPointIsInteractive(20, 20)).toBe(false);
       expect(petWindowPointIsInteractive(100, 180)).toBe(true);
+      expect(petWindowPointIsInteractive(52, 180)).toBe(true);
+      expect(petWindowPointIsInteractive(43, 180, true)).toBe(false);
+      expect(petWindowPointIsInteractive(44, 180, true)).toBe(true);
     } finally {
+      if (elementsFromPointDescriptor) {
+        Object.defineProperty(document, "elementsFromPoint", elementsFromPointDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "elementsFromPoint");
+      }
+    }
+  });
+
+  it("adds forgiving enter and retain margins around dialog hit targets", () => {
+    const bubble = document.createElement("div");
+    bubble.className = "pet-bubble-stack";
+    document.body.append(bubble);
+    vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue({
+      left: 60,
+      right: 180,
+      top: 40,
+      bottom: 100,
+      width: 120,
+      height: 60,
+      x: 60,
+      y: 40,
+      toJSON: () => ({}),
+    });
+    const elementsFromPointDescriptor = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: vi.fn(() => []),
+    });
+
+    try {
+      expect(petWindowPointIsInteractive(52, 70)).toBe(true);
+      expect(petWindowPointIsInteractive(44, 70)).toBe(false);
+      expect(petWindowPointIsInteractive(44, 70, true)).toBe(true);
+    } finally {
+      bubble.remove();
       if (elementsFromPointDescriptor) {
         Object.defineProperty(document, "elementsFromPoint", elementsFromPointDescriptor);
       } else {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardDropDecision, executionColumnForTask, filterExecutionTasks, groupExecutionTasks } from "./execution-board";
+import { boardDropDecision, executionColumnForTask, filterExecutionTasks, groupExecutionTasks, runtimeLabel } from "./execution-board";
 import type { DesktopTask, DesktopTaskRuntime } from "../types";
 
 function task(overrides: Partial<DesktopTask> = {}): DesktopTask {
@@ -43,6 +43,11 @@ describe("execution board projection", () => {
     expect(executionColumnForTask(task(), { ...running, state: "waiting_input" })).toBe("waiting_user");
     expect(executionColumnForTask(task(), { ...running, state: "failed" })).toBe("changes_requested");
     expect(executionColumnForTask(task(), { ...running, state: "completed" })).toBe("waiting_user");
+    const planning = { ...running, mode: "planning" as const };
+    expect(executionColumnForTask(task({ workflowState: "defining" }), planning)).toBe("defining");
+    expect(executionColumnForTask(task({ workflowState: "defining" }), { ...planning, state: "completed" })).toBe("defining");
+    expect(runtimeLabel(planning)).toBe("正在规划");
+    expect(runtimeLabel({ ...planning, state: "completed" })).toBe("规划待确认");
   });
 
   it("filters by Codex project, shared project/KR metadata and sorts each column by priority", () => {

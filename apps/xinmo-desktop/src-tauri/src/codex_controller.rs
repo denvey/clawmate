@@ -24,6 +24,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 struct TaskBinding {
     task_id: String,
     title: String,
+    mode: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -31,6 +32,8 @@ struct TaskBinding {
 pub(crate) struct CodexTaskRuntime {
     pub(crate) task_id: String,
     pub(crate) state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<String>,
     pub(crate) updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) detail: Option<String>,
@@ -134,13 +137,20 @@ impl CodexController {
         snapshot_from_parts(&self.status, &self.runtimes, &self.pending_requests)
     }
 
-    pub(crate) fn register_binding(&self, task_id: &str, title: &str, thread_id: &str) {
+    pub(crate) fn register_binding_with_mode(
+        &self,
+        task_id: &str,
+        title: &str,
+        thread_id: &str,
+        mode: &str,
+    ) {
         if let Ok(mut bindings) = self.bindings.lock() {
             bindings.insert(
                 thread_id.to_string(),
                 TaskBinding {
                     task_id: task_id.to_string(),
                     title: title.to_string(),
+                    mode: mode.to_string(),
                 },
             );
         }
@@ -148,12 +158,19 @@ impl CodexController {
 
     pub(crate) fn register_bindings<I>(&self, values: I)
     where
-        I: IntoIterator<Item = (String, String, String)>,
+        I: IntoIterator<Item = (String, String, String, String)>,
     {
         if let Ok(mut bindings) = self.bindings.lock() {
             bindings.clear();
-            for (task_id, title, thread_id) in values {
-                bindings.insert(thread_id, TaskBinding { task_id, title });
+            for (task_id, title, thread_id, mode) in values {
+                bindings.insert(
+                    thread_id,
+                    TaskBinding {
+                        task_id,
+                        title,
+                        mode,
+                    },
+                );
             }
         }
     }
@@ -191,6 +208,30 @@ impl CodexController {
             turn_id,
             state,
             detail,
+            None,
+        );
+    }
+
+    pub(crate) fn set_runtime_mode(
+        &self,
+        task_id: &str,
+        thread_id: Option<&str>,
+        turn_id: Option<&str>,
+        state: &str,
+        detail: Option<String>,
+        mode: &str,
+    ) {
+        set_runtime_and_emit(
+            &self.app,
+            &self.status,
+            &self.runtimes,
+            &self.pending_requests,
+            task_id,
+            thread_id,
+            turn_id,
+            state,
+            detail,
+            Some(mode),
         );
     }
 
@@ -839,6 +880,7 @@ fn handle_server_request(
         } else {
             "Codex 等待你的审批".into()
         }),
+        Some(&binding.mode),
     );
 }
 
@@ -875,7 +917,12 @@ fn handle_notification(
             Some(thread_id),
             turn_id,
             "running",
-            Some("Codex 正在执行".into()),
+            Some(if binding.mode == "planning" {
+                "Codex 正在规划任务".into()
+            } else {
+                "Codex 正在执行".into()
+            }),
+            Some(&binding.mode),
         ),
         "turn/completed" => {
             let turn_status = params
@@ -886,6 +933,16 @@ fn handle_notification(
                 return;
             };
             clear_pending_for_thread(pending_requests, thread_id, turn_id);
+            let detail = if binding.mode == "planning" {
+                match state {
+                    "completed" => "Codex 规划已结束，请确认任务说明与验收标准",
+                    "interrupted" => "Codex 规划已中断",
+                    "failed" => "Codex 规划失败",
+                    _ => detail,
+                }
+            } else {
+                detail
+            };
             set_runtime_and_emit(
                 app,
                 status,
@@ -896,14 +953,21 @@ fn handle_notification(
                 turn_id,
                 state,
                 Some(detail.into()),
+                Some(&binding.mode),
             );
-            crate::project_codex_terminal_state(app, &binding.task_id, state);
+            if binding.mode != "planning" {
+                crate::project_codex_terminal_state(app, &binding.task_id, state);
+            }
             emit_snapshot(app, status, runtimes, pending_requests);
             if state == "completed" {
                 let _ = app
                     .notification()
                     .builder()
-                    .title("Codex 已完成，等待验收")
+                    .title(if binding.mode == "planning" {
+                        "Codex 规划已完成，待你确认"
+                    } else {
+                        "Codex 已完成，等待验收"
+                    })
                     .body(&binding.title)
                     .show();
             }
@@ -922,6 +986,7 @@ fn handle_notification(
                     turn_id,
                     state,
                     Some(detail.into()),
+                    Some(&binding.mode),
                 );
             }
         }
@@ -941,6 +1006,7 @@ fn handle_notification(
                     turn_id,
                     "running",
                     Some("Codex 暂时出错，正在重试".into()),
+                    Some(&binding.mode),
                 );
                 return;
             }
@@ -953,9 +1019,16 @@ fn handle_notification(
                 Some(thread_id),
                 turn_id,
                 "failed",
-                Some("Codex 执行失败".into()),
+                Some(if binding.mode == "planning" {
+                    "Codex 规划失败".into()
+                } else {
+                    "Codex 执行失败".into()
+                }),
+                Some(&binding.mode),
             );
-            crate::project_codex_terminal_state(app, &binding.task_id, "failed");
+            if binding.mode != "planning" {
+                crate::project_codex_terminal_state(app, &binding.task_id, "failed");
+            }
             emit_snapshot(app, status, runtimes, pending_requests);
         }
         _ => {}
@@ -1076,6 +1149,7 @@ fn set_runtime_and_emit(
     turn_id: Option<&str>,
     state: &str,
     detail: Option<String>,
+    mode: Option<&str>,
 ) {
     if let Ok(mut values) = runtimes.lock() {
         let previous = values.get(task_id).cloned();
@@ -1084,6 +1158,9 @@ fn set_runtime_and_emit(
             CodexTaskRuntime {
                 task_id: task_id.to_string(),
                 state: state.into(),
+                mode: mode
+                    .map(str::to_string)
+                    .or_else(|| previous.as_ref().and_then(|item| item.mode.clone())),
                 updated_at: Utc::now().to_rfc3339(),
                 detail,
                 thread_id: thread_id

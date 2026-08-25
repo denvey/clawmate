@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
 import { DailyPlanEditor, TaskEditor } from "./components/TaskEditor";
 import { ConfirmationContext } from "./components/Confirmation";
+import { InboxView } from "./components/InboxDrawer";
 import type { ConfirmationOptions } from "./components/Confirmation";
 import * as backend from "./lib/backend";
 import { endFocusSession, getDashboardState, toggleTask } from "./lib/backend";
@@ -485,6 +486,213 @@ describe("desktop interaction model", () => {
     })));
   });
 
+  it("creates a direct task only after the new-task editor is saved", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const draft = { ...task, id: "new-task-draft", title: "", revision: 0 };
+    const created = { ...task, id: "direct-task", title: "直接创建的任务", revision: 1 };
+    const create = vi.spyOn(backend, "createTask").mockResolvedValue(created);
+    const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => {
+      const { expectedRevision: _expectedRevision, codexProjectId, ...fields } = input;
+      return {
+        ...created,
+        ...fields,
+        codexProjectId: codexProjectId ?? undefined,
+        revision: 2,
+      };
+    });
+    const onSaved = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <TaskEditor
+        task={draft}
+        dashboard={dashboard}
+        creating
+        addToTodayOnCreate
+        onClose={vi.fn()}
+        onSaved={onSaved}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "新建任务" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "删除任务" })).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("textbox", { name: "标题" }), "直接创建的任务");
+    await user.click(screen.getByRole("button", { name: "创建任务" }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith("直接创建的任务", {
+      projectId: undefined,
+      keyResultId: undefined,
+      addToToday: true,
+    }));
+    expect(update).toHaveBeenCalledWith("direct-task", expect.objectContaining({
+      expectedRevision: 1,
+      title: "直接创建的任务",
+    }));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: "direct-task" }));
+  });
+
+  it("uses AI to fill the execution definition and saves it as ready", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+    const definingTask: DesktopTask = {
+      ...task,
+      workflowState: "defining",
+      codexProjectId: project!.id,
+    };
+    const improve = vi.spyOn(backend, "improveTaskDraft").mockResolvedValue({
+      title: "完成可跟踪的 Codex 任务规划",
+      description: "在心魔中补齐任务定义，并复用同一条 Codex 主会话。",
+      acceptanceCriteria: ["规划完成后仍停留在待定义", "确认后可保存为待执行"],
+      suggestedSteps: [],
+      analyzedBy: "openclaw",
+    });
+    vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({
+      ...definingTask,
+      title: input.title,
+      description: input.description,
+      revision: 2,
+    }));
+    const saveDefinition = vi.spyOn(backend, "saveCodexTaskDefinition").mockImplementation(async (_id, _revision, criteria) => ({
+      ...definingTask,
+      title: "完成可跟踪的 Codex 任务规划",
+      description: "在心魔中补齐任务定义，并复用同一条 Codex 主会话。",
+      acceptanceCriteria: criteria,
+      workflowState: "ready",
+      revision: 3,
+    }));
+
+    render(
+      <TaskEditor
+        task={definingTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "AI 补齐" }));
+    expect(improve).toHaveBeenCalledWith({
+      title: definingTask.title,
+      description: undefined,
+      acceptanceCriteria: [],
+    });
+    expect((screen.getByLabelText("任务说明") as HTMLTextAreaElement).value).toBe("在心魔中补齐任务定义，并复用同一条 Codex 主会话。");
+    expect((screen.getByLabelText("验收标准 1") as HTMLInputElement).value).toBe("规划完成后仍停留在待定义");
+    expect((screen.getByLabelText("验收标准 2") as HTMLInputElement).value).toBe("确认后可保存为待执行");
+    await user.click(screen.getByRole("button", { name: "保存为待执行" }));
+
+    await waitFor(() => expect(saveDefinition).toHaveBeenCalledWith(
+      definingTask.id,
+      2,
+      ["规划完成后仍停留在待定义", "确认后可保存为待执行"],
+      true,
+    ));
+  });
+
+  it("re-optimizes the edited definition through a preview before replacing it", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const definingTask: DesktopTask = {
+      ...task,
+      workflowState: "defining",
+      description: "保留现有范围，只优化表达。",
+      acceptanceCriteria: ["当前结果可以人工核对"],
+    };
+    const improve = vi.spyOn(backend, "improveTaskDraft").mockResolvedValue({
+      title: "完成任务定义优化并确认可执行",
+      description: "保留现有范围，并明确最终可交付结果。",
+      acceptanceCriteria: ["任务范围与原意一致", "每条结果均可人工核对"],
+      suggestedSteps: [],
+      reason: "已基于当前说明和验收标准收敛表达。",
+      analyzedBy: "openclaw",
+    });
+
+    render(
+      <TaskEditor
+        task={definingTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    const description = screen.getByLabelText("任务说明") as HTMLTextAreaElement;
+    const criterion = screen.getByLabelText("验收标准 1") as HTMLInputElement;
+    await user.clear(description);
+    await user.type(description, "保留手工修改后的范围和约束。");
+    await user.clear(criterion);
+    await user.type(criterion, "手工修改后的结果可以核对");
+    await user.click(screen.getByRole("button", { name: "AI 再优化" }));
+
+    expect(improve).toHaveBeenCalledWith({
+      title: definingTask.title,
+      description: "保留手工修改后的范围和约束。",
+      acceptanceCriteria: ["手工修改后的结果可以核对"],
+    });
+    expect(description.value).toBe("保留手工修改后的范围和约束。");
+    expect(criterion.value).toBe("手工修改后的结果可以核对");
+    expect(screen.getByRole("region", { name: "AI 优化预览" })).toBeTruthy();
+    expect(screen.getByText("保留现有范围，并明确最终可交付结果。")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "暂不采用" }));
+    expect(description.value).toBe("保留手工修改后的范围和约束。");
+    expect(screen.queryByRole("region", { name: "AI 优化预览" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "AI 再优化" }));
+    await user.click(await screen.findByRole("button", { name: "应用优化" }));
+    expect((screen.getByLabelText("任务说明") as HTMLTextAreaElement).value).toBe("保留现有范围，并明确最终可交付结果。");
+    expect((screen.getByLabelText("验收标准 1") as HTMLInputElement).value).toBe("任务范围与原意一致");
+    expect((screen.getByLabelText("验收标准 2") as HTMLInputElement).value).toBe("每条结果均可人工核对");
+  });
+
+  it("opens Codex planning without requiring a completed definition", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+    const roughTask: DesktopTask = {
+      ...task,
+      workflowState: "defining",
+      codexProjectId: project!.id,
+    };
+    vi.spyOn(backend, "updateTask").mockResolvedValue({ ...roughTask, revision: 2 });
+    const plannedTask: DesktopTask = {
+      ...roughTask,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      revision: 3,
+    };
+    const startPlanning = vi.spyOn(backend, "startCodexPlanning").mockResolvedValue(plannedTask);
+    const onOpenCodex = vi.fn();
+
+    render(
+      <TaskEditor
+        task={roughTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={onOpenCodex}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "去 Codex 规划" }));
+    await waitFor(() => expect(startPlanning).toHaveBeenCalledWith(roughTask.id, 2));
+    expect(onOpenCodex).toHaveBeenCalledWith(plannedTask);
+  });
+
   it("locks the Codex project after a session is bound but lets legacy sessions choose once", async () => {
     const dashboard = await getDashboardState();
     const project = dashboard.codexProjects?.[0];
@@ -895,7 +1103,8 @@ describe("desktop interaction model", () => {
   it("keeps advanced connection fields behind the settings accordion", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(await screen.findByRole("button", { name: "打开侧边栏" }));
+    await user.click(screen.getByRole("button", { name: /^设置/ }));
 
     const focusGroup = await screen.findByRole("button", { name: /专注与监督/ });
     expect(focusGroup.getAttribute("aria-expanded")).toBe("true");
@@ -961,7 +1170,8 @@ describe("desktop interaction model", () => {
       .mockRejectedValue(new Error("pet window event unavailable"));
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(await screen.findByRole("button", { name: "打开侧边栏" }));
+    await user.click(screen.getByRole("button", { name: /^设置/ }));
     await user.click(screen.getByRole("button", { name: /每日联系/ }));
     const testButton = await screen.findByRole("button", { name: "测试随机问候人物效果" });
     expect(testButton.closest(".schedule-slot")?.textContent).toContain("陪伴问候");
@@ -979,7 +1189,8 @@ describe("desktop interaction model", () => {
     const user = userEvent.setup();
     const save = vi.spyOn(backend, "saveDataSources");
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(await screen.findByRole("button", { name: "打开侧边栏" }));
+    await user.click(screen.getByRole("button", { name: /^设置/ }));
     expect(screen.getByText("本地控制 · 版本 0.1.30")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
 
@@ -995,7 +1206,8 @@ describe("desktop interaction model", () => {
     vi.spyOn(backend, "getScreenCapturePermission").mockResolvedValue(false);
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "打开设置" }));
+    await user.click(await screen.findByRole("button", { name: "打开侧边栏" }));
+    await user.click(screen.getByRole("button", { name: /^设置/ }));
     const permissionRow = (await screen.findByText("权限尚未生效；点击测试会重新检查")).closest<HTMLElement>(".setting-row");
     expect(permissionRow).toBeTruthy();
     expect(within(permissionRow!).getByRole("button", { name: "权限设置" })).toBeTruthy();
@@ -1171,7 +1383,8 @@ describe("desktop interaction model", () => {
       expect(screen.queryByText("建议下一步")).toBeNull();
 
       await user.click(screen.getByRole("button", { name: "添加任务" }));
-      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "任务标题" }));
+      const input = await screen.findByRole("textbox", { name: "任务标题" });
+      expect(document.activeElement).toBe(input);
     } finally {
       const current = await getDashboardState();
       await Promise.all(activeTasks.map((task) => {
@@ -1181,10 +1394,11 @@ describe("desktop interaction model", () => {
     }
   });
 
-  it("adds Today quick captures to the plan while classification runs in the background", async () => {
+  it("creates a formal task from the quick input and adds it to today", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
-    const create = vi.spyOn(backend, "createTask").mockResolvedValue(task);
+    const create = vi.spyOn(backend, "createTask").mockResolvedValue({ ...task, id: "quick-task", title: "整理发布说明" });
+    const capture = vi.spyOn(backend, "captureInboxItem");
     const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
       await action();
       return true;
@@ -1196,14 +1410,216 @@ describe("desktop interaction model", () => {
     );
 
     await user.type(screen.getByRole("textbox", { name: "任务标题" }), "整理发布说明");
-    await user.click(screen.getByRole("button", { name: "添加" }));
+    await user.click(screen.getByRole("button", { name: "添加今日任务" }));
 
     expect(run).toHaveBeenCalledWith(
       "create-task",
       expect.any(Function),
-      "任务已加入今日，目标路径将在后台归类",
+      "任务已加入今天，目标路径将在后台归类",
     );
     expect(create).toHaveBeenCalledWith("整理发布说明", { addToToday: true });
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("keeps detailed task creation in the quick input's secondary actions", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const onCreateTask = vi.fn();
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={async () => true}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onCreateTask={onCreateTask} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const detailAction = screen.getByRole("button", { name: "填写完整任务" });
+    expect(detailAction.closest(".quick-add__hover-actions")).toBeTruthy();
+    await user.click(detailAction);
+    expect(onCreateTask).toHaveBeenCalledOnce();
+  });
+
+  it("reveals AI improvement only after the quick input has content", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={async () => true}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    expect(screen.queryByRole("button", { name: "AI 完善任务" })).toBeNull();
+    await user.type(input, "整理任务定义");
+    expect(screen.getByRole("button", { name: "AI 完善任务" })).toBeTruthy();
+    await user.clear(input);
+    expect(screen.queryByRole("button", { name: "AI 完善任务" })).toBeNull();
+  });
+
+  it("creates a formal task immediately when Enter is pressed", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const create = vi.spyOn(backend, "createTask").mockResolvedValue({ ...task, id: "created-by-enter", title: "回车快速添加" });
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    await user.type(input, "回车快速添加");
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith("回车快速添加", { addToToday: true }));
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps the Today header plus as a one-click focus shortcut", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const input = await screen.findByRole("textbox", { name: "任务标题" });
+    input.blur();
+    await user.click(screen.getByRole("button", { name: "快速添加" }));
+
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it("expands the same quick capture on non-Today views", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "执行" }));
+    expect(screen.queryByRole("textbox", { name: "任务标题" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "快速添加" }));
+
+    expect(await screen.findByRole("textbox", { name: "任务标题" })).toBeTruthy();
+  });
+
+  it("keeps inbox and settings in the left drawer", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "打开侧边栏" }));
+    const drawer = screen.getByRole("complementary", { name: "侧边栏" });
+    await user.click(within(drawer).getByRole("button", { name: /^收件箱/ }));
+    expect(await screen.findByRole("region", { name: "收件箱" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "打开侧边栏" }));
+    await user.click(within(screen.getByRole("complementary", { name: "侧边栏" })).getByRole("button", { name: /^设置/ }));
+    expect(await screen.findByRole("button", { name: /专注与监督/ })).toBeTruthy();
+  });
+
+  it("captures the current draft into the inbox with Option plus Enter", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const captured = { ...task, id: "captured-by-option-enter", lifecycleStage: "inbox" as const, capturedText: "以后再研究快捷操作" };
+    const capture = vi.spyOn(backend, "captureInboxItem").mockResolvedValue(captured);
+    const create = vi.spyOn(backend, "createTask");
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    await user.type(input, "以后再研究快捷操作");
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", altKey: true });
+
+    await waitFor(() => expect(capture).toHaveBeenCalledWith("以后再研究快捷操作"));
+    expect(create).not.toHaveBeenCalled();
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+
+  it("captures the current draft from the visible inbox action", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const captured = { ...task, id: "captured-by-button", lifecycleStage: "inbox" as const, capturedText: "先记录桌面端灵感" };
+    const capture = vi.spyOn(backend, "captureInboxItem").mockResolvedValue(captured);
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    await user.type(input, "先记录桌面端灵感");
+    await user.click(screen.getByRole("button", { name: "存入收件箱" }));
+
+    await waitFor(() => expect(capture).toHaveBeenCalledWith("先记录桌面端灵感"));
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+
+  it("uses AI to improve the quick task draft before creation", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const improve = vi.spyOn(backend, "improveTaskDraft").mockResolvedValue({
+      title: "完成收件箱入口语义调整并通过测试",
+      description: "恢复今天页的正式任务快速添加入口。",
+      acceptanceCriteria: ["回车创建任务并加入今天"],
+      suggestedSteps: ["恢复任务快速输入", "保留独立收件箱入口"],
+      reason: "原描述包含两个可独立验证的动作。",
+      analyzedBy: "openclaw",
+    });
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    await user.type(input, "改一下入口");
+    await user.click(screen.getByRole("button", { name: "AI 完善任务" }));
+
+    await waitFor(() => expect(improve).toHaveBeenCalledWith({ title: "改一下入口" }));
+    expect((input as HTMLInputElement).value).toBe("完成收件箱入口语义调整并通过测试");
+    expect(screen.getByText("这项任务值得拆开")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "拆成 2 项" })).toBeTruthy();
+  });
+
+  it("captures a separate inbox idea from inside the inbox", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const captured = { ...task, id: "captured-in-inbox", lifecycleStage: "inbox" as const, capturedText: "稍后研究新的交互方案" };
+    const capture = vi.spyOn(backend, "captureInboxItem").mockResolvedValue(captured);
+    const create = vi.spyOn(backend, "createTask");
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    const onClose = vi.fn();
+    render(<InboxView dashboard={dashboard} busy={false} run={run} onClose={onClose} onOpenTask={vi.fn()} />);
+
+    expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull();
+    expect(screen.getByRole("region", { name: "收件箱" })).toBeTruthy();
+    const input = screen.getByRole("textbox", { name: "记录收件箱想法" });
+    await user.type(input, "稍后研究新的交互方案{enter}");
+
+    await waitFor(() => expect(capture).toHaveBeenCalledWith("稍后研究新的交互方案"));
+    expect(run).toHaveBeenCalledWith(
+      "capture-inbox-item",
+      expect.any(Function),
+      "已记入收件箱，不会计入待办和逾期",
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect((input as HTMLInputElement).value).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "返回今天" }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("makes unplanned work directly actionable from the empty state", async () => {
@@ -1313,44 +1729,53 @@ describe("desktop interaction model", () => {
     expect(save).toHaveBeenCalledWith(expectedTaskIds, dashboard.dailyPlan.note);
   });
 
-  it("uses AI to polish the draft and waits for confirmation before creating a breakdown", async () => {
+  it("uses AI to organize an inbox idea and waits for confirmation before promoting it", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
     const improve = vi.spyOn(backend, "improveTaskDraft").mockResolvedValue({
       title: "完成桌面端 AI 任务优化并通过验证",
-      suggestedSteps: [
-        "定义任务优化 Gateway 协议",
-        "接入快速录入 AI 按钮",
-        "补齐任务优化自动化测试",
-      ],
+      description: "补齐桌面端任务定义并接通 OpenClaw。",
+      acceptanceCriteria: ["可以确认优化后的任务定义"],
+      suggestedSteps: [],
       reason: "原任务包含多个可独立验收的交付物。",
       analyzedBy: "openclaw",
     });
-    const create = vi.spyOn(backend, "createTask").mockResolvedValue(task);
+    const inboxItem = {
+      ...task,
+      id: "inbox-ai-test",
+      title: "做一下 AI 功能",
+      lifecycleStage: "inbox" as const,
+      capturedText: "做一下 AI 功能",
+      capturedAt: new Date().toISOString(),
+    };
+    dashboard.inboxItems = [inboxItem];
+    const promote = vi.spyOn(backend, "promoteInboxItem").mockResolvedValue({ ...task, id: inboxItem.id });
     const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
       await action();
       return true;
     });
-    render(
-      <TodayView dashboard={dashboard} busy={false} run={run}
-        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
-        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
-    );
+    render(<InboxView dashboard={dashboard} busy={false} run={run} onClose={vi.fn()} onOpenTask={vi.fn()} />);
 
-    const input = screen.getByRole("textbox", { name: "任务标题" }) as HTMLInputElement;
-    await user.type(input, "做一下 AI 功能");
-    await user.click(screen.getByRole("button", { name: "AI 完善任务" }));
+    const original = screen.getByText("做一下 AI 功能");
+    const row = original.closest("article");
+    expect(row).toBeTruthy();
+    expect(within(row!).queryByRole("button", { name: "AI 整理" })).toBeNull();
+    await user.click(within(row!).getByRole("button", { name: /做一下 AI 功能/ }));
+    await user.click(within(row!).getByRole("button", { name: "AI 整理" }));
 
-    await waitFor(() => expect(input.value).toBe("完成桌面端 AI 任务优化并通过验证"));
-    expect(improve).toHaveBeenCalledWith("做一下 AI 功能");
-    expect(create).not.toHaveBeenCalled();
-    expect(screen.getByText("这项任务值得拆开")).toBeTruthy();
-    expect(screen.getByText("定义任务优化 Gateway 协议")).toBeTruthy();
+    await screen.findByText("完成桌面端 AI 任务优化并通过验证");
+    expect(improve).toHaveBeenCalledWith({ title: "做一下 AI 功能" });
+    expect(promote).not.toHaveBeenCalled();
+    expect(screen.getByText("原始想法会保留，确认后只改变任务展示内容。")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "拆成 3 项" }));
-    expect(create).toHaveBeenCalledTimes(3);
-    expect(create).toHaveBeenNthCalledWith(1, "定义任务优化 Gateway 协议", { addToToday: true });
-    expect(create).toHaveBeenNthCalledWith(3, "补齐任务优化自动化测试", { addToToday: true });
+    await user.click(within(row!).getByRole("button", { name: "加入今天" }));
+    expect(promote).toHaveBeenCalledWith(inboxItem.id, expect.objectContaining({
+      expectedRevision: inboxItem.revision,
+      title: "完成桌面端 AI 任务优化并通过验证",
+      description: "补齐桌面端任务定义并接通 OpenClaw。",
+      acceptanceCriteria: ["可以确认优化后的任务定义"],
+      addToToday: true,
+    }));
   });
 
   it("preselects a single AI candidate before adding it to today", async () => {
@@ -1364,7 +1789,9 @@ describe("desktop interaction model", () => {
     const row = candidate.closest("label");
     expect(row).toBeTruthy();
     expect((within(row!).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
-    await user.click(screen.getByRole("button", { name: "加入今日" }));
+    expect(within(row!).getByText("已在今日")).toBeTruthy();
+    expect(screen.getByText("已选 1 项")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "确认建议" }));
     expect(accept).toHaveBeenCalledWith(["candidate-provider"]);
   });
 

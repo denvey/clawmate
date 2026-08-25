@@ -87,13 +87,16 @@ export const PET_SCALE_MIN = 0.75;
 export const PET_SCALE_MAX = 1.6;
 export const PET_SCALE_STEP = 0.05;
 export const DEFAULT_PET_SCALE = 1;
-const PET_HIT_TEST_POLL_MS = 80;
-const PET_HIT_TEST_ACTIVE_POLL_MS = 16;
-const PET_HIT_TEST_ACTIVE_MARGIN_PX = 120;
-const PET_NATIVE_ALPHA_HIT_RADIUS = 1;
+const PET_HIT_TEST_POLL_MS = 40;
+const PET_HIT_TEST_ACTIVE_POLL_MS = 8;
+const PET_HIT_TEST_ACTIVE_MARGIN_PX = 180;
+const PET_HIT_TEST_ENTER_SLOP_PX = 8;
+const PET_HIT_TEST_RETAIN_SLOP_PX = 16;
+const PET_NATIVE_ALPHA_HIT_SLOP_PX = 10;
 const PET_NATIVE_ALPHA_MASK_HEADER_BYTES = 20;
 const PET_NATIVE_ALPHA_MASK_MAGIC = "H3MASK1";
 const PET_NATIVE_ALPHA_MASK_RETRY_MS = 5_000;
+const PET_DRAG_CLICK_TOLERANCE_PX = 4;
 const PET_NATIVE_ALPHA_FALLBACK_BOUNDS = {
   left: 17 / 48,
   right: 33 / 48,
@@ -323,6 +326,26 @@ export function dragMoveEventBelongsToGesture(
   return dragging || now <= graceUntil;
 }
 
+interface PetPointerPoint {
+  x: number;
+  y: number;
+}
+
+export function petDragGestureMoved(
+  start?: PetPointerPoint,
+  end?: PetPointerPoint,
+  windowMoved = false,
+): boolean {
+  if (windowMoved) return true;
+  if (!start || !end) return false;
+  return Math.hypot(end.x - start.x, end.y - start.y) >= PET_DRAG_CLICK_TOLERANCE_PX;
+}
+
+export function petDragTargetIsAllowed(target: HTMLElement): boolean {
+  return !target.closest("[data-pet-interactive='true']")
+    && Boolean(target.closest(".pet-figure, .pet-bubble-stack"));
+}
+
 export function bottomAnchoredWindowY(
   currentY: number,
   currentHeight: number,
@@ -363,7 +386,12 @@ export function petFigureStageHeight(scale = DEFAULT_PET_SCALE): number {
   );
 }
 
-function pointIsInsideElement(element: Element, localX: number, localY: number): boolean {
+function pointIsInsideElement(
+  element: Element,
+  localX: number,
+  localY: number,
+  hitSlop = 0,
+): boolean {
   const rect = element.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
   const style = window.getComputedStyle(element);
@@ -372,22 +400,26 @@ function pointIsInsideElement(element: Element, localX: number, localY: number):
     || style.visibility === "hidden"
     || (style.opacity !== "" && Number(style.opacity) <= 0)
   ) return false;
-  return localX >= rect.left && localX <= rect.right && localY >= rect.top && localY <= rect.bottom;
+  return localX >= rect.left - hitSlop
+    && localX <= rect.right + hitSlop
+    && localY >= rect.top - hitSlop
+    && localY <= rect.bottom + hitSlop;
 }
 
 function nativeAlphaVideoPointIsInteractive(
   video: HTMLVideoElement,
   localX: number,
   localY: number,
+  hitSlop: number,
 ): boolean {
   const rect = video.getBoundingClientRect();
   if (
     rect.width <= 0
     || rect.height <= 0
-    || localX < rect.left
-    || localX > rect.right
-    || localY < rect.top
-    || localY > rect.bottom
+    || localX < rect.left - hitSlop
+    || localX > rect.right + hitSlop
+    || localY < rect.top - hitSlop
+    || localY > rect.bottom + hitSlop
   ) return false;
   const source = video.getAttribute("src") ?? "";
   const maskSource = source
@@ -397,10 +429,12 @@ function nativeAlphaVideoPointIsInteractive(
   const normalizedY = (localY - rect.top) / rect.height;
   const mirrored = Boolean(video.closest(".pet-video.is-mirrored"));
   const sourceX = mirrored ? 1 - normalizedX : normalizedX;
-  const fallbackInteractive = sourceX >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.left
-    && sourceX <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.right
-    && normalizedY >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.top
-    && normalizedY <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.bottom;
+  const normalizedHitSlopX = hitSlop / rect.width;
+  const normalizedHitSlopY = hitSlop / rect.height;
+  const fallbackInteractive = sourceX >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.left - normalizedHitSlopX
+    && sourceX <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.right + normalizedHitSlopX
+    && normalizedY >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.top - normalizedHitSlopY
+    && normalizedY <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.bottom + normalizedHitSlopY;
   if (!maskSource || maskSource === source) return fallbackInteractive;
 
   let mask = nativeAlphaHitMasks.get(maskSource);
@@ -463,10 +497,18 @@ function nativeAlphaVideoPointIsInteractive(
     mask.height - 1,
     Math.floor(normalizedY * mask.height),
   ));
-  const left = Math.max(0, sampleX - PET_NATIVE_ALPHA_HIT_RADIUS);
-  const top = Math.max(0, sampleY - PET_NATIVE_ALPHA_HIT_RADIUS);
-  const right = Math.min(mask.width - 1, sampleX + PET_NATIVE_ALPHA_HIT_RADIUS);
-  const bottom = Math.min(mask.height - 1, sampleY + PET_NATIVE_ALPHA_HIT_RADIUS);
+  const hitRadiusX = Math.max(
+    1,
+    Math.ceil((PET_NATIVE_ALPHA_HIT_SLOP_PX + hitSlop) * mask.width / rect.width),
+  );
+  const hitRadiusY = Math.max(
+    1,
+    Math.ceil((PET_NATIVE_ALPHA_HIT_SLOP_PX + hitSlop) * mask.height / rect.height),
+  );
+  const left = Math.max(0, sampleX - hitRadiusX);
+  const top = Math.max(0, sampleY - hitRadiusY);
+  const right = Math.min(mask.width - 1, sampleX + hitRadiusX);
+  const bottom = Math.min(mask.height - 1, sampleY + hitRadiusY);
   const frameIndex = Math.max(0, Math.min(
     mask.frameCount - 1,
     Math.floor(video.currentTime * mask.fps),
@@ -482,14 +524,22 @@ function nativeAlphaVideoPointIsInteractive(
   return false;
 }
 
-export function petWindowPointIsInteractive(localX: number, localY: number): boolean {
+export function petWindowPointIsInteractive(
+  localX: number,
+  localY: number,
+  retainInteraction = false,
+): boolean {
+  const hitSlop = retainInteraction ? PET_HIT_TEST_RETAIN_SLOP_PX : PET_HIT_TEST_ENTER_SLOP_PX;
   if (
-    localX < 0
-    || localY < 0
-    || localX > window.innerWidth
-    || localY > window.innerHeight
+    localX < -hitSlop
+    || localY < -hitSlop
+    || localX > window.innerWidth + hitSlop
+    || localY > window.innerHeight + hitSlop
   ) return false;
 
+  const interactiveTargets = Array.from(document.querySelectorAll(
+    ".pet-bubble-stack, .pet-bubble-stack-toggle, [data-pet-interactive='true']",
+  ));
   const hitsInteractiveControl = document.elementsFromPoint(localX, localY).some((element) => {
     const htmlElement = element as HTMLElement;
     return Boolean(htmlElement.closest(
@@ -497,6 +547,9 @@ export function petWindowPointIsInteractive(localX: number, localY: number): boo
     ));
   });
   if (hitsInteractiveControl) return true;
+  if (interactiveTargets.some((element) => pointIsInsideElement(element, localX, localY, hitSlop))) {
+    return true;
+  }
 
   const activeNativeAlpha = document.querySelector<HTMLVideoElement>(
     ".pet-video__native-alpha--active",
@@ -504,12 +557,12 @@ export function petWindowPointIsInteractive(localX: number, localY: number): boo
   if (
     activeNativeAlpha
     && activeNativeAlpha.closest(".pet-figure-motion")?.getAttribute("data-video-action") === "idle"
-    && nativeAlphaVideoPointIsInteractive(activeNativeAlpha, localX, localY)
+    && nativeAlphaVideoPointIsInteractive(activeNativeAlpha, localX, localY, hitSlop)
   ) return true;
 
   return Array.from(document.querySelectorAll(
     ".pet-video__precut, .pet-video__canvas:not(.is-awaiting-frame), .pet-video__handoff.is-active, .pet-video__fallback, .pet-video__transition, .pet-sprite, .pet-portrait, .pet-glyph",
-  )).some((element) => pointIsInsideElement(element, localX, localY));
+  )).some((element) => pointIsInsideElement(element, localX, localY, hitSlop));
 }
 
 async function resizePetWindowForMode(
@@ -1090,8 +1143,11 @@ export function PetWindow() {
   const dragGestureTimer = useRef<number | undefined>(undefined);
   const dragAnimationRef = useRef<DragAnimation | undefined>(undefined);
   const isDraggingWindow = useRef(false);
+  const dragGestureMoved = useRef(false);
+  const dragStartPointer = useRef<PetPointerPoint | undefined>(undefined);
   const dragMoveGraceUntil = useRef(0);
   const previousWindowX = useRef<number | undefined>(undefined);
+  const previousWindowY = useRef<number | undefined>(undefined);
   const localMessageSequence = useRef(0);
   const idleGestureSequence = useRef(0);
   const rewardSequence = useRef(0);
@@ -1189,10 +1245,20 @@ export function PetWindow() {
     if (!reducedMotion) showAction(directInteractionActionForCharacter(petCharacter), undefined, true);
   }, [petCharacter, reducedMotion, showAction]);
 
-  const finishDragGesture = useCallback((allowLateMoveEvents: boolean) => {
+  const finishDragGesture = useCallback((
+    allowLateMoveEvents: boolean,
+    endPointer?: PetPointerPoint,
+  ) => {
     const wasDragging = isDraggingWindow.current;
+    const moved = petDragGestureMoved(
+      dragStartPointer.current,
+      endPointer,
+      dragGestureMoved.current,
+    );
     isDraggingWindow.current = false;
-    dragMoveGraceUntil.current = allowLateMoveEvents && wasDragging
+    dragGestureMoved.current = false;
+    dragStartPointer.current = undefined;
+    dragMoveGraceUntil.current = allowLateMoveEvents && wasDragging && moved
       ? Date.now() + DRAG_MOVE_EVENT_GRACE_MS
       : 0;
     if (dragGestureTimer.current) {
@@ -1326,7 +1392,11 @@ export function PetWindow() {
           && cursor.y <= position.y + size.height + activeMargin;
         const localX = (cursor.x - position.x) / scaleFactor;
         const localY = (cursor.y - position.y) / scaleFactor;
-        const shouldIgnore = !petWindowPointIsInteractive(localX, localY);
+        const retainInteraction = isDraggingWindow.current
+          || desiredCursorIgnore.current === false
+          || appliedCursorIgnore.current === false;
+        const shouldIgnore = !isDraggingWindow.current
+          && !petWindowPointIsInteractive(localX, localY, retainInteraction);
         requestCursorIgnore(shouldIgnore);
       } catch {
         // Older or restricted runtimes can reject native hit testing. Keep the
@@ -1374,7 +1444,10 @@ export function PetWindow() {
   }, [canPlayIdleGesture, petCharacter, showAction]);
 
   useEffect(() => {
-    const finish = () => finishDragGesture(true);
+    const finish = (event: PointerEvent) => finishDragGesture(true, {
+      x: event.screenX,
+      y: event.screenY,
+    });
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
     return () => {
@@ -1390,15 +1463,24 @@ export function PetWindow() {
 
     void petWindow.outerPosition()
       .then((position) => {
-        if (!disposed) previousWindowX.current = position.x;
+        if (!disposed) {
+          previousWindowX.current = position.x;
+          previousWindowY.current = position.y;
+        }
       })
       .catch(() => undefined);
 
     const cleanup = petWindow.onMoved(({ payload: position }) => {
       if (disposed) return;
       const previousX = previousWindowX.current;
+      const previousY = previousWindowY.current;
       previousWindowX.current = position.x;
-      if (previousX === undefined) return;
+      previousWindowY.current = position.y;
+      if (previousX === undefined || previousY === undefined) return;
+      if (
+        isDraggingWindow.current
+        && (position.x !== previousX || position.y !== previousY)
+      ) dragGestureMoved.current = true;
 
       const nextAnimation = dragAnimationForWindowMove(
         dragMoveEventBelongsToGesture(
@@ -1477,10 +1559,13 @@ export function PetWindow() {
   const startDrag = (event: React.PointerEvent) => {
     if (event.button !== 0 || !isTauri) return;
     const target = event.target as HTMLElement;
-    if (target.closest("[data-pet-interactive='true']") || !target.closest(".pet-figure")) return;
+    if (!petDragTargetIsAllowed(target)) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     isDraggingWindow.current = true;
+    dragGestureMoved.current = false;
+    dragStartPointer.current = { x: event.screenX, y: event.screenY };
     dragMoveGraceUntil.current = 0;
+    requestCursorIgnore(false);
     keepDragGestureAlive();
     void getCurrentWindow().startDragging()
       .catch(() => {
@@ -1515,7 +1600,10 @@ export function PetWindow() {
     <main
       className={`pet-root ${dragAnimation ? "is-dragging" : ""}`}
       onPointerMove={(event) => {
-        requestCursorIgnore(!petWindowPointIsInteractive(event.clientX, event.clientY));
+        requestCursorIgnore(
+          !isDraggingWindow.current
+          && !petWindowPointIsInteractive(event.clientX, event.clientY, true),
+        );
       }}
       onPointerDown={startDrag}
       onClick={handlePetClick}

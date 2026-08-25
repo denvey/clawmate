@@ -70,6 +70,30 @@ test("local task provider defaults missing legacy completed pomodoros to zero", 
   assert.equal((await provider.updateTask(task.id, { title: "Normalized legacy task" })).completedPomodoros, 0);
 });
 
+test("inbox captures keep one identity while staying out of ordinary task reads", async () => {
+  const rootDir = await tempRoot();
+  const provider = new LocalTaskProvider({ rootDir, agentId: "inbox-agent" });
+  const captured = await provider.createTask({
+    title: "看看能不能改进发布检查",
+    lifecycleStage: "inbox",
+    capturedText: "看看能不能改进发布检查",
+    capturedAt: "2026-08-25T09:00:00.000Z",
+  });
+
+  assert.equal((await provider.listTasks()).length, 0);
+  assert.equal((await provider.listTasks({ lifecycleStages: ["inbox"] }))[0].id, captured.id);
+
+  const promoted = await provider.updateTask(captured.id, {
+    lifecycleStage: "task",
+    title: "简化发布前自动检查",
+    acceptanceCriteria: ["发布检查可以一条命令完成"],
+    expectedRevision: captured.revision,
+  });
+  assert.equal(promoted.id, captured.id);
+  assert.equal(promoted.capturedText, "看看能不能改进发布检查");
+  assert.equal((await provider.listTasks())[0].id, captured.id);
+});
+
 test("local time provider stops the previous entry and reports duration", async () => {
   const rootDir = await tempRoot();
   let current = new Date("2026-07-10T09:00:00.000Z");

@@ -67,7 +67,13 @@ function taskMatchesUpdate(
     && (action.codexThreadId === undefined || task.codexThreadId === (action.codexThreadId ?? undefined))
     && (action.codexProjectId === undefined || task.codexProjectId === (action.codexProjectId ?? undefined))
     && (action.workflowState === undefined || task.workflowState === (action.workflowState ?? undefined))
-    && (action.reviewNote === undefined || task.reviewNote === (action.reviewNote ?? undefined));
+    && (action.reviewNote === undefined || task.reviewNote === (action.reviewNote ?? undefined))
+    && (action.lifecycleStage === undefined || task.lifecycleStage === action.lifecycleStage)
+    && (action.capturedText === undefined || task.capturedText === (action.capturedText ?? undefined))
+    && (action.capturedAt === undefined || task.capturedAt === (action.capturedAt ?? undefined))
+    && (action.archivedAt === undefined || task.archivedAt === (action.archivedAt ?? undefined))
+    && (action.acceptanceCriteria === undefined
+      || JSON.stringify(task.acceptanceCriteria ?? []) === JSON.stringify(action.acceptanceCriteria));
 }
 
 export async function applyObserverTaskAction(
@@ -79,6 +85,10 @@ export async function applyObserverTaskAction(
     case "task.create": {
       const task = await provider.createTask({
         title: action.title,
+        lifecycleStage: action.lifecycleStage,
+        capturedText: action.capturedText,
+        capturedAt: action.capturedAt,
+        archivedAt: action.archivedAt,
         // Conflict recovery must use a new event ID because rejected IDs are
         // remembered by the Gateway. The desktop task ID remains stable, so
         // use it to prevent a recovered create from producing a duplicate.
@@ -102,6 +112,7 @@ export async function applyObserverTaskAction(
         estimatedPomodoros: action.estimatedPomodoros,
         tags: action.tags,
         codexProjectId: action.codexProjectId,
+        acceptanceCriteria: action.acceptanceCriteria,
       });
       return { task, clientTaskId: action.clientTaskId };
     }
@@ -127,6 +138,11 @@ export async function applyObserverTaskAction(
         codexProjectId: action.codexProjectId,
         workflowState: action.workflowState,
         reviewNote: action.reviewNote,
+        lifecycleStage: action.lifecycleStage,
+        capturedText: action.capturedText,
+        capturedAt: action.capturedAt,
+        archivedAt: action.archivedAt,
+        acceptanceCriteria: action.acceptanceCriteria,
         expectedRevision: action.expectedRevision ?? current?.revision,
       };
       return {

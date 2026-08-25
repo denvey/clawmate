@@ -181,6 +181,11 @@ export type ObserverAction =
     codexProjectId?: string | null;
     workflowState?: TaskWorkflowState | null;
     reviewNote?: string | null;
+    lifecycleStage?: Task["lifecycleStage"];
+    capturedText?: string | null;
+    capturedAt?: IsoDateTime | null;
+    archivedAt?: IsoDateTime | null;
+    acceptanceCriteria?: string[];
     expectedRevision?: number;
   }
   | { type: "task.complete"; taskId: string; expectedRevision?: number }
@@ -270,6 +275,8 @@ export interface ObserverAnalyzeScreenshotRequest extends ObserverSnapshotReques
 
 export interface ObserverImproveTaskDraftRequest extends ObserverSnapshotRequest {
   title: string;
+  description?: string;
+  acceptanceCriteria?: string[];
 }
 
 export type ObserverCompanionTestRequest = ObserverSnapshotRequest;
@@ -285,6 +292,8 @@ export interface ObserverCompanionTestResult {
 
 export interface ObserverTaskDraftImprovement {
   title: string;
+  description: string;
+  acceptanceCriteria: string[];
   suggestedSteps: string[];
   reason?: string;
   analyzedBy: "openclaw";

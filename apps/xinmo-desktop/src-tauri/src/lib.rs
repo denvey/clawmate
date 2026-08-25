@@ -88,6 +88,10 @@ fn capture_countdown_snapshot(active: bool, seconds: i64) -> Option<i64> {
 struct DesktopTask {
     id: String,
     title: String,
+    lifecycle_stage: String,
+    captured_text: Option<String>,
+    captured_at: Option<String>,
+    archived_at: Option<String>,
     description: Option<String>,
     status: String,
     priority: i64,
@@ -150,6 +154,18 @@ struct DesktopTaskUpdate {
     project_id: Option<String>,
     #[serde(default)]
     codex_project_id: Option<Option<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InboxPromotionInput {
+    expected_revision: i64,
+    title: String,
+    description: Option<String>,
+    #[serde(default)]
+    acceptance_criteria: Vec<String>,
+    #[serde(default)]
+    add_to_today: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -574,6 +590,8 @@ struct DashboardState {
     planning_agent_id: String,
     data_sources: ProductivityDataSources,
     tasks: Vec<DesktopTask>,
+    inbox_items: Vec<DesktopTask>,
+    archived_inbox_items: Vec<DesktopTask>,
     task_runtimes: Vec<CodexTaskRuntime>,
     codex_controller: CodexControllerSnapshot,
     codex_projects: Vec<CodexProject>,
@@ -707,6 +725,27 @@ fn codex_task_prompt(task: &DesktopTask) -> String {
     sections.join("\n\n")
 }
 
+fn codex_planning_prompt(task: &DesktopTask) -> String {
+    let mut sections = vec![
+        format!("请先规划这条心魔任务，不要开始实现：{}", task.title),
+        format!("心魔 taskId：{}", task.id),
+    ];
+    if let Some(description) = task.description.as_deref() {
+        sections.push(format!("当前任务说明：{description}"));
+    }
+    if !task.acceptance_criteria.is_empty() {
+        sections.push(format!(
+            "当前验收标准：\n- {}",
+            task.acceptance_criteria.join("\n- ")
+        ));
+    }
+    sections.push(
+        "请与用户澄清范围、约束和可观察的验收标准。规划阶段只讨论和整理，不修改代码、不执行实现。用户确认后，更新原心魔任务（不要创建重复任务），再通过 clawmate_task.set_ready 写入最终验收标准；只有用户随后明确要求执行时，才开始实现。"
+            .into(),
+    );
+    sections.join("\n\n")
+}
+
 fn codex_runtime_is_active(snapshot: &CodexControllerSnapshot, task_id: &str) -> bool {
     snapshot.runtimes.iter().any(|runtime| {
         runtime.task_id == task_id
@@ -790,6 +829,152 @@ fn update_codex_workflow_task(
     enqueue(&transaction, "task.update", payload)?;
     transaction.commit().map_err(|error| error.to_string())?;
     load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())
+}
+
+fn normalized_acceptance_criteria(values: Vec<String>) -> Result<Vec<String>, String> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for value in values {
+        let value = value.trim().chars().take(500).collect::<String>();
+        if value.is_empty() || !seen.insert(value.clone()) {
+            continue;
+        }
+        normalized.push(value);
+        if normalized.len() > 20 {
+            return Err("验收标准不能超过 20 条".into());
+        }
+    }
+    Ok(normalized)
+}
+
+fn save_codex_task_definition_record(
+    connection: &mut Connection,
+    task_id: &str,
+    expected_revision: i64,
+    acceptance_criteria: Vec<String>,
+    ready: bool,
+) -> Result<DesktopTask, String> {
+    let existing = load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if existing.sync_state == "conflict" {
+        return Err("该任务存在同步冲突，请先在设置中逐条处理冲突".into());
+    }
+    if existing.revision != expected_revision {
+        return Err("任务已更新，请刷新后重试".into());
+    }
+    if existing.status == "completed" || existing.status == "cancelled" {
+        return Err("已结束的任务不能修改执行定义".into());
+    }
+    if existing
+        .workflow_state
+        .as_deref()
+        .is_some_and(|state| !matches!(state, "defining" | "ready" | "changes_requested"))
+    {
+        return Err("当前阶段不能重新定义验收标准".into());
+    }
+    let acceptance_criteria = normalized_acceptance_criteria(acceptance_criteria)?;
+    if ready && acceptance_criteria.is_empty() {
+        return Err("保存为待执行前，至少添加一条验收标准".into());
+    }
+    let workflow_state = if ready {
+        Some("ready".to_string())
+    } else if existing.workflow_state.as_deref() == Some("ready") && acceptance_criteria.is_empty()
+    {
+        Some("defining".to_string())
+    } else {
+        existing.workflow_state.clone()
+    };
+    let status = if ready {
+        "todo"
+    } else {
+        existing.status.as_str()
+    };
+    let acceptance_evidence = if ready {
+        Vec::new()
+    } else {
+        existing.acceptance_evidence.clone()
+    };
+    let review_note = if ready {
+        None
+    } else {
+        existing.review_note.clone()
+    };
+    if existing.acceptance_criteria == acceptance_criteria
+        && existing.workflow_state == workflow_state
+        && existing.status == status
+        && existing.acceptance_evidence == acceptance_evidence
+        && existing.review_note == review_note
+    {
+        return Ok(existing);
+    }
+    let payload = json!({
+        "taskId": task_id,
+        "title": existing.title,
+        "description": existing.description,
+        "status": status,
+        "priority": existing.priority,
+        "tier": existing.tier,
+        "dueAt": existing.due_at,
+        "plannedStartAt": existing.planned_start_at,
+        "plannedEndAt": existing.planned_end_at,
+        "blockedByTaskIds": existing.blocked_by_task_ids,
+        "relatedTaskIds": existing.related_task_ids,
+        "estimatedPomodoros": existing.estimated_pomodoros,
+        "objectiveId": existing.objective_id,
+        "keyResultId": existing.key_result_id,
+        "projectId": existing.project_id,
+        "codexThreadId": existing.codex_thread_id,
+        "codexProjectId": existing.codex_project_id,
+        "workflowState": workflow_state,
+        "acceptanceCriteria": acceptance_criteria,
+        "acceptanceEvidence": acceptance_evidence,
+        "reviewNote": review_note,
+        "expectedRevision": existing.revision,
+    });
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let changed = transaction
+        .execute(
+            "UPDATE tasks SET status = ?1, workflow_state = ?2, acceptance_criteria = ?3,
+               acceptance_evidence = ?4, review_note = ?5, completed_at = NULL,
+               revision = revision + 1, updated_at = ?6, sync_state = 'pending'
+             WHERE id = ?7 AND revision = ?8",
+            params![
+                status,
+                workflow_state,
+                serde_json::to_string(&acceptance_criteria).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&acceptance_evidence).unwrap_or_else(|_| "[]".into()),
+                review_note,
+                now_iso(),
+                task_id,
+                expected_revision,
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("任务已更新，请刷新后重试".into());
+    }
+    enqueue(&transaction, "task.update", payload)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    load_task(connection, task_id)?.ok_or_else(|| "任务不存在".to_string())
+}
+
+#[tauri::command]
+fn save_codex_task_definition(
+    task_id: String,
+    expected_revision: i64,
+    acceptance_criteria: Vec<String>,
+    ready: bool,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    save_codex_task_definition_record(
+        &mut connection,
+        &task_id,
+        expected_revision,
+        acceptance_criteria,
+        ready,
+    )
 }
 
 fn project_codex_terminal_state_with_connection(
@@ -1064,48 +1249,69 @@ fn start_codex_task(
         return Err("这个任务已有正在运行或等待处理的 Codex turn".into());
     }
     let workspace = codex_project_workspace(&connection, &task)?;
+    if task.acceptance_criteria.is_empty() {
+        return Err("开始执行前请先补齐验收标准，或去 Codex 规划".into());
+    }
+    if task
+        .workflow_state
+        .as_deref()
+        .is_some_and(|workflow| !matches!(workflow, "ready" | "changes_requested"))
+    {
+        return Err("只有待执行或待返工的任务才能启动 Codex".into());
+    }
     let thread_id = if let Some(thread_id) = task.codex_thread_id.as_deref() {
         Uuid::parse_str(thread_id).map_err(|_| "Codex 任务 ID 无效，请重新绑定".to_string())?;
         state
             .codex
-            .register_binding(&task.id, &task.title, thread_id);
-        state.codex.set_runtime(
+            .register_binding_with_mode(&task.id, &task.title, thread_id, "execution");
+        state.codex.set_runtime_mode(
             &task.id,
             Some(thread_id),
             None,
             "queued",
             Some("正在继续关联的 Codex 任务".into()),
+            "execution",
         );
         if let Err(error) = state.codex.resume_thread(thread_id, &workspace) {
-            state.codex.set_runtime(
+            state.codex.set_runtime_mode(
                 &task.id,
                 Some(thread_id),
                 None,
                 "failed",
                 Some(error.clone()),
+                "execution",
             );
             return Err(error);
         }
         thread_id.to_string()
     } else {
-        state.codex.set_runtime(
+        state.codex.set_runtime_mode(
             &task.id,
             None,
             None,
             "queued",
             Some("正在创建 Codex 任务".into()),
+            "execution",
         );
         match state.codex.start_thread(&workspace) {
             Ok(thread_id) => {
-                state
-                    .codex
-                    .register_binding(&task.id, &task.title, &thread_id);
+                state.codex.register_binding_with_mode(
+                    &task.id,
+                    &task.title,
+                    &thread_id,
+                    "execution",
+                );
                 thread_id
             }
             Err(error) => {
-                state
-                    .codex
-                    .set_runtime(&task.id, None, None, "failed", Some(error.clone()));
+                state.codex.set_runtime_mode(
+                    &task.id,
+                    None,
+                    None,
+                    "failed",
+                    Some(error.clone()),
+                    "execution",
+                );
                 return Err(error);
             }
         }
@@ -1114,12 +1320,13 @@ fn start_codex_task(
     let turn_id = match state.codex.start_turn(&thread_id, &prompt) {
         Ok(turn_id) => turn_id,
         Err(error) => {
-            state.codex.set_runtime(
+            state.codex.set_runtime_mode(
                 &task.id,
                 Some(&thread_id),
                 None,
                 "failed",
                 Some(error.clone()),
+                "execution",
             );
             return Err(error);
         }
@@ -1136,22 +1343,158 @@ fn start_codex_task(
         Ok(task) => task,
         Err(error) => {
             let _ = state.codex.interrupt_turn(&thread_id, &turn_id);
-            state.codex.set_runtime(
+            state.codex.set_runtime_mode(
                 &task.id,
                 Some(&thread_id),
                 Some(&turn_id),
                 "failed",
                 Some("任务状态保存失败，已尝试中断 Codex".into()),
+                "execution",
             );
             return Err(error);
         }
     };
-    state.codex.set_runtime(
+    state.codex.set_runtime_mode(
         &task.id,
         Some(&thread_id),
         Some(&turn_id),
         "running",
         Some("Codex 正在执行".into()),
+        "execution",
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn start_codex_planning(
+    task_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let task = load_task(&connection, &task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if task.revision != expected_revision {
+        return Err("任务已更新，请刷新后重试".into());
+    }
+    if task.sync_state == "conflict" {
+        return Err("该任务存在同步冲突，请先在设置中逐条处理冲突".into());
+    }
+    if task.status == "cancelled" || task.status == "completed" {
+        return Err("已结束的任务不能进入 Codex 规划".into());
+    }
+    if task
+        .workflow_state
+        .as_deref()
+        .is_some_and(|value| matches!(value, "executing" | "awaiting_acceptance" | "accepted"))
+    {
+        return Err("当前阶段不能进入规划；请先处理正在执行或待验收的任务".into());
+    }
+    if codex_runtime_is_active(&state.codex.snapshot(), &task_id) {
+        return Err("这个任务已有正在运行或等待处理的 Codex turn".into());
+    }
+    let workspace = codex_project_workspace(&connection, &task)?;
+    let thread_id = if let Some(thread_id) = task.codex_thread_id.as_deref() {
+        Uuid::parse_str(thread_id).map_err(|_| "Codex 任务 ID 无效，请重新绑定".to_string())?;
+        state
+            .codex
+            .register_binding_with_mode(&task.id, &task.title, thread_id, "planning");
+        state.codex.set_runtime_mode(
+            &task.id,
+            Some(thread_id),
+            None,
+            "queued",
+            Some("正在继续关联的 Codex 规划".into()),
+            "planning",
+        );
+        if let Err(error) = state.codex.resume_thread(thread_id, &workspace) {
+            state.codex.set_runtime_mode(
+                &task.id,
+                Some(thread_id),
+                None,
+                "failed",
+                Some(error.clone()),
+                "planning",
+            );
+            return Err(error);
+        }
+        thread_id.to_string()
+    } else {
+        state.codex.set_runtime_mode(
+            &task.id,
+            None,
+            None,
+            "queued",
+            Some("正在创建 Codex 规划会话".into()),
+            "planning",
+        );
+        match state.codex.start_thread(&workspace) {
+            Ok(thread_id) => {
+                state.codex.register_binding_with_mode(
+                    &task.id,
+                    &task.title,
+                    &thread_id,
+                    "planning",
+                );
+                thread_id
+            }
+            Err(error) => {
+                state.codex.set_runtime_mode(
+                    &task.id,
+                    None,
+                    None,
+                    "failed",
+                    Some(error.clone()),
+                    "planning",
+                );
+                return Err(error);
+            }
+        }
+    };
+    let prompt = codex_planning_prompt(&task);
+    let turn_id = match state.codex.start_turn(&thread_id, &prompt) {
+        Ok(turn_id) => turn_id,
+        Err(error) => {
+            state.codex.set_runtime_mode(
+                &task.id,
+                Some(&thread_id),
+                None,
+                "failed",
+                Some(error.clone()),
+                "planning",
+            );
+            return Err(error);
+        }
+    };
+    let updated = match update_codex_workflow_task(
+        &mut connection,
+        &task.id,
+        expected_revision,
+        Some(&thread_id),
+        "todo",
+        "defining",
+        None,
+    ) {
+        Ok(task) => task,
+        Err(error) => {
+            let _ = state.codex.interrupt_turn(&thread_id, &turn_id);
+            state.codex.set_runtime_mode(
+                &task.id,
+                Some(&thread_id),
+                Some(&turn_id),
+                "failed",
+                Some("任务状态保存失败，已尝试中断 Codex 规划".into()),
+                "planning",
+            );
+            return Err(error);
+        }
+    };
+    state.codex.set_runtime_mode(
+        &task.id,
+        Some(&thread_id),
+        Some(&turn_id),
+        "running",
+        Some("Codex 正在规划任务".into()),
+        "planning",
     );
     Ok(updated)
 }
@@ -1195,6 +1538,14 @@ fn interrupt_codex_task(
     if task.revision != expected_revision {
         return Err("任务已更新，请刷新后重试".into());
     }
+    let planning = state
+        .codex
+        .snapshot()
+        .runtimes
+        .iter()
+        .find(|runtime| runtime.task_id == task_id)
+        .and_then(|runtime| runtime.mode.as_deref())
+        == Some("planning");
     let (thread_id, turn_id) = state
         .codex
         .active_turn(&task_id)
@@ -1206,7 +1557,7 @@ fn interrupt_codex_task(
         expected_revision,
         Some(&thread_id),
         "todo",
-        "ready",
+        if planning { "defining" } else { "ready" },
         None,
     )?;
     state.codex.set_runtime(
@@ -1214,7 +1565,11 @@ fn interrupt_codex_task(
         Some(&thread_id),
         Some(&turn_id),
         "interrupted",
-        Some("Codex 已由你中断，可稍后继续".into()),
+        Some(if planning {
+            "Codex 规划已由你中断，可稍后继续".into()
+        } else {
+            "Codex 已由你中断，可稍后继续".into()
+        }),
     );
     Ok(updated)
 }
@@ -1276,6 +1631,15 @@ fn init_database(connection: &Connection) -> Result<(), String> {
     ensure_outbox_column(connection, "base_revision", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_outbox_column(connection, "status", "TEXT NOT NULL DEFAULT 'pending'")?;
     ensure_table_column(connection, "tasks", "description", "TEXT")?;
+    ensure_table_column(
+        connection,
+        "tasks",
+        "lifecycle_stage",
+        "TEXT NOT NULL DEFAULT 'task'",
+    )?;
+    ensure_table_column(connection, "tasks", "captured_text", "TEXT")?;
+    ensure_table_column(connection, "tasks", "captured_at", "TEXT")?;
+    ensure_table_column(connection, "tasks", "archived_at", "TEXT")?;
     ensure_table_column(connection, "tasks", "tier", "TEXT NOT NULL DEFAULT 'side'")?;
     ensure_table_column(connection, "tasks", "objective_id", "TEXT")?;
     ensure_table_column(connection, "tasks", "key_result_id", "TEXT")?;
@@ -2523,6 +2887,10 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
     Ok(DesktopTask {
         id: row.get(0)?,
         title: row.get(1)?,
+        lifecycle_stage: row.get(40)?,
+        captured_text: row.get(41)?,
+        captured_at: row.get(42)?,
+        archived_at: row.get(43)?,
         description: row.get(2)?,
         status: row.get(3)?,
         priority: row.get(4)?,
@@ -2567,7 +2935,7 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
 fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTask>, String> {
     connection
         .query_row(
-            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, provider, external_url, linked_provider, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, provider, external_url, linked_provider, revision, sync_state, lifecycle_stage, captured_text, captured_at, archived_at
              FROM tasks WHERE id = ?1",
             params![task_id],
             desktop_task_from_row,
@@ -2579,7 +2947,7 @@ fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTas
 fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, provider, external_url, linked_provider, revision, sync_state
+            "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, provider, external_url, linked_provider, revision, sync_state, lifecycle_stage, captured_text, captured_at, archived_at
              FROM tasks ORDER BY CASE workflow_state WHEN 'awaiting_acceptance' THEN 0 WHEN 'changes_requested' THEN 1 ELSE 2 END,
                COALESCE(project_id, key_result_id, ''), CASE status WHEN 'completed' THEN 1 ELSE 0 END,
                priority DESC, due_at IS NULL, due_at, updated_at",
@@ -3457,13 +3825,36 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     let recovered_duplicate_timer =
         stop_duplicate_legacy_time_entry(&connection, &snapshot, &now_iso())?;
-    let tasks = load_tasks(&connection)?;
+    let work_items = load_tasks(&connection)?;
+    let tasks = work_items
+        .iter()
+        .filter(|task| task.lifecycle_stage == "task")
+        .cloned()
+        .collect::<Vec<_>>();
+    let inbox_items = work_items
+        .iter()
+        .filter(|task| task.lifecycle_stage == "inbox")
+        .cloned()
+        .collect::<Vec<_>>();
+    let archived_inbox_items = work_items
+        .into_iter()
+        .filter(|task| task.lifecycle_stage == "archived")
+        .collect::<Vec<_>>();
     state
         .codex
         .register_bindings(tasks.iter().filter_map(|task| {
-            task.codex_thread_id
-                .as_ref()
-                .map(|thread_id| (task.id.clone(), task.title.clone(), thread_id.clone()))
+            task.codex_thread_id.as_ref().map(|thread_id| {
+                (
+                    task.id.clone(),
+                    task.title.clone(),
+                    thread_id.clone(),
+                    if task.workflow_state.as_deref() == Some("defining") {
+                        "planning".to_string()
+                    } else {
+                        "execution".to_string()
+                    },
+                )
+            })
         }));
     let goals = load_goals(&connection)?;
     let projects = load_projects(&connection)?;
@@ -3602,6 +3993,8 @@ fn get_dashboard_state(state: State<'_, AppState>) -> Result<DashboardState, Str
         recovery_notice: recovered_duplicate_timer
             .then(|| "已自动结束同一任务的重复计时；当前专注记录和已投入时间均已保留".into()),
         tasks,
+        inbox_items,
+        archived_inbox_items,
         task_runtimes,
         codex_controller,
         codex_projects,
@@ -3699,6 +4092,10 @@ fn create_task(
     let task = DesktopTask {
         id: Uuid::new_v4().to_string(),
         title: title.into(),
+        lifecycle_stage: "task".into(),
+        captured_text: None,
+        captured_at: None,
+        archived_at: None,
         description: None,
         status: "todo".into(),
         priority: 1,
@@ -3822,6 +4219,265 @@ fn create_task(
     }
     transaction.commit().map_err(|error| error.to_string())?;
     Ok(task)
+}
+
+fn enqueue_full_task_update(
+    connection: &Connection,
+    task: &DesktopTask,
+    expected_revision: i64,
+) -> Result<(), String> {
+    enqueue(
+        connection,
+        "task.update",
+        json!({
+            "taskId": task.id,
+            "title": task.title,
+            "description": task.description,
+            "priority": task.priority,
+            "tier": task.tier,
+            "dueAt": task.due_at,
+            "plannedStartAt": task.planned_start_at,
+            "plannedEndAt": task.planned_end_at,
+            "blockedByTaskIds": task.blocked_by_task_ids,
+            "relatedTaskIds": task.related_task_ids,
+            "estimatedPomodoros": task.estimated_pomodoros,
+            "objectiveId": task.objective_id,
+            "keyResultId": task.key_result_id,
+            "projectId": task.project_id,
+            "status": task.status,
+            "codexThreadId": task.codex_thread_id,
+            "codexProjectId": task.codex_project_id,
+            "workflowState": task.workflow_state,
+            "reviewNote": task.review_note,
+            "lifecycleStage": task.lifecycle_stage,
+            "capturedText": task.captured_text,
+            "capturedAt": task.captured_at,
+            "archivedAt": task.archived_at,
+            "acceptanceCriteria": task.acceptance_criteria,
+            "expectedRevision": expected_revision,
+        }),
+    )
+}
+
+#[tauri::command]
+fn capture_inbox_item(text: String, state: State<'_, AppState>) -> Result<DesktopTask, String> {
+    let captured_text = text.trim().chars().take(2_000).collect::<String>();
+    if captured_text.is_empty() {
+        return Err("先记下一句话再保存".into());
+    }
+    let captured_at = now_iso();
+    let task = DesktopTask {
+        id: Uuid::new_v4().to_string(),
+        title: captured_text.clone(),
+        lifecycle_stage: "inbox".into(),
+        captured_text: Some(captured_text.clone()),
+        captured_at: Some(captured_at.clone()),
+        archived_at: None,
+        description: None,
+        status: "todo".into(),
+        priority: 1,
+        tier: "side".into(),
+        due_at: None,
+        planned_start_at: None,
+        planned_end_at: None,
+        blocked_by_task_ids: Vec::new(),
+        related_task_ids: Vec::new(),
+        completed_at: None,
+        estimated_pomodoros: None,
+        completed_pomodoros: 0,
+        objective_id: None,
+        key_result_id: None,
+        project_id: None,
+        classification_status: "unclassified".into(),
+        classification_confidence: None,
+        classification_reason: Some("仍在收件箱，转为任务后再确认归属".into()),
+        classification_locked: false,
+        origin_type: "desktop".into(),
+        origin_agent_id: None,
+        origin_channel: Some("inbox_capture".into()),
+        codex_thread_id: None,
+        codex_project_id: None,
+        workflow_state: None,
+        acceptance_criteria: Vec::new(),
+        acceptance_evidence: Vec::new(),
+        review_note: None,
+        accepted_at: None,
+        accepted_by: None,
+        acceptance_source: None,
+        acceptance_note: None,
+        acceptance_history: Vec::new(),
+        provider: "local".into(),
+        external_url: None,
+        linked_provider: None,
+        revision: 1,
+        sync_state: "pending".into(),
+    };
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    transaction.execute(
+        "INSERT INTO tasks (id, title, lifecycle_stage, captured_text, captured_at, status, priority, tier,
+           completed_pomodoros, classification_status, classification_reason, classification_locked,
+           origin_type, origin_channel, origin_created_at, provider, revision, updated_at, sync_state)
+         VALUES (?1, ?2, 'inbox', ?3, ?4, 'todo', 1, 'side', 0, 'unclassified', ?5, 0,
+           'desktop', 'inbox_capture', ?4, 'local', 1, ?4, 'pending')",
+        params![task.id, task.title, captured_text, captured_at, task.classification_reason],
+    ).map_err(|error| error.to_string())?;
+    enqueue(
+        &transaction,
+        "task.create",
+        json!({
+            "taskId": task.id,
+            "title": task.title,
+            "priority": 1,
+            "tier": "side",
+            "lifecycleStage": "inbox",
+            "capturedText": task.captured_text,
+            "capturedAt": task.captured_at,
+            "classification": {
+                "status": "unclassified",
+                "reason": "仍在收件箱，转为任务后再确认归属",
+                "locked": false,
+            },
+        }),
+    )?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(task)
+}
+
+#[tauri::command]
+fn promote_inbox_item(
+    item_id: String,
+    input: InboxPromotionInput,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let title = input.title.trim().chars().take(500).collect::<String>();
+    if title.is_empty() {
+        return Err("转为任务前需要一个标题".into());
+    }
+    let description = normalized_optional_text(input.description)
+        .map(|value| value.chars().take(5_000).collect::<String>());
+    let acceptance_criteria = normalized_acceptance_criteria(input.acceptance_criteria)?;
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let existing = load_task(&connection, &item_id)?.ok_or_else(|| "这条想法不存在".to_string())?;
+    if existing.lifecycle_stage != "inbox" {
+        return Err("这条想法已不在收件箱中".into());
+    }
+    if existing.revision != input.expected_revision {
+        return Err("这条想法已更新，请刷新后重试".into());
+    }
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let changed = transaction.execute(
+        "UPDATE tasks SET title = ?1, description = ?2, lifecycle_stage = 'task', archived_at = NULL,
+           acceptance_criteria = ?3, classification_status = 'unclassified', classification_confidence = NULL,
+           classification_reason = '从收件箱转为任务，等待确认目标路径', classification_locked = 0,
+           revision = revision + 1, updated_at = ?4, sync_state = 'pending'
+         WHERE id = ?5 AND revision = ?6 AND lifecycle_stage = 'inbox'",
+        params![
+            title,
+            description,
+            serde_json::to_string(&acceptance_criteria).map_err(|error| error.to_string())?,
+            now_iso(),
+            item_id,
+            input.expected_revision,
+        ],
+    ).map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("这条想法已更新，请刷新后重试".into());
+    }
+    transaction.execute(
+        "INSERT OR REPLACE INTO classification_jobs (id, task_id, status, attempts, revision, updated_at)
+         VALUES (?1, ?2, 'pending', 0, 1, ?3)",
+        params![format!("classification:{}", item_id), item_id, now_iso()],
+    ).map_err(|error| error.to_string())?;
+    let promoted =
+        load_task(&transaction, &item_id)?.ok_or_else(|| "这条想法不存在".to_string())?;
+    enqueue_full_task_update(&transaction, &promoted, input.expected_revision)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    if input.add_to_today {
+        let current = load_daily_plan(&connection)?;
+        let task_ids = [
+            current
+                .as_ref()
+                .map(|plan| plan.task_ids.clone())
+                .unwrap_or_default(),
+            vec![item_id.clone()],
+        ]
+        .concat();
+        update_daily_plan_record(
+            &mut connection,
+            task_ids,
+            current.and_then(|plan| plan.note),
+        )?;
+    }
+    load_task(&connection, &item_id)?.ok_or_else(|| "这条想法不存在".to_string())
+}
+
+fn transition_inbox_stage(
+    connection: &mut Connection,
+    item_id: &str,
+    expected_revision: i64,
+    from_stage: &str,
+    to_stage: &str,
+) -> Result<DesktopTask, String> {
+    let existing = load_task(connection, item_id)?.ok_or_else(|| "这条想法不存在".to_string())?;
+    if existing.lifecycle_stage != from_stage {
+        return Err("这条想法的状态已经改变，请刷新后重试".into());
+    }
+    if existing.revision != expected_revision {
+        return Err("这条想法已更新，请刷新后重试".into());
+    }
+    let archived_at = (to_stage == "archived").then(now_iso);
+    let transaction = connection
+        .transaction()
+        .map_err(|error| error.to_string())?;
+    let changed = transaction.execute(
+        "UPDATE tasks SET lifecycle_stage = ?1, archived_at = ?2, revision = revision + 1,
+           updated_at = ?3, sync_state = 'pending' WHERE id = ?4 AND revision = ?5 AND lifecycle_stage = ?6",
+        params![to_stage, archived_at, now_iso(), item_id, expected_revision, from_stage],
+    ).map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("这条想法已更新，请刷新后重试".into());
+    }
+    let updated = load_task(&transaction, item_id)?.ok_or_else(|| "这条想法不存在".to_string())?;
+    enqueue_full_task_update(&transaction, &updated, expected_revision)?;
+    transaction.commit().map_err(|error| error.to_string())?;
+    Ok(updated)
+}
+
+#[tauri::command]
+fn archive_inbox_item(
+    item_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    transition_inbox_stage(
+        &mut connection,
+        &item_id,
+        expected_revision,
+        "inbox",
+        "archived",
+    )
+}
+
+#[tauri::command]
+fn restore_inbox_item(
+    item_id: String,
+    expected_revision: i64,
+    state: State<'_, AppState>,
+) -> Result<DesktopTask, String> {
+    let mut connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    transition_inbox_stage(
+        &mut connection,
+        &item_id,
+        expected_revision,
+        "archived",
+        "inbox",
+    )
 }
 
 fn update_daily_plan_record(
@@ -6685,6 +7341,50 @@ mod task_tests {
     }
 
     #[test]
+    fn saves_a_revisioned_codex_definition_and_reopens_ready_tasks_when_criteria_are_cleared() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        connection
+            .execute(
+                "INSERT INTO tasks
+                 (id, title, status, priority, tier, completed_pomodoros, workflow_state,
+                  provider, revision, updated_at, sync_state)
+                 VALUES ('task-definition', '补齐执行定义', 'todo', 2, 'frog', 0,
+                         'defining', 'local', 1, ?1, 'synced')",
+                params![now_iso()],
+            )
+            .expect("insert defining task");
+
+        let ready = save_codex_task_definition_record(
+            &mut connection,
+            "task-definition",
+            1,
+            vec![
+                "可以从同一 Codex 会话继续执行".into(),
+                "可以从同一 Codex 会话继续执行".into(),
+            ],
+            true,
+        )
+        .expect("save ready definition");
+        assert_eq!(ready.workflow_state.as_deref(), Some("ready"));
+        assert_eq!(
+            ready.acceptance_criteria,
+            vec!["可以从同一 Codex 会话继续执行"]
+        );
+
+        let defining = save_codex_task_definition_record(
+            &mut connection,
+            "task-definition",
+            ready.revision,
+            Vec::new(),
+            false,
+        )
+        .expect("clear definition");
+        assert_eq!(defining.workflow_state.as_deref(), Some("defining"));
+        assert!(defining.acceptance_criteria.is_empty());
+    }
+
+    #[test]
     fn records_include_sessions_started_before_midnight_and_ended_today() {
         let connection = Connection::open_in_memory().expect("open database");
         init_database(&connection).expect("initialize database");
@@ -8142,6 +8842,10 @@ pub fn run() {
             delete_objective,
             delete_key_result,
             create_task,
+            capture_inbox_item,
+            promote_inbox_item,
+            archive_inbox_item,
+            restore_inbox_item,
             accept_daily_candidates,
             dismiss_daily_candidates,
             refresh_daily_candidates,
@@ -8173,6 +8877,8 @@ pub fn run() {
             open_codex_thread,
             connect_codex_controller,
             register_codex_project,
+            save_codex_task_definition,
+            start_codex_planning,
             start_codex_task,
             steer_codex_task,
             interrupt_codex_task,

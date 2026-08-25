@@ -5,6 +5,7 @@ import {
   acceptDailyCandidates,
   applyMockTaskDeleteScope,
   connectCodexController,
+  captureInboxItem,
   createKeyResult,
   createObjective,
   createTask,
@@ -22,9 +23,12 @@ import {
   openExternalUrl,
   endFocusSession,
   pauseFocusSession,
+  promoteInboxItem,
   pickAndRegisterCodexProject,
   resumeFocusSession,
+  saveCodexTaskDefinition,
   startFocusSession,
+  startCodexPlanning,
   startCodexTask,
   steerCodexTask,
   saveSyncConfig,
@@ -35,6 +39,8 @@ import {
   updateDailyPlan,
   updateSupervisionSchedule,
   updateTask,
+  archiveInboxItem,
+  restoreInboxItem,
 } from "./backend";
 
 describe("browser fallback state", () => {
@@ -78,10 +84,43 @@ describe("browser fallback state", () => {
   });
 
   it("keeps AI task improvement behind the backend facade", async () => {
-    const result = await improveTaskDraft("  完成 AI 任务优化  ");
+    const result = await improveTaskDraft({
+      title: "  完成 AI 任务优化  ",
+      description: "  基于当前任务说明继续优化  ",
+      acceptanceCriteria: ["  可以确认优化结果  ", "可以确认优化结果"],
+    });
     expect(result.title).toBe("完成 AI 任务优化");
+    expect(result.description).toBe("基于当前任务说明继续优化");
+    expect(result.acceptanceCriteria).toEqual(["可以确认优化结果"]);
     expect(result.suggestedSteps).toEqual([]);
     expect(result.analyzedBy).toBe("openclaw");
+  });
+
+  it("keeps inbox captures out of task statistics until the same item is promoted", async () => {
+    const before = await getDashboardState();
+    const unfinishedBefore = before.dailySummary.unfinished;
+    const captured = await captureInboxItem("先记下这个发布想法");
+    let dashboard = await getDashboardState();
+    expect(dashboard.inboxItems?.some((item) => item.id === captured.id)).toBe(true);
+    expect(dashboard.tasks.some((item) => item.id === captured.id)).toBe(false);
+    expect(dashboard.dailySummary.unfinished).toBe(unfinishedBefore);
+
+    const archived = await archiveInboxItem(captured.id, captured.revision);
+    dashboard = await getDashboardState();
+    expect(dashboard.archivedInboxItems?.some((item) => item.id === captured.id)).toBe(true);
+    const restored = await restoreInboxItem(archived.id, archived.revision);
+    const promoted = await promoteInboxItem(restored.id, {
+      expectedRevision: restored.revision,
+      title: "验证发布想法",
+      acceptanceCriteria: ["可以确认发布流程结果"],
+      addToToday: false,
+    });
+    dashboard = await getDashboardState();
+    expect(promoted.id).toBe(captured.id);
+    expect(promoted.capturedText).toBe("先记下这个发布想法");
+    expect(dashboard.tasks.some((item) => item.id === captured.id)).toBe(true);
+    expect(dashboard.inboxItems?.some((item) => item.id === captured.id)).toBe(false);
+    await deleteTask(captured.id);
   });
 
   it("opens only allowlisted Feishu HTTPS links", async () => {
@@ -120,12 +159,26 @@ describe("browser fallback state", () => {
       priority: created.priority,
       codexProjectId: project!.id,
     });
-    const started = await startCodexTask(bound.id, bound.revision);
+    const planning = await startCodexPlanning(bound.id, bound.revision);
+    expect(planning.workflowState).toBe("defining");
+    let runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
+    expect(runtime?.mode).toBe("planning");
+    const stoppedPlanning = await interruptCodexTask(planning.id, planning.revision);
+    expect(stoppedPlanning.workflowState).toBe("defining");
+
+    const ready = await saveCodexTaskDefinition(
+      stoppedPlanning.id,
+      stoppedPlanning.revision,
+      ["浏览器预览可以启动并跟踪 Codex"],
+      true,
+    );
+    const started = await startCodexTask(ready.id, ready.revision);
     expect(started.workflowState).toBe("executing");
     expect(started.codexThreadId).toMatch(/^[0-9a-f-]{36}$/);
     expect("workspacePath" in started).toBe(false);
-    let runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
+    runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
     expect(runtime?.state).toBe("running");
+    expect(runtime?.mode).toBe("execution");
     expect(runtime?.turnId).toBeTruthy();
 
     const anotherProject = (await getDashboardState()).codexProjects?.find((item) => item.id !== project!.id);

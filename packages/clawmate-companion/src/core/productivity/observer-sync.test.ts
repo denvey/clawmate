@@ -20,6 +20,35 @@ const device: ObserverDeviceInfo = {
   timezone: "Asia/Shanghai",
 };
 
+test("observer snapshots expose inbox captures without counting or recommending them as tasks", async () => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-observer-inbox-"));
+  const runtime = createProductivityRuntime({ agentId: "observer-inbox-agent", rootDir });
+  const service = new ObserverSyncService({ agentId: "observer-inbox-agent", rootDir, runtime });
+  const initial = await service.getSnapshot(device);
+  const response = await service.pushActions(device, [{
+    eventId: "capture-inbox",
+    deviceId: device.deviceId,
+    baseRevision: initial.revision,
+    createdAt: "2026-08-25T09:00:00.000Z",
+    action: {
+      type: "task.create" as const,
+      clientTaskId: "desktop-inbox-item",
+      title: "之后研究一下发布检查",
+      lifecycleStage: "inbox" as const,
+      capturedText: "之后研究一下发布检查",
+      capturedAt: "2026-08-25T09:00:00.000Z",
+    },
+  }]);
+
+  assert.equal(response.acknowledgements[0].status, "applied");
+  assert.equal(response.snapshot.tasks.length, 1);
+  assert.equal(response.snapshot.tasks[0].lifecycleStage, "inbox");
+  assert.equal(response.snapshot.dailySummary.unfinished, 0);
+  assert.equal(response.snapshot.dailySummary.overdue, 0);
+  assert.equal(response.snapshot.recommendations.length, 0);
+  assert.equal(response.snapshot.classificationJobs.length, 0);
+});
+
 test("observer sync applies ordered actions, deduplicates events, and reports conflicts", async () => {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "xinmo-observer-"));
   const runtime = createProductivityRuntime({ agentId: "observer-agent", rootDir });

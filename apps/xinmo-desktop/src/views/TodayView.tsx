@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { CalendarCheck, ChevronRight, ListTodo, Plus, ShieldCheck, Sparkles } from "lucide-react";
+import { CalendarCheck, ChevronRight, Inbox as InboxIcon, ListTodo, Plus, ShieldCheck } from "lucide-react";
 import {
   convertLegacyTimeEntry,
-  createTask,
   endLegacyTimeEntry,
-  improveTaskDraft,
   openExternalUrl,
   syncNow,
   toggleTask,
@@ -17,10 +15,12 @@ import type { ActionRunner } from "../lib/actions";
 import { useConfirmation } from "../components/Confirmation";
 import { DailyCandidates } from "../components/DailyCandidates";
 import { FocusCard } from "../components/FocusCard";
+import { InboxView } from "../components/InboxDrawer";
 import { LegacyTimeEntryBanner, isDuplicateLegacyTimer } from "../components/LegacyBanner";
+import { QuickCapture, type QuickCaptureHandle } from "../components/QuickCapture";
 import { TaskRow } from "../components/TaskRow";
 import { DailyPlanEditor } from "../components/TaskEditor";
-import type { DashboardState, DesktopTask, TaskDraftImprovement } from "../types";
+import type { DashboardState, DesktopTask } from "../types";
 
 function DailyProgress({ dashboard }: { dashboard: DashboardState }) {
   const summary = dashboard.dailySummary;
@@ -48,24 +48,26 @@ function DailyProgress({ dashboard }: { dashboard: DashboardState }) {
   );
 }
 
-export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, onStartTask, onPause, onResume, onEnd }: {
+export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, onCreateTask = () => {}, onOpenInbox, onStartTask, onPause, onResume, onEnd, quickAddRequest }: {
   dashboard: DashboardState;
   busy: boolean;
   run: ActionRunner;
   onOpenSettings: () => void;
   onOpenTask: (id: string) => void;
+  onCreateTask?: () => void;
+  onOpenInbox?: () => void;
   onStartTask: (task: DesktopTask) => void;
   onPause: () => void;
   onResume: () => void;
   onEnd: () => void;
+  quickAddRequest?: number;
 }) {
   const confirm = useConfirmation();
-  const [newTask, setNewTask] = useState("");
-  const [taskImprovement, setTaskImprovement] = useState<TaskDraftImprovement>();
-  const [improvingTask, setImprovingTask] = useState(false);
+  const [localInboxOpen, setLocalInboxOpen] = useState(false);
   const [planEditorOpen, setPlanEditorOpen] = useState(false);
   const [completedOpen, setCompletedOpen] = useState(true);
-  const newTaskInputRef = useRef<HTMLInputElement>(null);
+  const quickCaptureRef = useRef<QuickCaptureHandle>(null);
+  const inboxItems = dashboard.inboxItems ?? [];
   const activeTasks = dashboard.tasks.filter((task) => task.status !== "completed" && task.status !== "cancelled");
   const plannedIds = dashboard.dailyPlan?.taskIds ?? dashboard.dailySummary.plannedTaskIds;
   const todayTasks = plannedIds.map((id) => dashboard.tasks.find((task) => task.id === id)).filter((task): task is DesktopTask => Boolean(task));
@@ -118,6 +120,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     detail: candidateCount > 0 || unplannedActiveTasks.length > 0 || pendingClassificationCount > 0 || pendingAcceptanceCount > 0
       ? [
           candidateCount > 0 ? `AI 建议 ${candidateCount}` : undefined,
+          inboxItems.length > 0 ? `收件箱 ${inboxItems.length}` : undefined,
           `未加入今日 ${unplannedActiveTasks.length}`,
           pendingClassificationCount > 0 ? `待确认归属 ${pendingClassificationCount}` : undefined,
           pendingAcceptanceCount > 0 ? `待验收 ${pendingAcceptanceCount}` : undefined,
@@ -193,55 +196,24 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
     }
   };
 
-  const submitTask = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const title = newTask.trim();
-    if (!title) return;
-    const completed = await run(
-      "create-task",
-      () => createTask(title, { addToToday: true }),
-      "任务已加入今日，目标路径将在后台归类",
-    );
-    if (completed) {
-      setNewTask("");
-      setTaskImprovement(undefined);
-    }
-  };
-
-  const improveTask = async () => {
-    const title = newTask.trim();
-    if (!title || improvingTask) return;
-    let improvement: TaskDraftImprovement | undefined;
-    setImprovingTask(true);
-    const completed = await run(
-      "improve-task-draft",
-      async () => { improvement = await improveTaskDraft(title); },
-      "任务草稿已由 AI 完善",
-    );
-    setImprovingTask(false);
-    if (!completed || !improvement) return;
-    setNewTask(improvement.title);
-    setTaskImprovement(improvement);
-    window.requestAnimationFrame(() => newTaskInputRef.current?.focus());
-  };
-
-  const adoptBreakdown = async () => {
-    const steps = taskImprovement?.suggestedSteps ?? [];
-    if (steps.length < 2) return;
-    const completed = await run(
-      "create-task-breakdown",
-      async () => {
-        for (const step of steps) await createTask(step, { addToToday: true });
-      },
-      `已拆成 ${steps.length} 项今日任务，目标路径将在后台归类`,
-    );
-    if (completed) {
-      setNewTask("");
-      setTaskImprovement(undefined);
-    }
-  };
-
   const activeFrogCount = activeTodayTasks.filter((task) => task.tier === "frog").length;
+
+  const openInbox = () => {
+    if (onOpenInbox) onOpenInbox();
+    else setLocalInboxOpen(true);
+  };
+
+  if (localInboxOpen) {
+    return (
+      <InboxView
+        dashboard={dashboard}
+        busy={busy}
+        run={run}
+        onClose={() => setLocalInboxOpen(false)}
+        onOpenTask={onOpenTask}
+      />
+    );
+  }
 
   return (
     <>
@@ -268,59 +240,24 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
         onPause={onPause}
         onResume={onResume}
         onEnd={onEnd}
-        onNeedTask={() => newTaskInputRef.current?.focus()}
+        onNeedTask={() => quickCaptureRef.current?.focus()}
         supervisionSlot={state === "focusing" ? supervisionPanel(true) : undefined}
       />
 
       {state !== "planning" && <div className="day-band"><DailyProgress dashboard={dashboard} /></div>}
 
       <section className="card task-section" aria-labelledby="tasks-heading">
-        <div className="section-heading"><h2 id="tasks-heading">今日任务</h2><span className="count-label">{pendingAcceptanceCount > 0 ? `${pendingAcceptanceCount} 待验收 · ` : ""}{activeFrogCount > 0 ? `${activeFrogCount} 只青蛙 · ` : ""}{activeTodayTasks.length} 未完成</span></div>
-        <form className="quick-add" onSubmit={submitTask}>
-          <Plus size={16} />
-          <input
-            ref={newTaskInputRef}
-            value={newTask}
-            onChange={(event) => {
-              setNewTask(event.target.value);
-              setTaskImprovement(undefined);
-            }}
-            placeholder="输入任务，可先让 AI 写清楚"
-            aria-label="任务标题"
-          />
-          <button
-            type="button"
-            className={`quick-add-ai ${improvingTask ? "is-loading" : ""}`}
-            onClick={() => void improveTask()}
-            disabled={busy || improvingTask || !newTask.trim()}
-            aria-label={improvingTask ? "AI 正在完善任务" : "AI 完善任务"}
-            title="润色任务；任务过大时给出拆解建议"
-          >
-            <Sparkles size={13} aria-hidden="true" />
-            <span>{improvingTask ? "完善中" : "AI"}</span>
-          </button>
-          <button className="quick-add-submit" type="submit" disabled={busy || !newTask.trim()}>添加</button>
-        </form>
-        {taskImprovement && taskImprovement.suggestedSteps.length > 1 && (
-          <div className="quick-add-assist" aria-live="polite">
-            <div className="quick-add-assist__intro">
-              <Sparkles size={14} aria-hidden="true" />
-              <span>
-                <strong>这项任务值得拆开</strong>
-                <small>{taskImprovement.reason ?? "拆成独立动作后，更容易开始和验收。"}</small>
-              </span>
-            </div>
-            <ol>
-              {taskImprovement.suggestedSteps.map((step) => <li key={step}>{step}</li>)}
-            </ol>
-            <div className="quick-add-assist__actions">
-              <button type="button" onClick={() => setTaskImprovement(undefined)} disabled={busy}>保留单项</button>
-              <button type="button" className="is-primary" onClick={() => void adoptBreakdown()} disabled={busy}>
-                拆成 {taskImprovement.suggestedSteps.length} 项
-              </button>
-            </div>
-          </div>
-        )}
+        <div className="section-heading">
+          <h2 id="tasks-heading">今日任务</h2>
+          <span className="count-label">{pendingAcceptanceCount > 0 ? `${pendingAcceptanceCount} 待验收 · ` : ""}{activeFrogCount > 0 ? `${activeFrogCount} 只青蛙 · ` : ""}{activeTodayTasks.length} 未完成</span>
+        </div>
+        <QuickCapture
+          ref={quickCaptureRef}
+          busy={busy}
+          run={run}
+          onCreateTask={onCreateTask}
+          focusRequest={quickAddRequest}
+        />
         <div className="task-list">
           {activeTodayTasks.map((task) => (
             <TaskRow
@@ -341,7 +278,9 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
               <strong>{unplannedActiveTasks.length > 0 ? "今天还没安排任务" : "今天还没有待执行任务"}</strong>
               <span>{unplannedActiveTasks.length > 0
                 ? `待办池还有 ${unplannedActiveTasks.length} 项未完成任务，选好后即可开始。`
-                : "直接在上方添加任务，保存后会自动加入今天。"}</span>
+                : inboxItems.length > 0
+                  ? "收件箱里已有想法，整理并确认后再加入今天。"
+                  : "直接在上方添加任务，保存后会自动加入今天。"}</span>
             </div>
           )}
         </div>
@@ -383,7 +322,17 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
       {planEditorOpen && (
         <DailyPlanEditor
           dashboard={dashboard}
-          candidatesSlot={<DailyCandidates dashboard={dashboard} busy={busy} run={run} onOpenTask={onOpenTask} />}
+          candidatesSlot={<>
+            <button type="button" className="plan-inbox-entry plan-create-task-entry" onClick={() => { setPlanEditorOpen(false); onCreateTask(); }}>
+              <Plus size={16} /><span><strong>新建任务</strong><small>直接填写定义，保存后加入今天</small></span><ChevronRight size={15} />
+            </button>
+            {inboxItems.length > 0 && (
+              <button type="button" className="plan-inbox-entry" onClick={() => { setPlanEditorOpen(false); openInbox(); }}>
+                <InboxIcon size={16} /><span><strong>收件箱 {inboxItems.length}</strong><small>挑选想法，整理后加入今天</small></span><ChevronRight size={15} />
+              </button>
+            )}
+            <DailyCandidates dashboard={dashboard} busy={busy} run={run} onOpenTask={onOpenTask} />
+          </>}
           onClose={() => setPlanEditorOpen(false)}
           onSaved={async () => { setPlanEditorOpen(false); await run("save-task-manager", async () => undefined, "任务设置已保存"); }}
           onDeleted={async (task) => { await run(`task-manager-deleted-${task.id}`, task.provider === "feishu" ? syncNow : async () => undefined, task.provider === "feishu" ? "飞书任务已删除" : "任务已删除"); }}

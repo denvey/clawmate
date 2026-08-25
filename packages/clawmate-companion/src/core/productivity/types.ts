@@ -38,6 +38,7 @@ export type ObjectiveStatus = "draft" | "active" | "completed" | "paused" | "can
 export type KeyResultStatus = "active" | "completed" | "paused" | "cancelled";
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskPriority = 0 | 1 | 2 | 3;
+export type WorkItemStage = "inbox" | "task" | "archived";
 export type TaskWorkflowState =
   | "defining"
   | "ready"
@@ -134,6 +135,12 @@ export interface Task extends VersionedEntity {
   managedTaskListId?: string;
   parentTaskId?: string;
   title: string;
+  /** Capture and task share one durable identity; existing records default to task. */
+  lifecycleStage?: WorkItemStage;
+  /** Immutable raw text captured before AI or human task definition. */
+  capturedText?: string;
+  capturedAt?: IsoDateTime;
+  archivedAt?: IsoDateTime;
   description?: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -330,6 +337,8 @@ export interface ApplySupervisionScheduleInput {
 }
 
 export interface TaskQuery {
+  /** Ordinary task reads default to ["task"]; snapshots opt into every stage. */
+  lifecycleStages?: WorkItemStage[];
   statuses?: TaskStatus[];
   dueBefore?: IsoDateTime;
   dueAfter?: IsoDateTime;
@@ -343,6 +352,10 @@ export interface TaskQuery {
 
 export interface CreateTaskInput {
   title: string;
+  lifecycleStage?: WorkItemStage;
+  capturedText?: string;
+  capturedAt?: IsoDateTime;
+  archivedAt?: IsoDateTime;
   idempotencyKey?: string;
   description?: string;
   listId?: string;

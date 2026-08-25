@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Link2, Plus, RotateCcw, Save, Search, Trash2, X } from "lucide-react";
-import { acceptTask, deleteTask, endFocusSession, endLegacyTimeEntry, pickAndRegisterCodexProject, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
+import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Link2, ListChecks, Play, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
+import { acceptTask, createTask, deleteTask, endFocusSession, endLegacyTimeEntry, improveTaskDraft, pickAndRegisterCodexProject, saveCodexTaskDefinition, startCodexPlanning, startCodexTask, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputToStartIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
 import { taskExternalTarget } from "../lib/external-links";
 import { useConfirmation } from "./Confirmation";
 import { DatePickerField, NumberStepperField, SelectField } from "./FormControls";
-import type { CodexProject, DashboardState, DesktopTask } from "../types";
+import type { CodexProject, DashboardState, DesktopTask, TaskDraftImprovement } from "../types";
 
 export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStatusChanged, candidatesSlot }: {
   dashboard: DashboardState;
@@ -634,6 +634,8 @@ function TaskLinkPicker({
 export function TaskEditor({
   task,
   dashboard,
+  creating = false,
+  addToTodayOnCreate = false,
   onClose,
   onSaved,
   onDeleted,
@@ -643,6 +645,8 @@ export function TaskEditor({
 }: {
   task: DesktopTask;
   dashboard: DashboardState;
+  creating?: boolean;
+  addToTodayOnCreate?: boolean;
   onClose: () => void;
   onSaved: (task: DesktopTask) => Promise<void>;
   onDeleted: (task: DesktopTask) => Promise<void>;
@@ -652,6 +656,10 @@ export function TaskEditor({
 }) {
   const confirm = useConfirmation();
   const [title, setTitle] = useState(task.title);
+  const [description, setDescription] = useState(task.description ?? "");
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState(() => (
+    (task.acceptanceCriteria ?? []).length > 0 ? [...task.acceptanceCriteria!] : [""]
+  ));
   const [priority, setPriority] = useState(() => (
     Number.isInteger(task.priority) && task.priority >= 0 && task.priority <= 3 ? task.priority : 1
   ));
@@ -669,7 +677,10 @@ export function TaskEditor({
   const [codexProjects, setCodexProjects] = useState(dashboard.codexProjects ?? []);
   const [codexProjectId, setCodexProjectId] = useState(task.codexProjectId ?? "");
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"save" | "ready" | "planning" | "start" | "ai">();
   const [error, setError] = useState<string>();
+  const [aiNote, setAiNote] = useState<string>();
+  const [aiPreview, setAiPreview] = useState<TaskDraftImprovement>();
   const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(
     task.plannedStartAt || task.plannedEndAt
     || (task.blockedByTaskIds ?? []).length > 0
@@ -712,6 +723,11 @@ export function TaskEditor({
   const alignmentSummary = selectedProject?.title ?? (selectedKeyResult ? "已选择目标路径" : "目标待确认");
   const advancedSummary = `${planningSummary} · ${alignmentSummary}${linkCount > 0 ? ` · ${linkCount} 项关联` : ""}`;
   const plannedAfterDue = Boolean(dueAt && plannedEndAt && plannedEndAt > dueAt);
+  const normalizedCriteria = [...new Set(acceptanceCriteria.map((item) => item.trim()).filter(Boolean))];
+  const hasDefinitionContent = Boolean(description.trim() || normalizedCriteria.length > 0);
+  const definitionLocked = task.workflowState === "executing"
+    || task.workflowState === "awaiting_acceptance"
+    || task.workflowState === "accepted";
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !busy) onClose();
@@ -720,24 +736,35 @@ export function TaskEditor({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [busy, onClose]);
 
-  const save = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const persist = async (intent: "save" | "ready" | "planning" | "start") => {
     const normalizedTitle = title.trim();
     if (!normalizedTitle) {
       setError("任务标题不能为空");
-      return;
+      return undefined;
     }
     if (plannedStartAt && plannedEndAt && plannedEndAt < plannedStartAt) {
       setError("计划完成日期不能早于计划开始日期");
-      return;
+      return undefined;
+    }
+    if ((intent === "ready" || intent === "start") && normalizedCriteria.length === 0) {
+      setError("保存为待执行前，至少添加一条验收标准");
+      return undefined;
+    }
+    if ((intent === "planning" || intent === "start") && !codexProjectId) {
+      setCodexOpen(true);
+      setError("请先选择 Codex 工作目录");
+      return undefined;
     }
     setBusy(true);
+    setBusyAction(intent);
     setError(undefined);
+    let createdTaskId: string | undefined;
+    let initializedCreatedTask = false;
     try {
-      const saved = await updateTask(task.id, {
-        expectedRevision: baseRevision,
+      const taskUpdate = (expectedRevision: number) => ({
+        expectedRevision,
         title: normalizedTitle,
-        description: task.description,
+        description,
         priority,
         dueAt: dateInputToIso(dueAt),
         plannedStartAt: dateInputToStartIso(plannedStartAt) ?? "",
@@ -750,11 +777,99 @@ export function TaskEditor({
         projectId: projectId || undefined,
         codexProjectId: codexProjectId || null,
       });
+      let saved: DesktopTask;
+      if (creating) {
+        saved = await createTask(normalizedTitle, {
+          projectId: projectId || undefined,
+          keyResultId: keyResultId || undefined,
+          addToToday: addToTodayOnCreate,
+        });
+        createdTaskId = saved.id;
+        saved = await updateTask(saved.id, taskUpdate(saved.revision));
+        initializedCreatedTask = true;
+      } else {
+        saved = await updateTask(task.id, taskUpdate(baseRevision));
+      }
+      const originalCriteria = [...new Set((task.acceptanceCriteria ?? []).map((item) => item.trim()).filter(Boolean))];
+      const definitionChanged = JSON.stringify(originalCriteria) !== JSON.stringify(normalizedCriteria);
+      if (definitionChanged || intent === "ready" || intent === "start") {
+        saved = await saveCodexTaskDefinition(
+          saved.id,
+          saved.revision,
+          normalizedCriteria,
+          intent === "ready" || intent === "start",
+        );
+      }
+      if (intent === "planning") {
+        saved = await startCodexPlanning(saved.id, saved.revision);
+        onOpenCodex(saved);
+      } else if (intent === "start") {
+        saved = await startCodexTask(saved.id, saved.revision);
+        onOpenCodex(saved);
+      }
       await onSaved(saved);
+      return saved;
+    } catch (reason) {
+      if (createdTaskId && !initializedCreatedTask) {
+        try { await deleteTask(createdTaskId, "local"); } catch { /* Best-effort rollback of an incomplete draft. */ }
+      }
+      setError(reason instanceof Error ? reason.message : String(reason));
+      return undefined;
+    } finally {
+      setBusy(false);
+      setBusyAction(undefined);
+    }
+  };
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await persist("save");
+  };
+
+  const clearAiSuggestion = () => {
+    setAiPreview(undefined);
+    setAiNote(undefined);
+  };
+
+  const applyAiImprovement = (improvement: TaskDraftImprovement, mode: "fill" | "optimize") => {
+    setTitle(improvement.title);
+    setDescription(improvement.description);
+    setAcceptanceCriteria(improvement.acceptanceCriteria.length > 0 ? [...improvement.acceptanceCriteria] : [""]);
+    setAiPreview(undefined);
+    setAiNote(improvement.reason ?? (mode === "fill"
+      ? "AI 已补齐任务说明和验收标准，请确认后再保存或开始执行。"
+      : "AI 优化建议已应用，请确认后再保存或开始执行。"));
+  };
+
+  const improveDefinition = async () => {
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle) {
+      setError("请先填写任务标题");
+      return;
+    }
+    setBusy(true);
+    setBusyAction("ai");
+    setError(undefined);
+    setAiNote(undefined);
+    setAiPreview(undefined);
+    try {
+      const isReoptimization = hasDefinitionContent;
+      const improvement = await improveTaskDraft({
+        title: normalizedTitle,
+        description: description.trim() || undefined,
+        acceptanceCriteria: normalizedCriteria,
+      });
+      if (isReoptimization) {
+        setAiPreview(improvement);
+        setAiNote(improvement.reason ?? "AI 已基于当前内容生成优化建议，确认后才会替换。");
+      } else {
+        applyAiImprovement(improvement, "fill");
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
+      setBusyAction(undefined);
     }
   };
 
@@ -882,8 +997,8 @@ export function TaskEditor({
       <section className="task-editor" role="dialog" aria-modal="true" aria-labelledby="task-editor-title">
         <header className="task-editor__header">
           <div>
-            <span className="section-kicker">任务详情</span>
-            <h2 id="task-editor-title">编辑任务</h2>
+            <span className="section-kicker">{creating ? "今日任务" : "任务详情"}</span>
+            <h2 id="task-editor-title">{creating ? "新建任务" : "编辑任务"}</h2>
           </div>
           <div className="task-editor__header-actions">
             {task.codexThreadId && (
@@ -906,7 +1021,10 @@ export function TaskEditor({
         <form onSubmit={save}>
           <label className="editor-field">
             <span>标题</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={500} autoFocus />
+            <input value={title} onChange={(event) => {
+              setTitle(event.target.value);
+              clearAiSuggestion();
+            }} maxLength={500} autoFocus />
           </label>
           <fieldset className="editor-field priority-field">
             <legend>优先级</legend>
@@ -945,6 +1063,123 @@ export function TaskEditor({
               disabled={busy}
             />
           </div>
+          <section className="task-definition" aria-labelledby="task-definition-title">
+            <header className="task-definition__header">
+              <span>
+                <strong id="task-definition-title">执行定义</strong>
+                <small>说明做什么，并写下完成后如何判断。</small>
+              </span>
+              {!definitionLocked && (
+                <button type="button" className="text-button task-definition__ai" onClick={() => void improveDefinition()} disabled={busy || !title.trim()}>
+                  <Sparkles size={14} />{busyAction === "ai"
+                    ? hasDefinitionContent ? "优化中" : "补齐中"
+                    : hasDefinitionContent ? "AI 再优化" : "AI 补齐"}
+                </button>
+              )}
+            </header>
+            <label className="editor-field">
+              <span>任务说明</span>
+              <textarea
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  clearAiSuggestion();
+                }}
+                rows={4}
+                maxLength={5_000}
+                placeholder="补充范围、背景、约束和期望结果；暂时不清楚也可以去 Codex 规划。"
+                disabled={busy || definitionLocked}
+              />
+            </label>
+            <div className="acceptance-definition" role="group" aria-labelledby="acceptance-definition-title">
+              <div className="acceptance-definition__heading">
+                <span>
+                  <strong id="acceptance-definition-title">验收标准</strong>
+                  <small>至少一条可观察、可核对的结果，才能进入待执行。</small>
+                </span>
+                {!definitionLocked && (
+                  <button type="button" className="text-button" onClick={() => {
+                    setAcceptanceCriteria((current) => [...current, ""]);
+                    clearAiSuggestion();
+                  }} disabled={busy || acceptanceCriteria.length >= 20}>
+                    <Plus size={13} />添加标准
+                  </button>
+                )}
+              </div>
+              <div className="acceptance-definition__list">
+                {acceptanceCriteria.map((criterion, index) => (
+                  <div className="acceptance-definition__item" key={index}>
+                    <span aria-hidden="true">{index + 1}</span>
+                    <input
+                      aria-label={`验收标准 ${index + 1}`}
+                      value={criterion}
+                      onChange={(event) => {
+                        setAcceptanceCriteria((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item));
+                        clearAiSuggestion();
+                      }}
+                      maxLength={500}
+                      placeholder="例如：保存后可从执行看板启动，并打开绑定的 Codex 会话"
+                      disabled={busy || definitionLocked}
+                    />
+                    {!definitionLocked && (
+                      <button
+                        type="button"
+                        className="icon-button acceptance-definition__remove"
+                        aria-label={`删除验收标准 ${index + 1}`}
+                        title="删除这条标准"
+                        disabled={busy}
+                        onClick={() => {
+                          setAcceptanceCriteria((current) => current.length === 1 ? [""] : current.filter((_, itemIndex) => itemIndex !== index));
+                          clearAiSuggestion();
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+            {aiNote && <p className="task-definition__ai-note"><Sparkles size={13} />{aiNote}</p>}
+            {aiPreview && (
+              <section className="task-definition__ai-preview" aria-label="AI 优化预览">
+                <header>
+                  <span>
+                    <strong>AI 优化建议</strong>
+                    <small>以下是完整替换稿；确认前不会修改当前内容。</small>
+                  </span>
+                </header>
+                <div className="task-definition__ai-diff">
+                  <div>
+                    <strong>标题</strong>
+                    <p><small>当前</small>{title}</p>
+                    <p className="is-suggested"><small>建议</small>{aiPreview.title}</p>
+                  </div>
+                  <div>
+                    <strong>任务说明</strong>
+                    <p><small>当前</small>{description.trim() || "尚未填写"}</p>
+                    <p className="is-suggested"><small>建议</small>{aiPreview.description}</p>
+                  </div>
+                  <div>
+                    <strong>验收标准</strong>
+                    <div className="task-definition__criteria-diff">
+                      <span><small>当前</small>{normalizedCriteria.length > 0
+                        ? <ol>{normalizedCriteria.map((criterion) => <li key={criterion}>{criterion}</li>)}</ol>
+                        : <em>尚未填写</em>}</span>
+                      <span className="is-suggested"><small>建议</small><ol>{aiPreview.acceptanceCriteria.map((criterion) => <li key={criterion}>{criterion}</li>)}</ol></span>
+                    </div>
+                  </div>
+                </div>
+                <footer>
+                  <button type="button" className="text-button" onClick={() => {
+                    setAiPreview(undefined);
+                    setAiNote("已保留当前内容，你可以继续编辑或重新生成。");
+                  }}>暂不采用</button>
+                  <button type="button" className="ready-task" onClick={() => applyAiImprovement(aiPreview, "optimize")}>应用优化</button>
+                </footer>
+              </section>
+            )}
+          </section>
           <details
             className="codex-settings"
             open={codexOpen}
@@ -953,8 +1188,8 @@ export function TaskEditor({
             <summary>
               <Code2 size={15} aria-hidden="true" />
               <span>
-                <strong>Codex 执行</strong>
-                <small>{selectedCodexProject?.name ?? (task.codexThreadId ? "已关联会话，待确认工作目录" : "启动前再选择工作目录")}</small>
+                <strong>Codex 工作台</strong>
+                <small>{selectedCodexProject?.name ?? (task.codexThreadId ? "已关联会话，待确认工作目录" : "可先规划，再从同一会话执行")}</small>
               </span>
             </summary>
             <div className="codex-settings__body">
@@ -988,12 +1223,23 @@ export function TaskEditor({
                   : selectedCodexProject
                     ? <small className="codex-project-picker__hint" title={selectedCodexProject.workspacePath}>{selectedCodexProject.workspacePath}</small>
                     : <small className="codex-project-picker__hint is-warning">未选择工作目录时仍可保存任务，但不能启动 Codex。</small>}
-              <div className="codex-binding-row">
+              {!creating && <div className="codex-binding-row">
                 <span><strong>心魔 taskId</strong><small>{task.codexThreadId ? "已关联 Codex 主任务" : "复制后可用于建立关联"}</small></span>
                 <code title={task.id}>{task.id}</code>
                 <button type="button" className="text-button" onClick={() => void copyTaskId()} disabled={busy} aria-label="复制心魔 taskId">
                   <Copy size={14} />{taskIdCopied ? "已复制" : "复制"}
                 </button>
+              </div>}
+              <div className="codex-workbench-actions">
+                <p>规划会绑定当前心魔任务并打开 Codex；确认定义后，执行继续复用同一条主会话，心魔会持续跟踪状态。</p>
+                <div>
+                  <button type="button" className="codex-plan-task" onClick={() => void persist("planning")} disabled={busy || !codexProjectId || definitionLocked}>
+                    <ListChecks size={15} />{busyAction === "planning" ? "正在打开" : task.codexThreadId ? "回 Codex 继续规划" : "去 Codex 规划"}
+                  </button>
+                  <button type="button" className="codex-start-task" onClick={() => void persist("start")} disabled={busy || !codexProjectId || normalizedCriteria.length === 0 || definitionLocked}>
+                    <Play size={15} />{busyAction === "start" ? "正在启动" : task.codexThreadId ? "保存并继续执行" : "保存并开始 Codex"}
+                  </button>
+                </div>
               </div>
             </div>
           </details>
@@ -1091,7 +1337,7 @@ export function TaskEditor({
               </section>
             </div>
           </details>
-          {(task.classificationStatus !== "classified" || task.classificationReason) && (
+          {!creating && (task.classificationStatus !== "classified" || task.classificationReason) && (
             <div className={`classification-note status-${task.classificationStatus}`}>
               <Compass size={15} /><span>{task.classificationStatus === "classifying" ? "AI 正在归类" : task.classificationStatus === "failed" ? "AI 归类暂时失败，可展开“排期与任务归属”手动选择" : "目标路径待确认，可展开设置或等待 AI 归类"}{task.classificationReason ? ` · ${task.classificationReason}` : ""}</span>
             </div>
@@ -1129,13 +1375,19 @@ export function TaskEditor({
           )}
           {error && <div className="editor-error" role="alert">{error}</div>}
           <footer className="task-editor__actions">
-            <button type="button" className="icon-button delete-task" onClick={remove} disabled={busy} aria-label={task.provider === "feishu" ? "删除飞书任务" : "删除任务"} title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}>
+            {!creating && <button type="button" className="icon-button delete-task" onClick={remove} disabled={busy} aria-label={task.provider === "feishu" ? "删除飞书任务" : "删除任务"} title={task.provider === "feishu" ? "删除飞书任务" : "删除任务"}>
               <Trash2 size={17} />
-            </button>
+            </button>}
             <button type="submit" className="save-task" disabled={busy || !title.trim()}>
               <Save size={16} />
-              <span>{busy ? "保存中" : "保存"}</span>
+              <span>{busy ? "保存中" : creating ? "创建任务" : "保存"}</span>
             </button>
+            {!definitionLocked && (
+              <button type="button" className="ready-task" onClick={() => void persist("ready")} disabled={busy || !title.trim() || normalizedCriteria.length === 0}>
+                <ListChecks size={16} />
+                <span>{busyAction === "ready" ? "保存中" : creating ? "创建为待执行" : "保存为待执行"}</span>
+              </button>
+            )}
           </footer>
         </form>
       </section>
