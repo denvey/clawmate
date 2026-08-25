@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "surface": "mixed",
+  "environment": "local",
+  "source": {
+    "include": [
+      "apps/xinmo-desktop/package.json",
+      "apps/xinmo-desktop/src/App.tsx",
+      "apps/xinmo-desktop/src/App.test.tsx",
+      "apps/xinmo-desktop/src/lib/backend.ts",
+      "apps/xinmo-desktop/src/lib/backend.test.ts",
+      "apps/xinmo-desktop/src/lib/execution-board.ts",
+      "apps/xinmo-desktop/src/lib/execution-board.test.ts",
+      "apps/xinmo-desktop/src/lib/execution-timeline.ts",
+      "apps/xinmo-desktop/src/lib/execution-timeline.test.ts",
+      "apps/xinmo-desktop/src/styles/execution.css",
+      "apps/xinmo-desktop/src/types.ts",
+      "apps/xinmo-desktop/src/views/ExecutionView.tsx",
+      "apps/xinmo-desktop/src/views/ExecutionView.test.tsx",
+      "apps/xinmo-desktop/src/views/TodayView.tsx",
+      "apps/xinmo-desktop/src-tauri/Cargo.toml",
+      "apps/xinmo-desktop/src-tauri/Cargo.lock",
+      "apps/xinmo-desktop/src-tauri/src/codex_controller.rs",
+      "apps/xinmo-desktop/src-tauri/src/lib.rs",
+      "apps/xinmo-desktop/src-tauri/src/sync.rs",
+      "apps/xinmo-desktop/src-tauri/tauri.conf.json",
+      "packages/clawmate-companion/src/core/productivity/**",
+      "openspec/changes/add-xinmo-codex-session-controller/**",
+      ".openatdd/requirements/xinmo-codex-session-controller-dnd.md",
+      ".openatdd/tasks/xinmo-codex-session-controller-dnd/finalization.manifest.json"
+    ],
+    "exclude": [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/target/**",
+      "**/coverage/**"
+    ]
+  },
+  "preflight": {
+    "scope": "project",
+    "reason": "The approved controller journey uses a deterministic fake Codex App Server plus local React, SQLite, and Rust harnesses; it does not require a live Codex account or Provider."
+  },
+  "dryRun": {
+    "commands": [
+      {
+        "id": "controller-openspec-strict",
+        "argv": ["npx", "openspec", "validate", "add-xinmo-codex-session-controller", "--strict"]
+      }
+    ],
+    "checkHttpLinks": false
+  },
+  "checks": [
+    {
+      "id": "focused",
+      "scope": "focused",
+      "commands": [
+        {
+          "id": "controller-desktop-tests",
+          "argv": [
+            "npm",
+            "test",
+            "--workspace",
+            "@xinmo/desktop",
+            "--",
+            "src/lib/backend.test.ts",
+            "src/lib/execution-board.test.ts",
+            "src/lib/execution-timeline.test.ts",
+            "src/views/ExecutionView.test.tsx"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "module",
+      "scope": "module",
+      "commands": [
+        {
+          "id": "desktop-tests",
+          "argv": ["npm", "test", "--workspace", "@xinmo/desktop"]
+        },
+        {
+          "id": "desktop-build",
+          "argv": ["npm", "run", "build", "--workspace", "@xinmo/desktop"]
+        },
+        {
+          "id": "rust-format",
+          "argv": ["cargo", "fmt", "--manifest-path", "apps/xinmo-desktop/src-tauri/Cargo.toml", "--", "--check"]
+        }
+      ]
+    },
+    {
+      "id": "broad",
+      "scope": "broad",
+      "commands": [
+        {
+          "id": "all-tests",
+          "argv": ["npm", "test"]
+        },
+        {
+          "id": "all-typechecks",
+          "argv": ["npm", "run", "typecheck"]
+        },
+        {
+          "id": "tauri-rust-tests",
+          "argv": ["cargo", "test", "--manifest-path", "apps/xinmo-desktop/src-tauri/Cargo.toml"]
+        },
+        {
+          "id": "plugin-consistency",
+          "argv": ["npm", "run", "clawmate:plugin:check"]
+        }
+      ]
+    }
+  ],
+  "uat": {
+    "estimatedRoundTrips": 2,
+    "batches": [
+      {
+        "id": "controller-journey",
+        "name": "Start or resume a bound session, observe runtime state, steer, interrupt, open the same thread, and preserve human approval",
+        "acceptanceIds": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+        "commands": [
+          {
+            "id": "controller-component-journey",
+            "argv": [
+              "npm",
+              "test",
+              "--workspace",
+              "@xinmo/desktop",
+              "--",
+              "src/lib/backend.test.ts",
+              "src/views/ExecutionView.test.tsx"
+            ]
+          }
+        ],
+        "reuseSession": true
+      }
+    ]
+  },
+  "acceptance": {
+    "AC-01": ["check:module", "check:broad", "batch:controller-journey"],
+    "AC-02": ["check:focused", "check:broad", "batch:controller-journey"],
+    "AC-03": ["check:focused", "check:broad", "batch:controller-journey"],
+    "AC-04": ["check:focused", "check:broad", "batch:controller-journey"],
+    "AC-05": ["check:focused", "check:broad", "batch:controller-journey"]
+  },
+  "history": {
+    "mode": "deferred",
+    "overrides": []
+  },
+  "handoff": {
+    "estimatedMinutes": 10
+  },
+  "budgets": {
+    "wallTimeMs": 900000,
+    "commandInvocations": 12,
+    "browserRoundTrips": 2,
+    "evidenceWrites": 32
+  }
+}

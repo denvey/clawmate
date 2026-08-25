@@ -55,7 +55,11 @@ export function SelectField({
         disabled={disabled}
         onValueChange={(nextValue) => onValueChange(nextValue === EMPTY_SELECT_VALUE ? "" : nextValue)}
       >
-        <Select.Trigger className="form-control-trigger app-select__trigger" aria-labelledby={labelId}>
+        <Select.Trigger
+          className="form-control-trigger app-select__trigger"
+          aria-labelledby={labelId}
+          title={selectedOption?.displayLabel ?? selectedOption?.label}
+        >
           <Select.Value>{selectedOption?.displayLabel ?? selectedOption?.label}</Select.Value>
           <Select.Icon className="form-control-trigger__chevron">
             <ChevronDown size={15} aria-hidden="true" />
@@ -75,12 +79,13 @@ export function SelectField({
             <Select.Viewport className="app-select__viewport">
               {visibleGroups.map((group, groupIndex) => (
                 <Select.Group key={`${group.label ?? "default"}-${groupIndex}`} className="app-select__group">
-                  {group.label && <Select.Label className="app-select__label">{group.label}</Select.Label>}
+                  {group.label && <Select.Label className="app-select__label" title={group.label}>{group.label}</Select.Label>}
                   {group.options.map((option) => (
                     <Select.Item
                       key={option.value || EMPTY_SELECT_VALUE}
                       value={option.value || EMPTY_SELECT_VALUE}
                       className="app-select__item"
+                      title={option.label}
                     >
                       <Select.ItemText>{option.label}</Select.ItemText>
                       <Select.ItemIndicator className="app-select__indicator">

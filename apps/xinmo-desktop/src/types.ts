@@ -1,6 +1,7 @@
 export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskTier = "frog" | "habit" | "side";
 export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_acceptance" | "changes_requested" | "accepted";
+export type TaskRuntimeState = "queued" | "running" | "waiting_approval" | "waiting_input" | "interrupted" | "failed" | "completed";
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
 export type FeishuTaskScope = "assigned" | "related";
 export type TaskDeleteScope = "local" | "feishu" | "all";
@@ -21,6 +22,10 @@ export interface DesktopTask {
   priority: number;
   tier: TaskTier;
   dueAt?: string;
+  plannedStartAt?: string;
+  plannedEndAt?: string;
+  blockedByTaskIds?: string[];
+  relatedTaskIds?: string[];
   completedAt?: string;
   estimatedPomodoros?: number;
   completedPomodoros: number;
@@ -35,6 +40,7 @@ export interface DesktopTask {
   originAgentId?: string;
   originChannel?: string;
   codexThreadId?: string;
+  codexProjectId?: string;
   workflowState?: TaskWorkflowState;
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
@@ -64,10 +70,23 @@ export interface DesktopTaskUpdate {
   description?: string;
   priority: number;
   dueAt?: string;
+  plannedStartAt?: string;
+  plannedEndAt?: string;
+  blockedByTaskIds?: string[];
+  relatedTaskIds?: string[];
   estimatedPomodoros?: number;
   objectiveId?: string;
   keyResultId?: string;
   projectId?: string;
+  codexProjectId?: string | null;
+}
+
+export interface CodexProject {
+  id: string;
+  name: string;
+  workspacePath: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DesktopProject {
@@ -98,6 +117,40 @@ export interface DesktopDailyCandidate {
   estimatedPomodoros?: number;
   generatedByAgentId: string;
   revision: number;
+}
+
+export interface DesktopTaskRuntime {
+  taskId: string;
+  state: TaskRuntimeState;
+  updatedAt: string;
+  detail?: string;
+  threadId?: string;
+  turnId?: string;
+}
+
+export interface CodexPendingQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  secret: boolean;
+}
+
+export interface CodexPendingRequest {
+  id: string;
+  taskId: string;
+  threadId: string;
+  turnId: string;
+  kind: "command" | "file_change" | "user_input";
+  summary: string;
+  questions: CodexPendingQuestion[];
+}
+
+export interface CodexControllerSnapshot {
+  status: "offline" | "connecting" | "connected" | "error";
+  detail?: string;
+  binaryPath?: string;
+  runtimes: DesktopTaskRuntime[];
+  pendingRequests: CodexPendingRequest[];
 }
 
 export type FocusSupervisionStatus = "disabled" | "waiting" | "active" | "paused";
@@ -381,6 +434,10 @@ export interface DashboardState {
   planningAgentId: string;
   dataSources: ProductivityDataSources;
   tasks: DesktopTask[];
+  /** Optional live projection supplied by a future local Session Controller. */
+  taskRuntimes?: DesktopTaskRuntime[];
+  codexController?: CodexControllerSnapshot;
+  codexProjects?: CodexProject[];
   projects: DesktopProject[];
   dailyCandidates: DesktopDailyCandidate[];
   goals: DesktopObjective[];

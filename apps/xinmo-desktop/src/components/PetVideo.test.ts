@@ -175,7 +175,7 @@ describe("PetVideo", () => {
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
   });
 
-  it("pre-rolls native alpha frames and atomically replaces the previous clip", () => {
+  it("pre-rolls native alpha frames and hides the retained clip during compositor retirement", () => {
     vi.stubGlobal("navigator", {
       userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
     });
@@ -191,6 +191,7 @@ describe("PetVideo", () => {
     };
     const { container, rerender } = render(createElement(PetVideo, props));
     fireEvent.canPlay(container.querySelector(".pet-video__native-alpha--incoming") as HTMLVideoElement);
+    const originalActive = container.querySelector(".pet-video__native-alpha--active");
 
     rerender(createElement(PetVideo, {
       ...props,
@@ -203,6 +204,11 @@ describe("PetVideo", () => {
       requestVideoFrameCallback?: (callback: () => void) => number;
     };
     const callbacks: Array<() => void> = [];
+    const compositeCallbacks: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      compositeCallbacks.push(callback);
+      return compositeCallbacks.length;
+    });
     incoming.requestVideoFrameCallback = vi.fn((callback) => {
       callbacks.push(callback);
       return callbacks.length;
@@ -219,6 +225,21 @@ describe("PetVideo", () => {
     act(() => callbacks.shift()?.());
     expect(container.querySelector(".pet-video__native-alpha--active")?.getAttribute("src"))
       .toBe("/action-alpha.mov");
+    expect(container.querySelector(".pet-video__native-alpha--retiring")?.getAttribute("src"))
+      .toBe("/idle-alpha.mov");
+    expect((container.querySelector(".pet-video__native-alpha--retiring") as HTMLElement).style.opacity)
+      .toBe("0");
+    expect((container.querySelector(".pet-video__native-alpha--retiring") as HTMLElement).style.visibility)
+      .toBe("hidden");
+    expect(container.querySelector(".pet-video__native-alpha--retiring")).toBe(originalActive);
+    expect(container.querySelector(".pet-video__native-alpha--active")).toBe(incoming);
+    expect(container.querySelectorAll(".pet-video__native-alpha:not(.pet-video__native-alpha--incoming)"))
+      .toHaveLength(2);
+
+    act(() => compositeCallbacks.shift()?.(0));
+    expect(container.querySelector(".pet-video__native-alpha--retiring")?.getAttribute("src"))
+      .toBe("/idle-alpha.mov");
+    act(() => compositeCallbacks.shift()?.(16));
     expect(container.querySelector(".pet-video__native-alpha--retiring")).toBeNull();
     expect(container.querySelectorAll(".pet-video__native-alpha:not(.pet-video__native-alpha--incoming)"))
       .toHaveLength(1);

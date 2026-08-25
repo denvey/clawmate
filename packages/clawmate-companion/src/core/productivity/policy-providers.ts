@@ -99,6 +99,10 @@ function mergeLogicalTaskPair(local: Task, remote: Task): Task {
       : (remote.classification.confidence ?? 0) > (local.classification.confidence ?? 0)
         ? remote.classification
         : local.classification;
+  const blockedByTaskIds = [...new Set([...(local.blockedByTaskIds ?? []), ...(remote.blockedByTaskIds ?? [])])];
+  const blockedByTaskIdSet = new Set(blockedByTaskIds);
+  const relatedTaskIds = [...new Set([...(local.relatedTaskIds ?? []), ...(remote.relatedTaskIds ?? [])])]
+    .filter((taskId) => !blockedByTaskIdSet.has(taskId));
   return {
     ...local,
     createdAt: Date.parse(local.createdAt) <= Date.parse(remote.createdAt) ? local.createdAt : remote.createdAt,
@@ -112,6 +116,10 @@ function mergeLogicalTaskPair(local: Task, remote: Task): Task {
     priority: Math.max(local.priority, remote.priority) as Task["priority"],
     tier: local.tier ?? remote.tier,
     dueAt: local.dueAt ?? remote.dueAt,
+    plannedStartAt: local.plannedStartAt ?? remote.plannedStartAt,
+    plannedEndAt: local.plannedEndAt ?? remote.plannedEndAt,
+    blockedByTaskIds,
+    relatedTaskIds,
     assigneeIds: [...new Set([...local.assigneeIds, ...remote.assigneeIds])],
     objectiveId: local.objectiveId ?? remote.objectiveId,
     keyResultId: local.keyResultId ?? remote.keyResultId,
@@ -122,6 +130,7 @@ function mergeLogicalTaskPair(local: Task, remote: Task): Task {
     pomodoroEventIds: [...new Set([...(local.pomodoroEventIds ?? []), ...(remote.pomodoroEventIds ?? [])])],
     tags: [...new Set([...local.tags, ...remote.tags])],
     codexThreadId: local.codexThreadId ?? remote.codexThreadId,
+    codexProjectId: local.codexProjectId ?? remote.codexProjectId,
     workflowState,
     acceptanceCriteria: local.acceptanceCriteria?.length ? local.acceptanceCriteria : remote.acceptanceCriteria,
     acceptanceEvidence: local.acceptanceEvidence?.length ? local.acceptanceEvidence : remote.acceptanceEvidence,

@@ -1,7 +1,7 @@
+import type { ReactNode } from "react";
 import { Pause, Play, Plus, Square } from "lucide-react";
 import { FOCUS_INTENT_COPY, focusIntent, type FocusIntent } from "../lib/focus-intent";
 import { formatTimer, formatTrackedTime } from "../lib/format";
-import { ProgressRing } from "./ProgressRing";
 import type { DesktopTask, FocusSessionState } from "../types";
 
 const ICONS = { play: Play, pause: Pause, add: Plus } as const;
@@ -17,6 +17,8 @@ export interface FocusCardProps {
   onEnd: () => void;
   /** Nothing is startable yet — hand focus back to the quick-add input. */
   onNeedTask: () => void;
+  /** During a live focus session, supervision belongs to the same work context. */
+  supervisionSlot?: ReactNode;
 }
 
 type Handlers = Pick<FocusCardProps, "onStartTask" | "onPause" | "onResume" | "onNeedTask">;
@@ -41,11 +43,12 @@ function runIntent(intent: FocusIntent, handlers: Handlers) {
  * The single transport control. Label, icon, and action all come from one
  * `FocusIntent`, so they cannot disagree.
  */
-function FocusControl({ intent, busy, handlers, size }: {
+function FocusControl({ intent, busy, handlers, size, accessibleLabel }: {
   intent: FocusIntent;
   busy: boolean;
   handlers: Handlers;
   size: number;
+  accessibleLabel?: string;
 }) {
   const copy = FOCUS_INTENT_COPY[intent.kind];
   const Icon = ICONS[copy.icon];
@@ -54,7 +57,7 @@ function FocusControl({ intent, busy, handlers, size }: {
       className="primary-icon focus-control"
       disabled={busy}
       onClick={() => runIntent(intent, handlers)}
-      aria-label={copy.label}
+      aria-label={accessibleLabel ?? copy.label}
     >
       <Icon size={size} {...(copy.icon === "add" ? {} : { fill: "currentColor" })} />
     </button>
@@ -69,8 +72,14 @@ function statusLabel(focus: FocusSessionState, isBreak: boolean) {
   return focus.status === "running" ? "专注中" : focus.status === "paused" ? "专注已暂停" : "准备专注";
 }
 
+function controlLabel(intent: FocusIntent, isBreak: boolean) {
+  if (intent.kind === "pause") return isBreak ? "暂停休息" : "暂停专注";
+  if (intent.kind === "resume") return isBreak ? "继续休息" : "继续专注";
+  return FOCUS_INTENT_COPY[intent.kind].label;
+}
+
 export function FocusCard(props: FocusCardProps) {
-  const { focus, busy, fallbackTask, focusTaskMissing, onEnd } = props;
+  const { focus, busy, fallbackTask, focusTaskMissing, onEnd, supervisionSlot } = props;
   const handlers: Handlers = props;
   const isBreak = focus.phase !== "focus";
   const intent = focusIntent(focus, fallbackTask, focusTaskMissing);
@@ -106,10 +115,19 @@ export function FocusCard(props: FocusCardProps) {
         <span className={`phase phase-${focus.phase}`}>{isBreak ? (focus.phase === "long_break" ? "长休息" : "短休息") : "专注"}</span>
       </div>
       <div className="timer-line">
-        <time>{formatTimer(focus.remainingSeconds)}</time>
-        <ProgressRing progress={focus.status === "idle" && !isBreak ? 0 : sessionProgress} size={64} thickness={3} className="focus-ring">
-          <FocusControl intent={intent} busy={busy} handlers={handlers} size={22} />
-        </ProgressRing>
+        <div className="focus-timer">
+          <time>{formatTimer(focus.remainingSeconds)}</time>
+          <span className="focus-timer__progress" aria-hidden="true">
+            <i style={{ width: `${sessionProgress}%` }} />
+          </span>
+        </div>
+        <FocusControl
+          intent={intent}
+          busy={busy}
+          handlers={handlers}
+          size={18}
+          accessibleLabel={controlLabel(intent, isBreak)}
+        />
       </div>
       <div className="focus-task">
         <strong>{isBreak
@@ -123,6 +141,7 @@ export function FocusCard(props: FocusCardProps) {
             ? "原任务已从任务列表移除，可结束本轮或开始下一项"
             : `本轮已专注 ${formatTrackedTime(focus.elapsedSeconds)}`}</span>
       </div>
+      {supervisionSlot}
       <div className="focus-actions">
         <button className="focus-end-action" onClick={onEnd} disabled={busy}>
           <Square size={13} fill="currentColor" />

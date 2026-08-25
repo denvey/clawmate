@@ -1,0 +1,21 @@
+{
+  "owner": "authorization",
+  "blocking": true,
+  "question": "May this delivery add backward-compatible task scheduling and dependency metadata with local SQLite and Observer protocol migrations?",
+  "options": [
+    {
+      "id": "authorize-additive-migration",
+      "label": "Authorize additive migration",
+      "consequence": "Add nullable schedule and relation data with compatibility defaults and migration coverage."
+    },
+    {
+      "id": "ui-only",
+      "label": "Keep UI-only",
+      "consequence": "Avoid shared data migration, but the Gantt view cannot persist real schedules or dependencies."
+    }
+  ],
+  "recommendation": "authorize-additive-migration",
+  "recommendationBasis": "The user explicitly asked to execute the combined board and Gantt plan; durable schedule and dependency metadata are required for an honest Gantt implementation.",
+  "coversOverlays": ["shared-data-migration"],
+  "invalidationTargets": ["acceptance", "solution", "context", "verification"]
+}

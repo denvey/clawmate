@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPANION_FIXTURES } from "../mock/companion-fixtures";
 import type { FocusSessionState } from "../types";
-import { appendPetDialogMessage, bottomAnchoredWindowY, clampPetScale, CompanionPet, companionActionDurationMs, companionAnimation, directInteractionActionForCharacter, dragAnimationForHorizontalDelta, dragAnimationForWindowMove, dragMoveEventBelongsToGesture, idleActionForSequence, idleGestureDelayMs, idleGestureForSequence, notificationActionForAnimation, notificationActionForMessage, PET_DIALOG_MESSAGE_ENTER_DURATION_MS, PET_DIALOG_MESSAGE_EXIT_DURATION_MS, PetWindow, petDialogReservedSpace, petFigureStageHeight, petWindowPointIsInteractive, petWindowSizeForMode, pomodoroCompletionCue, rewardActionForSequence, rightAnchoredWindowX, singleInteractionActionForCharacter, type PetDialogMessage } from "./PetWindow";
+import { appendPetDialogMessage, bottomAnchoredWindowY, clampPetScale, CompanionPet, companionActionDurationMs, companionAnimation, directInteractionActionForCharacter, dragAnimationForHorizontalDelta, dragAnimationForWindowMove, dragMoveEventBelongsToGesture, idleActionForSequence, idleGestureDelayMs, idleGestureForSequence, notificationActionForAnimation, notificationActionForMessage, PET_DIALOG_MESSAGE_ENTER_DURATION_MS, PET_DIALOG_MESSAGE_EXIT_DURATION_MS, PetWindow, petDialogReservedSpace, petFigureStageHeight, petHitTestPollDelay, petWindowPointIsInteractive, petWindowSizeForMode, pomodoroCompletionCue, rewardActionForSequence, rightAnchoredWindowX, singleInteractionActionForCharacter, type PetDialogMessage } from "./PetWindow";
 import { H3_PET_LIFE_ACTIONS } from "./PetLifeActions";
 import { H3_PET_REWARD_ACTIONS } from "./PetRewardActions";
 import { H3_PET_VIDEO_ACTIONS, PET_VIDEO_ACTION_NAMES, PET_VIDEO_ACTIONS } from "./PetVideoActions";
@@ -895,6 +895,11 @@ describe("CompanionPet", () => {
     expect(dragMoveEventBelongsToGesture(false, 1_250, 1_251)).toBe(false);
   });
 
+  it("polls quickly only while the cursor is near the ignored pet window", () => {
+    expect(petHitTestPollDelay(false)).toBe(80);
+    expect(petHitTestPollDelay(true)).toBe(16);
+  });
+
   it("keeps the pet bottom edge fixed when the conversation changes window height", () => {
     expect(bottomAnchoredWindowY(500, 440, 600)).toBe(340);
     expect(bottomAnchoredWindowY(340, 600, 440)).toBe(500);
@@ -929,6 +934,72 @@ describe("CompanionPet", () => {
       expect(petWindowPointIsInteractive(20, 20)).toBe(false);
       expect(petWindowPointIsInteractive(100, 180)).toBe(true);
     } finally {
+      if (elementsFromPointDescriptor) {
+        Object.defineProperty(document, "elementsFromPoint", elementsFromPointDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "elementsFromPoint");
+      }
+    }
+  });
+
+  it("uses the native alpha frame instead of the video rectangle for hit testing", async () => {
+    const motion = document.createElement("div");
+    motion.className = "pet-figure-motion";
+    motion.setAttribute("data-video-action", "idle");
+    const video = document.createElement("video");
+    video.className = "pet-video__native-alpha pet-video__native-alpha--active";
+    video.setAttribute("src", "/pets/yunji-campus-h3/motion/macos-alpha/test-hit-mask.mov");
+    motion.append(video);
+    document.body.append(motion);
+    Object.defineProperties(video, {
+      currentTime: { configurable: true, value: 0 },
+    });
+    vi.spyOn(video, "getBoundingClientRect").mockReturnValue({
+      left: 60,
+      right: 156,
+      top: 96,
+      bottom: 224,
+      width: 96,
+      height: 128,
+      x: 60,
+      y: 96,
+      toJSON: () => ({}),
+    });
+    const width = 48;
+    const height = 64;
+    const bytesPerFrame = width * height / 8;
+    const buffer = new ArrayBuffer(20 + bytesPerFrame);
+    const bytes = new Uint8Array(buffer);
+    bytes.set(Array.from("H3MASK1").map((character) => character.charCodeAt(0)));
+    const view = new DataView(buffer);
+    view.setUint16(8, width, true);
+    view.setUint16(10, height, true);
+    view.setUint16(12, 2_400, true);
+    view.setUint32(16, 1, true);
+    const subjectPixel = 32 * width + 30;
+    bytes[20 + (subjectPixel >> 3)] |= 1 << (subjectPixel & 7);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => buffer,
+    }));
+    const elementsFromPointDescriptor = Object.getOwnPropertyDescriptor(document, "elementsFromPoint");
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: vi.fn(() => [video]),
+    });
+
+    try {
+      expect(petWindowPointIsInteractive(80, 160)).toBe(false);
+      expect(petWindowPointIsInteractive(120, 160)).toBe(true);
+      expect(petWindowPointIsInteractive(148, 160)).toBe(false);
+      await act(async () => Promise.resolve());
+      expect(petWindowPointIsInteractive(80, 160)).toBe(false);
+      expect(petWindowPointIsInteractive(120, 160)).toBe(true);
+      expect(petWindowPointIsInteractive(148, 160)).toBe(false);
+      motion.setAttribute("data-video-action", "attention");
+      expect(petWindowPointIsInteractive(120, 160)).toBe(false);
+    } finally {
+      motion.remove();
       if (elementsFromPointDescriptor) {
         Object.defineProperty(document, "elementsFromPoint", elementsFromPointDescriptor);
       } else {

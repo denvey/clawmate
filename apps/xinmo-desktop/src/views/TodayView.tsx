@@ -90,9 +90,17 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   const cancelledTodayCount = endedTasks.length - completedTodayCount;
   const previousEndedCount = useRef(endedTasks.length);
   const unplannedActiveTasks = activeTasks.filter((task) => !plannedIds.includes(task.id));
+  const focusableTask = (task: DesktopTask) => {
+    if (task.workflowState === "executing") return false;
+    const runtime = dashboard.taskRuntimes?.find((item) => item.taskId === task.id);
+    return !runtime
+      || !["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state);
+  };
+  const focusableActiveTasks = activeTasks.filter(focusableTask);
+  const focusableTodayTasks = activeTodayTasks.filter(focusableTask);
   const recommendation = dashboard.recommendations[0];
-  const recommendedTask = activeTasks.find((task) => task.id === recommendation?.taskId);
-  const fallbackTask = activeTodayTasks[0] ?? recommendedTask ?? activeTasks[0];
+  const recommendedTask = focusableActiveTasks.find((task) => task.id === recommendation?.taskId);
+  const fallbackTask = focusableTodayTasks[0] ?? recommendedTask ?? focusableActiveTasks[0];
   const focus = dashboard.focusSession;
   const focusTaskMissing = isFocusTaskMissing(focus, dashboard.tasks);
   const supervision = supervisionCopy(dashboard);
@@ -122,8 +130,8 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
   // Supervision only produces a result inside a running session; outside one it
   // is a settings entry, so it drops to the end of the page instead of holding
   // a slot next to the timer.
-  const supervisionPanel = (
-    <section className={`card supervision-panel ${dashboard.supervision.enabled ? "is-active" : ""}`} aria-label="截屏监督状态">
+  const supervisionPanel = (integrated = false) => (
+    <section className={`${integrated ? "focus-supervision" : "card supervision-panel"} ${dashboard.supervision.enabled ? "is-active" : ""}`} aria-label="截屏监督状态">
       <button type="button" className="supervision-strip" onClick={onOpenSettings}>
         <ShieldCheck size={18} />
         <div><strong>{supervision.title}</strong><span>{supervision.detail}</span></div>
@@ -261,9 +269,9 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
         onResume={onResume}
         onEnd={onEnd}
         onNeedTask={() => newTaskInputRef.current?.focus()}
+        supervisionSlot={state === "focusing" ? supervisionPanel(true) : undefined}
       />
 
-      {state === "focusing" && supervisionPanel}
       {state !== "planning" && <div className="day-band"><DailyProgress dashboard={dashboard} /></div>}
 
       <section className="card task-section" aria-labelledby="tasks-heading">
@@ -370,7 +378,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
         </button>
       </section>
 
-      {state === "planning" && supervisionPanel}
+      {state === "planning" && supervisionPanel()}
 
       {planEditorOpen && (
         <DailyPlanEditor

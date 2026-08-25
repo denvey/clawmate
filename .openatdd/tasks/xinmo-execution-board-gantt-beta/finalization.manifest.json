@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "surface": "mixed",
+  "environment": "local",
+  "source": {
+    "include": [
+      "apps/xinmo-desktop/src/App.tsx",
+      "apps/xinmo-desktop/src/App.test.tsx",
+      "apps/xinmo-desktop/src/components/TaskEditor.tsx",
+      "apps/xinmo-desktop/src/lib/backend.ts",
+      "apps/xinmo-desktop/src/lib/backend.test.ts",
+      "apps/xinmo-desktop/src/lib/execution-board.ts",
+      "apps/xinmo-desktop/src/lib/execution-board.test.ts",
+      "apps/xinmo-desktop/src/lib/execution-timeline.ts",
+      "apps/xinmo-desktop/src/lib/execution-timeline.test.ts",
+      "apps/xinmo-desktop/src/styles.css",
+      "apps/xinmo-desktop/src/styles/components.css",
+      "apps/xinmo-desktop/src/styles/execution.css",
+      "apps/xinmo-desktop/src/types.ts",
+      "apps/xinmo-desktop/src/views/ExecutionView.tsx",
+      "apps/xinmo-desktop/src/views/ExecutionView.test.tsx",
+      "apps/xinmo-desktop/src-tauri/src/lib.rs",
+      "apps/xinmo-desktop/src-tauri/src/sync.rs",
+      "packages/clawmate-companion/src/core/productivity/**",
+      "openspec/changes/add-xinmo-execution-board-gantt-beta/**",
+      ".openatdd/requirements/xinmo-execution-board-gantt-beta.md",
+      ".openatdd/tasks/xinmo-execution-board-gantt-beta/finalization.manifest.json"
+    ],
+    "exclude": [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/target/**",
+      "**/coverage/**"
+    ]
+  },
+  "preflight": {
+    "scope": "project",
+    "reason": "The approved board, timeline, persistence, and compatibility journeys run in deterministic local TypeScript, React, SQLite, and Rust test harnesses without a live Provider dependency."
+  },
+  "dryRun": {
+    "commands": [
+      {
+        "id": "gantt-openspec-strict",
+        "argv": ["npx", "openspec", "validate", "add-xinmo-execution-board-gantt-beta", "--strict"]
+      }
+    ],
+    "checkHttpLinks": false
+  },
+  "checks": [
+    {
+      "id": "focused",
+      "scope": "focused",
+      "commands": [
+        {
+          "id": "execution-ui-tests",
+          "argv": [
+            "npm",
+            "test",
+            "--workspace",
+            "@xinmo/desktop",
+            "--",
+            "src/lib/execution-board.test.ts",
+            "src/lib/execution-timeline.test.ts",
+            "src/views/ExecutionView.test.tsx"
+          ]
+        },
+        {
+          "id": "task-planning-tests",
+          "argv": [
+            "node",
+            "--import",
+            "tsx",
+            "--test",
+            "packages/clawmate-companion/src/core/productivity/task-planning.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "module",
+      "scope": "module",
+      "commands": [
+        {
+          "id": "desktop-tests",
+          "argv": ["npm", "test", "--workspace", "@xinmo/desktop"]
+        },
+        {
+          "id": "desktop-build",
+          "argv": ["npm", "run", "build", "--workspace", "@xinmo/desktop"]
+        }
+      ]
+    },
+    {
+      "id": "broad",
+      "scope": "broad",
+      "commands": [
+        {
+          "id": "all-tests",
+          "argv": ["npm", "test"]
+        },
+        {
+          "id": "all-typechecks",
+          "argv": ["npm", "run", "typecheck"]
+        },
+        {
+          "id": "tauri-rust-tests",
+          "argv": ["cargo", "test", "--manifest-path", "apps/xinmo-desktop/src-tauri/Cargo.toml"]
+        },
+        {
+          "id": "plugin-consistency",
+          "argv": ["npm", "run", "clawmate:plugin:check"]
+        }
+      ]
+    }
+  ],
+  "uat": {
+    "estimatedRoundTrips": 2,
+    "batches": [
+      {
+        "id": "execution-journey",
+        "name": "Open Execution, project tasks into the board, drag a timeline bar, and preserve human acceptance",
+        "acceptanceIds": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+        "commands": [
+          {
+            "id": "execution-component-journey",
+            "argv": [
+              "npm",
+              "test",
+              "--workspace",
+              "@xinmo/desktop",
+              "--",
+              "src/views/ExecutionView.test.tsx"
+            ]
+          },
+          {
+            "id": "planning-persistence-journey",
+            "argv": [
+              "node",
+              "--import",
+              "tsx",
+              "--test",
+              "packages/clawmate-companion/src/core/productivity/task-planning.test.ts"
+            ]
+          }
+        ],
+        "reuseSession": true
+      }
+    ]
+  },
+  "acceptance": {
+    "AC-01": ["check:focused", "check:module", "check:broad", "batch:execution-journey"],
+    "AC-02": ["check:focused", "check:module", "check:broad", "batch:execution-journey"],
+    "AC-03": ["check:focused", "check:broad", "batch:execution-journey"],
+    "AC-04": ["check:focused", "check:broad", "batch:execution-journey"],
+    "AC-05": ["check:module", "check:broad", "batch:execution-journey"]
+  },
+  "history": {
+    "mode": "deferred",
+    "overrides": []
+  },
+  "handoff": {
+    "estimatedMinutes": 10
+  },
+  "budgets": {
+    "wallTimeMs": 900000,
+    "commandInvocations": 12,
+    "browserRoundTrips": 2,
+    "evidenceWrites": 32
+  }
+}

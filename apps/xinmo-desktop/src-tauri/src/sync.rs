@@ -122,6 +122,14 @@ struct GatewayTask {
     tier: Option<String>,
     due_at: Option<String>,
     #[serde(default)]
+    planned_start_at: Option<String>,
+    #[serde(default)]
+    planned_end_at: Option<String>,
+    #[serde(default)]
+    blocked_by_task_ids: Vec<String>,
+    #[serde(default)]
+    related_task_ids: Vec<String>,
+    #[serde(default)]
     completed_at: Option<String>,
     estimated_pomodoros: Option<i64>,
     #[serde(default)]
@@ -136,6 +144,8 @@ struct GatewayTask {
     origin: Option<GatewayTaskOrigin>,
     #[serde(default)]
     codex_thread_id: Option<String>,
+    #[serde(default)]
+    codex_project_id: Option<String>,
     #[serde(default)]
     workflow_state: Option<String>,
     #[serde(default)]
@@ -296,6 +306,40 @@ fn merge_gateway_task_pair(local: &GatewayTask, remote: &GatewayTask) -> Gateway
     merged.priority = local.priority.max(remote.priority);
     merged.tier = local.tier.clone().or_else(|| remote.tier.clone());
     merged.due_at = local.due_at.clone().or_else(|| remote.due_at.clone());
+    merged.planned_start_at = local
+        .planned_start_at
+        .clone()
+        .or_else(|| remote.planned_start_at.clone());
+    merged.planned_end_at = local
+        .planned_end_at
+        .clone()
+        .or_else(|| remote.planned_end_at.clone());
+    merged.blocked_by_task_ids = local
+        .blocked_by_task_ids
+        .iter()
+        .chain(remote.blocked_by_task_ids.iter())
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    merged.blocked_by_task_ids.sort();
+    merged.related_task_ids = local
+        .related_task_ids
+        .iter()
+        .chain(remote.related_task_ids.iter())
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let blocked_task_ids = merged
+        .blocked_by_task_ids
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>();
+    merged
+        .related_task_ids
+        .retain(|task_id| !blocked_task_ids.contains(task_id));
+    merged.related_task_ids.sort();
     merged.estimated_pomodoros = local.estimated_pomodoros.or(remote.estimated_pomodoros);
     merged.completed_pomodoros = local.completed_pomodoros.max(remote.completed_pomodoros);
     merged.objective_id = local
@@ -331,6 +375,10 @@ fn merge_gateway_task_pair(local: &GatewayTask, remote: &GatewayTask) -> Gateway
         .codex_thread_id
         .clone()
         .or_else(|| remote.codex_thread_id.clone());
+    merged.codex_project_id = local
+        .codex_project_id
+        .clone()
+        .or_else(|| remote.codex_project_id.clone());
     merged.workflow_state = if accepted.is_some() {
         Some("accepted".into())
     } else {
@@ -2566,11 +2614,15 @@ fn apply_snapshot(
                 "side"
             });
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, 'synced')
+            "INSERT INTO tasks (id, title, description, status, priority, tier, due_at, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, 'synced')
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description,
                status = excluded.status, priority = excluded.priority, tier = excluded.tier,
-               due_at = excluded.due_at, completed_at = excluded.completed_at,
+               due_at = excluded.due_at, planned_start_at = excluded.planned_start_at,
+               planned_end_at = excluded.planned_end_at,
+               blocked_by_task_ids = excluded.blocked_by_task_ids,
+               related_task_ids = excluded.related_task_ids,
+               completed_at = excluded.completed_at,
                estimated_pomodoros = excluded.estimated_pomodoros,
                completed_pomodoros = excluded.completed_pomodoros, objective_id = excluded.objective_id,
                key_result_id = excluded.key_result_id, project_id = excluded.project_id,
@@ -2580,7 +2632,13 @@ fn apply_snapshot(
                classification_locked = excluded.classification_locked,
                origin_type = excluded.origin_type, origin_agent_id = excluded.origin_agent_id,
                origin_channel = excluded.origin_channel, origin_created_at = excluded.origin_created_at,
-               codex_thread_id = excluded.codex_thread_id, workflow_state = excluded.workflow_state,
+               codex_thread_id = excluded.codex_thread_id,
+               codex_project_id = CASE
+                 WHEN tasks.codex_thread_id IS NOT NULL AND tasks.codex_project_id IS NOT NULL
+                   THEN tasks.codex_project_id
+                 ELSE excluded.codex_project_id
+               END,
+               workflow_state = excluded.workflow_state,
                acceptance_criteria = excluded.acceptance_criteria,
                acceptance_evidence = excluded.acceptance_evidence, review_note = excluded.review_note,
                accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by,
@@ -2592,6 +2650,9 @@ fn apply_snapshot(
                revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'
              WHERE excluded.revision >= tasks.revision AND tasks.sync_state = 'synced'",
             params![task.id, task.title, task.description, task.status, task.priority, tier, task.due_at,
+                task.planned_start_at, task.planned_end_at,
+                serde_json::to_string(&task.blocked_by_task_ids).unwrap_or_else(|_| "[]".into()),
+                serde_json::to_string(&task.related_task_ids).unwrap_or_else(|_| "[]".into()),
                 task.completed_at, task.estimated_pomodoros, task.completed_pomodoros, task.objective_id,
                 task.key_result_id, task.project_id,
                 task.classification.as_ref().map(|item| item.status.as_str()).unwrap_or(if task.key_result_id.is_some() { "classified" } else { "unclassified" }),
@@ -2604,7 +2665,7 @@ fn apply_snapshot(
                 task.origin.as_ref().and_then(|item| item.created_at.as_deref())
                     .or(task.created_at.as_deref())
                     .unwrap_or(&task.updated_at),
-                task.codex_thread_id, task.workflow_state,
+                task.codex_thread_id, task.codex_project_id, task.workflow_state,
                 serde_json::to_string(&task.acceptance_criteria).unwrap_or_else(|_| "[]".into()),
                 serde_json::to_string(&task.acceptance_evidence).unwrap_or_else(|_| "[]".into()),
                 task.review_note, task.accepted_at, task.accepted_by, task.acceptance_source,
@@ -4320,6 +4381,80 @@ mod tests {
                 "snoozedUntil": null
             }
         })
+    }
+
+    #[test]
+    fn legacy_gateway_tasks_default_missing_planning_metadata() {
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("deserialize legacy snapshot");
+        let task = snapshot.tasks.first().expect("snapshot task");
+        assert_eq!(task.planned_start_at, None);
+        assert_eq!(task.planned_end_at, None);
+        assert!(task.blocked_by_task_ids.is_empty());
+        assert!(task.related_task_ids.is_empty());
+        assert_eq!(task.codex_project_id, None);
+    }
+
+    #[test]
+    fn snapshot_persists_task_planning_metadata() {
+        let mut value = snapshot_json();
+        let task = value["tasks"][0].as_object_mut().expect("task object");
+        task.insert("plannedStartAt".into(), json!("2026-08-24T00:00:00.000Z"));
+        task.insert("plannedEndAt".into(), json!("2026-08-26T23:59:59.000Z"));
+        task.insert("blockedByTaskIds".into(), json!(["task-dependency"]));
+        task.insert("relatedTaskIds".into(), json!(["task-related"]));
+        task.insert("codexProjectId".into(), json!("codex-project-clawmate"));
+        let snapshot: GatewaySnapshot =
+            serde_json::from_value(value).expect("deserialize snapshot");
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        apply_snapshot(&mut connection, &snapshot).expect("apply snapshot");
+        let task = load_task(&connection, "task-1")
+            .expect("load task")
+            .expect("persisted task");
+        assert_eq!(
+            task.planned_start_at.as_deref(),
+            Some("2026-08-24T00:00:00.000Z")
+        );
+        assert_eq!(task.blocked_by_task_ids, vec!["task-dependency"]);
+        assert_eq!(task.related_task_ids, vec!["task-related"]);
+        assert_eq!(
+            task.codex_project_id.as_deref(),
+            Some("codex-project-clawmate")
+        );
+    }
+
+    #[test]
+    fn snapshot_preserves_the_local_project_of_an_existing_codex_session() {
+        let mut initial_value = snapshot_json();
+        initial_value["tasks"][0]["codexProjectId"] = json!("codex-project-original");
+        let initial: GatewaySnapshot =
+            serde_json::from_value(initial_value).expect("deserialize initial snapshot");
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        apply_snapshot(&mut connection, &initial).expect("apply initial snapshot");
+
+        connection
+            .execute(
+                "UPDATE tasks SET codex_project_id = 'codex-project-local' WHERE id = 'task-1'",
+                [],
+            )
+            .expect("record local project binding");
+
+        let mut changed_value = snapshot_json();
+        changed_value["tasks"][0]["codexProjectId"] = json!("codex-project-other-device");
+        changed_value["tasks"][0]["revision"] = json!(6);
+        let changed: GatewaySnapshot =
+            serde_json::from_value(changed_value).expect("deserialize changed snapshot");
+        apply_snapshot(&mut connection, &changed).expect("apply changed snapshot");
+
+        let task = load_task(&connection, "task-1")
+            .expect("load task")
+            .expect("persisted task");
+        assert_eq!(
+            task.codex_project_id.as_deref(),
+            Some("codex-project-local")
+        );
     }
 
     #[test]

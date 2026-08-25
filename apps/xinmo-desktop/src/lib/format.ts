@@ -115,3 +115,8 @@ export function dateInputToIso(value: string): string | undefined {
   if (!value) return undefined;
   return new Date(`${value}T23:59:59`).toISOString();
 }
+
+export function dateInputToStartIso(value: string): string | undefined {
+  if (!value) return undefined;
+  return new Date(`${value}T00:00:00`).toISOString();
+}

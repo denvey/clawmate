@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   acceptDailyCandidates,
   applyMockTaskDeleteScope,
+  connectCodexController,
   createKeyResult,
   createObjective,
   createTask,
@@ -14,14 +15,18 @@ import {
   getSyncConfig,
   getVisionConfig,
   improveTaskDraft,
+  interruptCodexTask,
   listSyncIssues,
   listSyncRecovery,
   openCodexThread,
   openExternalUrl,
   endFocusSession,
   pauseFocusSession,
+  pickAndRegisterCodexProject,
   resumeFocusSession,
   startFocusSession,
+  startCodexTask,
+  steerCodexTask,
   saveSyncConfig,
   saveDataSources,
   saveVisionConfig,
@@ -99,6 +104,55 @@ describe("browser fallback state", () => {
       "noopener,noreferrer",
     );
     await expect(openCodexThread("../../settings")).rejects.toThrow(/ID 无效/);
+  });
+
+  it("simulates controller-owned Codex start, steer, and interrupt without spawning a browser process", async () => {
+    const controller = await connectCodexController();
+    expect(controller.status).toBe("connected");
+
+    const created = await createTask("Controller browser fallback");
+    await expect(startCodexTask(created.id, created.revision)).rejects.toThrow(/选择 Codex 项目/);
+    const project = await pickAndRegisterCodexProject();
+    expect(project?.workspacePath).toMatch(/^\/preview\/codex-project-/);
+    const bound = await updateTask(created.id, {
+      expectedRevision: created.revision,
+      title: created.title,
+      priority: created.priority,
+      codexProjectId: project!.id,
+    });
+    const started = await startCodexTask(bound.id, bound.revision);
+    expect(started.workflowState).toBe("executing");
+    expect(started.codexThreadId).toMatch(/^[0-9a-f-]{36}$/);
+    expect("workspacePath" in started).toBe(false);
+    let runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
+    expect(runtime?.state).toBe("running");
+    expect(runtime?.turnId).toBeTruthy();
+
+    const anotherProject = (await getDashboardState()).codexProjects?.find((item) => item.id !== project!.id);
+    expect(anotherProject).toBeTruthy();
+    await expect(updateTask(started.id, {
+      expectedRevision: started.revision,
+      title: started.title,
+      priority: started.priority,
+      codexProjectId: anotherProject!.id,
+    })).rejects.toThrow(/不能切换项目/);
+    await expect(updateTask(started.id, {
+      expectedRevision: started.revision,
+      title: started.title,
+      priority: started.priority,
+      codexProjectId: null,
+    })).rejects.toThrow(/不能切换项目/);
+
+    await expect(startCodexTask(created.id, started.revision)).rejects.toThrow(/已有正在运行/);
+    await steerCodexTask(created.id, "先补齐回归测试");
+    runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
+    expect(runtime?.detail).toContain("先补齐回归测试");
+
+    const interrupted = await interruptCodexTask(created.id, started.revision);
+    expect(interrupted.workflowState).toBe("ready");
+    expect(interrupted.status).toBe("todo");
+    runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
+    expect(runtime?.state).toBe("interrupted");
   });
 
   it("supports an atomic offline focus session flow", async () => {

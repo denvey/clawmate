@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   origin_channel TEXT,
   origin_created_at TEXT,
   codex_thread_id TEXT,
+  codex_project_id TEXT,
   workflow_state TEXT,
   acceptance_criteria TEXT NOT NULL DEFAULT '[]',
   acceptance_evidence TEXT NOT NULL DEFAULT '[]',
@@ -32,6 +33,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   revision INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL,
   sync_state TEXT NOT NULL DEFAULT 'pending'
+);
+
+CREATE TABLE IF NOT EXISTS codex_projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  workspace_path TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS projects (

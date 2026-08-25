@@ -23,6 +23,7 @@ const GREEN_SCREEN_MIN_DOMINANCE = 20;
 const GREEN_SCREEN_MAX_DOMINANCE = 195;
 const VIDEO_FRAME_VISIBILITY_SAMPLE_COUNT = 2_048;
 const VIDEO_FRAME_MIN_VISIBLE_RATIO = 0.005;
+const NATIVE_ALPHA_RETIRE_COMPOSITE_FRAMES = 2;
 
 function sampleBackground(data: Uint8ClampedArray, width: number, height: number) {
   const sampleSize = Math.max(3, Math.min(10, Math.floor(Math.min(width, height) * 0.02)));
@@ -314,6 +315,7 @@ export function PetVideo({
   const [nativeAlphaFailed, setNativeAlphaFailed] = useState(false);
   const [nativeAlphaReady, setNativeAlphaReady] = useState(false);
   const [activeNativeAlphaSrc, setActiveNativeAlphaSrc] = useState<string>();
+  const [retiringNativeAlphaSrc, setRetiringNativeAlphaSrc] = useState<string>();
   const [precutFailed, setPrecutFailed] = useState(false);
   const [precutReady, setPrecutReady] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
@@ -330,6 +332,7 @@ export function PetVideo({
     ));
     if (!nativeAlphaSrc) {
       setActiveNativeAlphaSrc(undefined);
+      setRetiringNativeAlphaSrc(undefined);
     }
   }, [activeNativeAlphaSrc, nativeAlphaSrc]);
   useEffect(() => () => {
@@ -353,6 +356,27 @@ export function PetVideo({
     const playback = video.play();
     playback?.catch(() => undefined);
   }, [activeNativeAlphaSrc, nativeAlphaReady]);
+  useEffect(() => {
+    if (!retiringNativeAlphaSrc) return;
+    const animationFrames: number[] = [];
+    const waitForCompositeFrame = (remaining: number) => {
+      animationFrames.push(window.requestAnimationFrame(() => {
+        if (remaining > 1) {
+          waitForCompositeFrame(remaining - 1);
+          return;
+        }
+        setRetiringNativeAlphaSrc((current) => (
+          current === retiringNativeAlphaSrc ? undefined : current
+        ));
+      }));
+    };
+    waitForCompositeFrame(NATIVE_ALPHA_RETIRE_COMPOSITE_FRAMES);
+    return () => {
+      for (const animationFrame of animationFrames) {
+        window.cancelAnimationFrame(animationFrame);
+      }
+    };
+  }, [retiringNativeAlphaSrc]);
 
   const handleNativeAlphaCanPlay = useCallback((
     video: HTMLVideoElement,
@@ -370,6 +394,10 @@ export function PetVideo({
         || loadedSrc !== nativeAlphaSourceRef.current
       ) return;
       setNativeAlphaReady(true);
+      const currentActiveSource = activeNativeAlphaRef.current?.getAttribute("src") ?? undefined;
+      if (currentActiveSource && currentActiveSource !== loadedSrc) {
+        setRetiringNativeAlphaSrc(currentActiveSource);
+      }
       setActiveNativeAlphaSrc(loadedSrc);
     };
 
@@ -591,6 +619,19 @@ export function PetVideo({
       data-frame-ready={currentFrameReady ? "true" : "false"}
       data-handoff-duration-ms={handoffDurationMs}
     >
+      {showsNativeAlpha && retiringNativeAlphaSrc && (
+        <video
+          key={retiringNativeAlphaSrc}
+          className="pet-video__native-alpha pet-video__native-alpha--retiring"
+          style={{ opacity: 0, visibility: "hidden" }}
+          src={retiringNativeAlphaSrc}
+          muted
+          playsInline
+          preload="auto"
+          autoPlay
+          aria-hidden="true"
+        />
+      )}
       {showsNativeAlpha && activeNativeAlphaSrc && (
         <video
           key={activeNativeAlphaSrc}

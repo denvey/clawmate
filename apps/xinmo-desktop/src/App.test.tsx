@@ -442,6 +442,202 @@ describe("desktop interaction model", () => {
     expect(onOpenCodex).toHaveBeenCalledWith(codexTask);
   });
 
+  it("registers and selects a Codex project from the task editor before saving", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const project = {
+      id: "codex-project-preview-test",
+      name: "浏览器预览项目",
+      workspacePath: "/preview/codex-project-test",
+      createdAt: "2026-08-23T00:00:00.000Z",
+      updatedAt: "2026-08-23T00:00:00.000Z",
+    };
+    const pick = vi.fn().mockResolvedValue(project);
+    const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({
+      ...task,
+      codexProjectId: input.codexProjectId ?? undefined,
+      revision: task.revision + 1,
+    }));
+
+    render(
+      <TaskEditor
+        task={task}
+        dashboard={{ ...dashboard, codexProjects: [] }}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+        onPickCodexProject={pick}
+      />,
+    );
+
+    expect(screen.getByText("未选择工作目录时仍可保存任务，但不能启动 Codex。")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "选择文件夹" }));
+      await pick.mock.results[0]!.value;
+    });
+    expect(pick).toHaveBeenCalledOnce();
+    expect(await screen.findByText(project.workspacePath)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(task.id, expect.objectContaining({
+      codexProjectId: project.id,
+    })));
+  });
+
+  it("locks the Codex project after a session is bound but lets legacy sessions choose once", async () => {
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+    const lockedTask: DesktopTask = {
+      ...task,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      codexProjectId: project!.id,
+    };
+    const view = render(
+      <TaskEditor
+        task={lockedTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/工作目录已锁定/)).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Codex 工作目录" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "选择文件夹" }) as HTMLButtonElement).disabled).toBe(true);
+
+    view.rerender(
+      <TaskEditor
+        task={{ ...lockedTask, codexProjectId: undefined }}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/旧版已绑定会话/)).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: "Codex 工作目录" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("edits task priority and repairs an invalid legacy priority when saving", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const invalidPriorityTask: DesktopTask = { ...task, priority: -1 };
+    const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({
+      ...invalidPriorityTask,
+      priority: input.priority,
+      revision: invalidPriorityTask.revision + 1,
+    }));
+
+    render(
+      <TaskEditor
+        task={invalidPriorityTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "普通优先级" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "高优先级" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith(invalidPriorityTask.id, expect.objectContaining({
+      priority: 3,
+    })));
+  });
+
+  it("selects a project and its inherited target path through one task assignment control", async () => {
+    const user = userEvent.setup();
+    Object.defineProperties(HTMLElement.prototype, {
+      hasPointerCapture: { configurable: true, value: () => false },
+      setPointerCapture: { configurable: true, value: () => undefined },
+      releasePointerCapture: { configurable: true, value: () => undefined },
+      scrollIntoView: { configurable: true, value: () => undefined },
+    });
+    const dashboard = await getDashboardState();
+    const project = dashboard.projects[0]!;
+    const keyResult = dashboard.goals
+      .flatMap((objective) => objective.keyResults)
+      .find((item) => item.id === project.primaryKeyResultId)!;
+    const update = vi.spyOn(backend, "updateTask").mockResolvedValue(task);
+
+    render(
+      <TaskEditor
+        task={{ ...task, plannedStartAt: "2026-08-24T00:00:00.000Z" }}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    const assignment = screen.getByRole("combobox", { name: "任务归属" });
+    await user.click(assignment);
+    await user.click(screen.getByRole("option", { name: new RegExp(project.title) }));
+    expect(assignment.textContent).toContain(project.title);
+    expect(screen.getByText(new RegExp(`已选择项目“${project.title}”`))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith(task.id, expect.objectContaining({
+      projectId: project.id,
+      keyResultId: keyResult.id,
+      objectiveId: keyResult.objectiveId,
+    })));
+  });
+
+  it("saves execution dates and task dependencies through the existing revisioned task update", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const dependency = dashboard.tasks.find((item) => item.id !== task.id && item.status !== "cancelled")!;
+    const plannedTask: DesktopTask = {
+      ...task,
+      plannedStartAt: "2026-08-24T00:00:00.000Z",
+      plannedEndAt: "2026-08-26T23:59:59.000Z",
+      blockedByTaskIds: [],
+      relatedTaskIds: [],
+    };
+    const update = vi.spyOn(backend, "updateTask").mockResolvedValue(plannedTask);
+
+    render(
+      <TaskEditor
+        task={plannedTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "计划开始" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "计划完成" })).toBeTruthy();
+    const dependencyGroup = screen.getByRole("group", { name: /前置任务/ });
+    await user.click(within(dependencyGroup).getByRole("button", { name: "添加前置任务" }));
+    await user.click(within(dependencyGroup).getByRole("checkbox", { name: dependency.title }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith(plannedTask.id, expect.objectContaining({
+      expectedRevision: plannedTask.revision,
+      plannedStartAt: expect.any(String),
+      plannedEndAt: expect.any(String),
+      blockedByTaskIds: [dependency.id],
+      relatedTaskIds: [],
+    })));
+  });
+
   it("confirms manual acceptance with an optional note and completes the original task", async () => {
     const user = userEvent.setup();
     const dashboard = await getDashboardState();
@@ -784,7 +980,7 @@ describe("desktop interaction model", () => {
     const save = vi.spyOn(backend, "saveDataSources");
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "打开设置" }));
-    expect(screen.getByText("本地控制 · 版本 0.1.28")).toBeTruthy();
+    expect(screen.getByText("本地控制 · 版本 0.1.30")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /目标与任务数据/ }));
 
     const okrModes = screen.getByRole("group", { name: "OKR 数据来源" });
@@ -1199,7 +1395,11 @@ describe("desktop interaction model", () => {
 
   it("confirms a task path from the unified task manager", async () => {
     const user = userEvent.setup();
-    const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({ ...task, ...input }));
+    const update = vi.spyOn(backend, "updateTask").mockImplementation(async (_id, input) => ({
+      ...task,
+      ...input,
+      codexProjectId: input.codexProjectId === null ? undefined : input.codexProjectId ?? task.codexProjectId,
+    }));
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "安排今天" }));
     const dialog = await screen.findByRole("dialog", { name: "安排今天" });

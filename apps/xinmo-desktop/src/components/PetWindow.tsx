@@ -88,6 +88,36 @@ export const PET_SCALE_MAX = 1.6;
 export const PET_SCALE_STEP = 0.05;
 export const DEFAULT_PET_SCALE = 1;
 const PET_HIT_TEST_POLL_MS = 80;
+const PET_HIT_TEST_ACTIVE_POLL_MS = 16;
+const PET_HIT_TEST_ACTIVE_MARGIN_PX = 120;
+const PET_NATIVE_ALPHA_HIT_RADIUS = 1;
+const PET_NATIVE_ALPHA_MASK_HEADER_BYTES = 20;
+const PET_NATIVE_ALPHA_MASK_MAGIC = "H3MASK1";
+const PET_NATIVE_ALPHA_MASK_RETRY_MS = 5_000;
+const PET_NATIVE_ALPHA_FALLBACK_BOUNDS = {
+  left: 17 / 48,
+  right: 33 / 48,
+  top: 1 / 64,
+  bottom: 62 / 64,
+} as const;
+
+interface NativeAlphaHitMask {
+  bytesPerFrame: number;
+  data?: Uint8Array;
+  failed: boolean;
+  fps: number;
+  frameCount: number;
+  height: number;
+  loading: boolean;
+  retryAt: number;
+  width: number;
+}
+
+const nativeAlphaHitMasks = new Map<string, NativeAlphaHitMask>();
+
+export function petHitTestPollDelay(cursorNearWindow: boolean): number {
+  return cursorNearWindow ? PET_HIT_TEST_ACTIVE_POLL_MS : PET_HIT_TEST_POLL_MS;
+}
 
 export function petDialogReservedSpace(messageCount: number, expanded: boolean): number {
   const count = Math.max(0, Math.floor(messageCount));
@@ -345,6 +375,113 @@ function pointIsInsideElement(element: Element, localX: number, localY: number):
   return localX >= rect.left && localX <= rect.right && localY >= rect.top && localY <= rect.bottom;
 }
 
+function nativeAlphaVideoPointIsInteractive(
+  video: HTMLVideoElement,
+  localX: number,
+  localY: number,
+): boolean {
+  const rect = video.getBoundingClientRect();
+  if (
+    rect.width <= 0
+    || rect.height <= 0
+    || localX < rect.left
+    || localX > rect.right
+    || localY < rect.top
+    || localY > rect.bottom
+  ) return false;
+  const source = video.getAttribute("src") ?? "";
+  const maskSource = source
+    .replace("/motion/macos-alpha/", "/motion/macos-alpha-hit/")
+    .replace(/\.mov(?:\?.*)?$/i, ".mask");
+  const normalizedX = (localX - rect.left) / rect.width;
+  const normalizedY = (localY - rect.top) / rect.height;
+  const mirrored = Boolean(video.closest(".pet-video.is-mirrored"));
+  const sourceX = mirrored ? 1 - normalizedX : normalizedX;
+  const fallbackInteractive = sourceX >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.left
+    && sourceX <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.right
+    && normalizedY >= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.top
+    && normalizedY <= PET_NATIVE_ALPHA_FALLBACK_BOUNDS.bottom;
+  if (!maskSource || maskSource === source) return fallbackInteractive;
+
+  let mask = nativeAlphaHitMasks.get(maskSource);
+  if (!mask || (mask.failed && Date.now() >= mask.retryAt)) {
+    mask = {
+      bytesPerFrame: 0,
+      failed: false,
+      fps: 0,
+      frameCount: 0,
+      height: 0,
+      loading: true,
+      retryAt: 0,
+      width: 0,
+    };
+    nativeAlphaHitMasks.set(maskSource, mask);
+    void fetch(maskSource)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`hit mask ${response.status}`);
+        const buffer = await response.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        const magic = String.fromCharCode(...bytes.subarray(0, 7));
+        if (bytes.length < PET_NATIVE_ALPHA_MASK_HEADER_BYTES || magic !== PET_NATIVE_ALPHA_MASK_MAGIC) {
+          throw new Error("invalid hit mask");
+        }
+        const view = new DataView(buffer);
+        const width = view.getUint16(8, true);
+        const height = view.getUint16(10, true);
+        const fps = view.getUint16(12, true) / 100;
+        const frameCount = view.getUint32(16, true);
+        const bytesPerFrame = Math.ceil(width * height / 8);
+        if (
+          width <= 0
+          || height <= 0
+          || fps <= 0
+          || frameCount <= 0
+          || bytes.length !== PET_NATIVE_ALPHA_MASK_HEADER_BYTES + bytesPerFrame * frameCount
+        ) throw new Error("invalid hit mask dimensions");
+        mask!.width = width;
+        mask!.height = height;
+        mask!.fps = fps;
+        mask!.frameCount = frameCount;
+        mask!.bytesPerFrame = bytesPerFrame;
+        mask!.data = bytes.subarray(PET_NATIVE_ALPHA_MASK_HEADER_BYTES);
+      })
+      .catch(() => {
+        mask!.failed = true;
+        mask!.retryAt = Date.now() + PET_NATIVE_ALPHA_MASK_RETRY_MS;
+      })
+      .finally(() => {
+        mask!.loading = false;
+      });
+  }
+  if (mask.loading || mask.failed || !mask.data) return fallbackInteractive;
+
+  const sampleX = Math.max(0, Math.min(
+    mask.width - 1,
+    Math.floor(sourceX * mask.width),
+  ));
+  const sampleY = Math.max(0, Math.min(
+    mask.height - 1,
+    Math.floor(normalizedY * mask.height),
+  ));
+  const left = Math.max(0, sampleX - PET_NATIVE_ALPHA_HIT_RADIUS);
+  const top = Math.max(0, sampleY - PET_NATIVE_ALPHA_HIT_RADIUS);
+  const right = Math.min(mask.width - 1, sampleX + PET_NATIVE_ALPHA_HIT_RADIUS);
+  const bottom = Math.min(mask.height - 1, sampleY + PET_NATIVE_ALPHA_HIT_RADIUS);
+  const frameIndex = Math.max(0, Math.min(
+    mask.frameCount - 1,
+    Math.floor(video.currentTime * mask.fps),
+  ));
+  const frameOffset = frameIndex * mask.bytesPerFrame;
+
+  for (let y = top; y <= bottom; y += 1) {
+    for (let x = left; x <= right; x += 1) {
+      const pixel = y * mask.width + x;
+      if ((mask.data[frameOffset + (pixel >> 3)] & (1 << (pixel & 7))) !== 0) return true;
+    }
+  }
+  return false;
+}
+
 export function petWindowPointIsInteractive(localX: number, localY: number): boolean {
   if (
     localX < 0
@@ -361,8 +498,17 @@ export function petWindowPointIsInteractive(localX: number, localY: number): boo
   });
   if (hitsInteractiveControl) return true;
 
+  const activeNativeAlpha = document.querySelector<HTMLVideoElement>(
+    ".pet-video__native-alpha--active",
+  );
+  if (
+    activeNativeAlpha
+    && activeNativeAlpha.closest(".pet-figure-motion")?.getAttribute("data-video-action") === "idle"
+    && nativeAlphaVideoPointIsInteractive(activeNativeAlpha, localX, localY)
+  ) return true;
+
   return Array.from(document.querySelectorAll(
-    ".pet-video__native-alpha--active, .pet-video__precut, .pet-video__canvas:not(.is-awaiting-frame), .pet-video__handoff.is-active, .pet-video__fallback, .pet-video__transition, .pet-sprite, .pet-portrait, .pet-glyph",
+    ".pet-video__precut, .pet-video__canvas:not(.is-awaiting-frame), .pet-video__handoff.is-active, .pet-video__fallback, .pet-video__transition, .pet-sprite, .pet-portrait, .pet-glyph",
   )).some((element) => pointIsInsideElement(element, localX, localY));
 }
 
@@ -950,6 +1096,9 @@ export function PetWindow() {
   const idleGestureSequence = useRef(0);
   const rewardSequence = useRef(0);
   const resizeQueue = useRef<Promise<void>>(Promise.resolve());
+  const desiredCursorIgnore = useRef<boolean | undefined>(undefined);
+  const appliedCursorIgnore = useRef<boolean | undefined>(undefined);
+  const cursorIgnoreDrainRunning = useRef(false);
   const petVideoActions = useMemo<PetVideoActionCatalog>(
     () => ({
       ...petVideoActionsForCharacter(petCharacter),
@@ -965,6 +1114,33 @@ export function PetWindow() {
     setActionImmediate(false);
     setAnimationOverride(undefined);
     overrideTimer.current = undefined;
+  }, []);
+
+  const requestCursorIgnore = useCallback((shouldIgnore: boolean) => {
+    if (!isTauri) return;
+    desiredCursorIgnore.current = shouldIgnore;
+    if (cursorIgnoreDrainRunning.current) return;
+    cursorIgnoreDrainRunning.current = true;
+
+    void (async () => {
+      try {
+        while (
+          desiredCursorIgnore.current !== undefined
+          && desiredCursorIgnore.current !== appliedCursorIgnore.current
+        ) {
+          const target = desiredCursorIgnore.current;
+          try {
+            await getCurrentWindow().setIgnoreCursorEvents(target);
+          } catch {
+            appliedCursorIgnore.current = undefined;
+            break;
+          }
+          appliedCursorIgnore.current = target;
+        }
+      } finally {
+        cursorIgnoreDrainRunning.current = false;
+      }
+    })();
   }, []);
 
   const showAction = useCallback((
@@ -1128,42 +1304,54 @@ export function PetWindow() {
     if (!isTauri) return;
     const petWindow = getCurrentWindow();
     let disposed = false;
-    let lastIgnored: boolean | undefined;
     let updateInFlight = false;
+    let timer: number | undefined;
 
     const updateCursorHitTesting = async () => {
       if (disposed || updateInFlight) return;
       updateInFlight = true;
+      let cursorNearWindow = false;
       try {
-        const [position, scaleFactor, cursor] = await Promise.all([
+        const [position, size, scaleFactor, cursor] = await Promise.all([
           petWindow.outerPosition(),
+          petWindow.outerSize(),
           petWindow.scaleFactor(),
           cursorPosition(),
         ]);
         if (disposed) return;
+        const activeMargin = PET_HIT_TEST_ACTIVE_MARGIN_PX * scaleFactor;
+        cursorNearWindow = cursor.x >= position.x - activeMargin
+          && cursor.x <= position.x + size.width + activeMargin
+          && cursor.y >= position.y - activeMargin
+          && cursor.y <= position.y + size.height + activeMargin;
         const localX = (cursor.x - position.x) / scaleFactor;
         const localY = (cursor.y - position.y) / scaleFactor;
         const shouldIgnore = !petWindowPointIsInteractive(localX, localY);
-        if (shouldIgnore === lastIgnored) return;
-        lastIgnored = shouldIgnore;
-        await petWindow.setIgnoreCursorEvents(shouldIgnore);
+        requestCursorIgnore(shouldIgnore);
       } catch {
         // Older or restricted runtimes can reject native hit testing. Keep the
         // normal webview behavior in that case instead of breaking the pet.
-        lastIgnored = undefined;
+        appliedCursorIgnore.current = undefined;
       } finally {
         updateInFlight = false;
+        if (!disposed) {
+          timer = window.setTimeout(
+            () => void updateCursorHitTesting(),
+            petHitTestPollDelay(cursorNearWindow),
+          );
+        }
       }
     };
 
     void updateCursorHitTesting();
-    const timer = window.setInterval(() => void updateCursorHitTesting(), PET_HIT_TEST_POLL_MS);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
+      desiredCursorIgnore.current = false;
+      appliedCursorIgnore.current = false;
       void petWindow.setIgnoreCursorEvents(false).catch(() => undefined);
     };
-  }, [eventMessages.length, petScale, viewportMode]);
+  }, [eventMessages.length, petScale, requestCursorIgnore, viewportMode]);
 
   const canPlayIdleGesture = !reducedMotion
     && !actionOverride
@@ -1326,6 +1514,9 @@ export function PetWindow() {
   return (
     <main
       className={`pet-root ${dragAnimation ? "is-dragging" : ""}`}
+      onPointerMove={(event) => {
+        requestCursorIgnore(!petWindowPointIsInteractive(event.clientX, event.clientY));
+      }}
       onPointerDown={startDrag}
       onClick={handlePetClick}
       onDoubleClick={handlePetDoubleClick}

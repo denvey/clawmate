@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { CalendarCheck, CheckCircle2, CircleAlert, History, Settings, Target, TimerReset, X } from "lucide-react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CalendarCheck, CheckCircle2, CircleAlert, Columns3, History, Settings, Target, TimerReset, X } from "lucide-react";
+import { LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import {
+  connectCodexController,
   endFocusSession,
   getDashboardState,
   isTauri,
@@ -10,12 +12,14 @@ import {
   openExternalUrl,
   pauseFocusSession,
   resumeFocusSession,
+  setPetTemporarilyHidden,
   startFocusSession,
   syncNow,
 } from "./lib/backend";
 import { taskExternalTarget } from "./lib/external-links";
 import { headerDate } from "./lib/format";
 import { syncStatus } from "./lib/sync-status";
+import { executionWindowSize } from "./lib/window-layout";
 import type { ActionRunner } from "./lib/actions";
 import {
   ConfirmationContext,
@@ -31,6 +35,7 @@ import { PetWindow } from "./components/PetWindow";
 import { TaskEditor } from "./components/TaskEditor";
 import { TodayView } from "./views/TodayView";
 import { GoalsView } from "./views/GoalsView";
+import { ExecutionView } from "./views/ExecutionView";
 import { RecordsView } from "./views/RecordsView";
 import { SettingsView, type SettingsGroup } from "./views/SettingsView";
 import type { DashboardState, DesktopTask, SupervisionDeviationAlert } from "./types";
@@ -43,11 +48,11 @@ export { LegacyTimeEntryBanner } from "./components/LegacyBanner";
 export { TodayView } from "./views/TodayView";
 export { GoalsView } from "./views/GoalsView";
 
-type View = "today" | "goals" | "records" | "settings";
+type View = "today" | "execution" | "goals" | "records" | "settings";
 
 function initialView(): View {
   const view = new URLSearchParams(window.location.search).get("view");
-  return view === "goals" || view === "records" || view === "settings" ? view : "today";
+  return view === "execution" || view === "goals" || view === "records" || view === "settings" ? view : "today";
 }
 
 function MainApp() {
@@ -61,6 +66,8 @@ function MainApp() {
   const [returnView, setReturnView] = useState<Exclude<View, "settings">>("today");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("focus");
   const [confirmation, setConfirmation] = useState<ConfirmationOptions>();
+  const compactWindowLayout = useRef<{ size: PhysicalSize; position: PhysicalPosition } | undefined>(undefined);
+  const windowResizeQueue = useRef<Promise<void>>(Promise.resolve());
 
   const refresh = useCallback(async () => {
     try {
@@ -98,6 +105,73 @@ function MainApp() {
     });
     return () => { void cleanup.then((unlisten) => unlisten()); };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const cleanup = listen("codex://state-changed", () => {
+      void refresh();
+    });
+    return () => { void cleanup.then((unlisten) => unlisten()); };
+  }, [refresh]);
+
+  const taskEditorOpen = Boolean(editingTaskId);
+  useEffect(() => {
+    if (!isTauri) return;
+    void setPetTemporarilyHidden(taskEditorOpen).catch(() => undefined);
+  }, [taskEditorOpen]);
+
+  useEffect(() => {
+    if (!isTauri || view !== "execution") return;
+    void connectCodexController()
+      .then(() => refresh())
+      .catch((reason) => {
+        setActionNotice({
+          message: reason instanceof Error ? reason.message : String(reason),
+          error: true,
+        });
+      });
+  }, [refresh, view]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    const appWindow = getCurrentWindow();
+    windowResizeQueue.current = windowResizeQueue.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (view === "execution") {
+          if (!compactWindowLayout.current) {
+            const [size, position] = await Promise.all([
+              appWindow.innerSize(),
+              appWindow.outerPosition(),
+            ]);
+            compactWindowLayout.current = { size, position };
+          }
+
+          const monitor = await currentMonitor();
+          if (!monitor) return;
+          const target = executionWindowSize(
+            monitor.workArea.size.width,
+            monitor.workArea.size.height,
+            monitor.scaleFactor,
+          );
+          await appWindow.setSize(new LogicalSize(target.width, target.height));
+
+          const outerSize = await appWindow.outerSize();
+          const x = monitor.workArea.position.x
+            + Math.max(0, Math.round((monitor.workArea.size.width - outerSize.width) / 2));
+          const y = monitor.workArea.position.y
+            + Math.max(0, Math.round((monitor.workArea.size.height - outerSize.height) / 2));
+          await appWindow.setPosition(new PhysicalPosition(x, y));
+          return;
+        }
+
+        const compact = compactWindowLayout.current;
+        if (!compact) return;
+        compactWindowLayout.current = undefined;
+        await appWindow.setSize(compact.size);
+        await appWindow.setPosition(compact.position);
+      });
+  }, [view]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -268,10 +342,15 @@ function MainApp() {
       )}
 
       <div className="app-content">
-        {view !== "settings" && dashboard.companion && (
-          <CompanionCard companion={dashboard.companion} anchor={companionAnchor} />
+        {view !== "settings" && view !== "execution" && dashboard.companion && (
+          <CompanionCard
+            companion={dashboard.companion}
+            compact={view === "today" && dashboard.focusSession.status !== "idle"}
+            anchor={companionAnchor}
+          />
         )}
         {view === "today" && <TodayView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenSettings={() => openSettings("focus")} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
+        {view === "execution" && <ExecutionView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} />}
         {view === "goals" && <GoalsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onOpenTask={setEditingTaskId} onStartTask={startTask} onPause={pauseCurrent} onResume={resumeCurrent} />}
         {view === "records" && <RecordsView dashboard={dashboard} busy={Boolean(busyAction)} run={run} onGoToday={() => setView("today")} onPause={pauseCurrent} onResume={resumeCurrent} onEnd={endCurrent} />}
         {view === "settings" && <SettingsView dashboard={dashboard} refresh={refresh} initialGroup={settingsGroup} onBack={() => setView(returnView)} />}
@@ -279,6 +358,7 @@ function MainApp() {
 
       {view !== "settings" && <nav className="app-nav" aria-label="主导航">
         <button className={view === "today" ? "is-active" : ""} onClick={() => setView("today")}><CalendarCheck size={18} /><span>今天</span></button>
+        <button className={view === "execution" ? "is-active" : ""} onClick={() => setView("execution")}><Columns3 size={18} /><span>执行</span></button>
         <button className={view === "goals" ? "is-active" : ""} onClick={() => setView("goals")}><Target size={18} /><span>目标</span></button>
         <button className={view === "records" ? "is-active" : ""} onClick={() => setView("records")}><History size={18} /><span>记录</span></button>
       </nav>}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "DEC-001",
+  "owner": "authorization",
+  "status": "pending",
+  "blocking": true,
+  "question": "May Xinmo start and control a local Codex app-server process and send user-requested thread/turn/approval actions?",
+  "options": [
+    {
+      "id": "authorize-local-controller",
+      "label": "Authorize local controller",
+      "consequence": "Xinmo may launch one local app-server and perform only explicit task/session actions from the Desktop UI."
+    },
+    {
+      "id": "read-only-projection",
+      "label": "Read-only projection",
+      "consequence": "Xinmo may inspect persisted sessions but cannot start, steer, interrupt, or answer approvals."
+    }
+  ],
+  "recommendation": "authorize-local-controller",
+  "recommendationBasis": "The user explicitly requested execution after reviewing the controller-owned architecture and session action boundaries.",
+  "invalidationTargets": ["acceptance", "solution", "context", "verification"],
+  "coversOverlays": ["external-side-effect"]
+}

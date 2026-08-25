@@ -51,6 +51,7 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
           {task.workflowState === "awaiting_acceptance" && <span className="workflow-label awaiting">待验收</span>}
           {task.workflowState === "changes_requested" && <span className="workflow-label changes">待返工</span>}
           {task.workflowState === "accepted" && <span className="workflow-label accepted">已验收</span>}
+          {active && <span className={`focus-state-label ${paused ? "is-paused" : ""}`}>{paused ? "专注暂停中" : "当前专注"}</span>}
           {dueLabel(task.dueAt) && <span>{dueLabel(task.dueAt)}</span>}
           {estimatedMinutes && <span className="task-estimate"><Clock3 size={11} />{estimatedMinutes} 分钟</span>}
         </span>

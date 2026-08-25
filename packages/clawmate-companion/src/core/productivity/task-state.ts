@@ -9,6 +9,12 @@ export function assertTaskUpdateAllowed(current: Task, input: UpdateTaskInput): 
   const nextCodexThreadId = input.codexThreadId === undefined
     ? current.codexThreadId
     : input.codexThreadId ?? undefined;
+  const nextCodexProjectId = input.codexProjectId === undefined
+    ? current.codexProjectId
+    : input.codexProjectId ?? undefined;
+  if (current.codexThreadId && current.codexProjectId && nextCodexProjectId !== current.codexProjectId) {
+    throw new Error("已绑定 Codex 会话的任务不能切换项目；请保留原项目或新建会话");
+  }
   const workflowChanged = input.status !== undefined
     || input.workflowState !== undefined
     || input.codexThreadId !== undefined;

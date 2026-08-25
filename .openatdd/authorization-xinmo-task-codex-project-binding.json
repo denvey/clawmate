@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "DEC-001",
+  "owner": "authorization",
+  "status": "pending",
+  "blocking": true,
+  "question": "May this delivery add backward-compatible Codex project bindings to task data and a local SQLite registry containing user-selected workspace paths?",
+  "options": [
+    {
+      "id": "authorize-additive-project-binding",
+      "label": "Authorize additive project binding",
+      "consequence": "Add optional task project IDs plus a local-only project/path registry with compatibility coverage."
+    },
+    {
+      "id": "keep-global-workspace",
+      "label": "Keep one global workspace",
+      "consequence": "Avoid the migration, but tasks from multiple repositories cannot be routed safely."
+    }
+  ],
+  "recommendation": "authorize-additive-project-binding",
+  "recommendationBasis": "The user confirmed that each task should select its Codex project so the controller knows which repository to operate on.",
+  "coversOverlays": ["shared-data-migration"],
+  "invalidationTargets": ["acceptance", "solution", "context", "verification"]
+}

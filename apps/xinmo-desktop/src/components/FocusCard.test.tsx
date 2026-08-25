@@ -57,8 +57,24 @@ describe("FocusCard", () => {
   it("expands the timer once a session is running", () => {
     setup({ focus: session({ status: "running", remainingSeconds: 900, taskTitle: "写方案" }) });
     expect(screen.getByText("15:00")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "暂停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "暂停专注" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "结束本轮" })).toBeTruthy();
+  });
+
+  it("makes continuing a paused session the explicit primary action", () => {
+    setup({ focus: session({ status: "paused", remainingSeconds: 1499, taskTitle: "写方案" }) });
+    expect(screen.getByText("专注已暂停")).toBeTruthy();
+    const continueButton = screen.getByRole("button", { name: "继续专注" });
+    expect(continueButton.textContent).toBe("");
+    expect(continueButton.querySelector("svg")).toBeTruthy();
+  });
+
+  it("keeps supervision inside an active focus card", () => {
+    setup({
+      focus: session({ status: "paused", taskTitle: "写方案" }),
+      supervisionSlot: <button type="button">监督已随专注暂停</button>,
+    });
+    expect(screen.getByRole("button", { name: "监督已随专注暂停" })).toBeTruthy();
   });
 
   it("stays expanded during a break, which is always in progress", () => {

@@ -139,6 +139,11 @@ export interface Task extends VersionedEntity {
   priority: TaskPriority;
   tier: TaskTier;
   dueAt?: IsoDateTime;
+  /** Xinmo-owned planned execution window; independent from the Provider deadline. */
+  plannedStartAt?: IsoDateTime;
+  plannedEndAt?: IsoDateTime;
+  blockedByTaskIds?: string[];
+  relatedTaskIds?: string[];
   completedAt?: IsoDateTime;
   assigneeIds: string[];
   objectiveId?: string;
@@ -153,6 +158,8 @@ export interface Task extends VersionedEntity {
   tags: string[];
   /** Codex 主任务的技术 thread ID；侧边聊天和子 Agent 不得覆盖。 */
   codexThreadId?: string;
+  /** 本机 Codex 项目的稳定 ID；绝对工作区路径不进入共享任务数据。 */
+  codexProjectId?: string;
   /** AI 任务的人机协作阶段。普通人工任务可以不设置。 */
   workflowState?: TaskWorkflowState;
   /** 人先定义的、可观察的验收标准。 */
@@ -343,6 +350,10 @@ export interface CreateTaskInput {
   priority?: TaskPriority;
   tier?: TaskTier;
   dueAt?: IsoDateTime;
+  plannedStartAt?: IsoDateTime;
+  plannedEndAt?: IsoDateTime;
+  blockedByTaskIds?: string[];
+  relatedTaskIds?: string[];
   assigneeIds?: string[];
   objectiveId?: string;
   keyResultId?: string;
@@ -352,6 +363,7 @@ export interface CreateTaskInput {
   estimatedPomodoros?: number;
   tags?: string[];
   codexThreadId?: string;
+  codexProjectId?: string;
   workflowState?: TaskWorkflowState;
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
@@ -360,12 +372,14 @@ export interface CreateTaskInput {
 
 export interface UpdateTaskInput extends Partial<Omit<
   CreateTaskInput,
-  "title" | "description" | "listId" | "dueAt" | "objectiveId" | "keyResultId" | "projectId" | "estimatedPomodoros"
+  "title" | "description" | "listId" | "dueAt" | "plannedStartAt" | "plannedEndAt" | "objectiveId" | "keyResultId" | "projectId" | "estimatedPomodoros"
 >> {
   title?: string;
   description?: string | null;
   listId?: string | null;
   dueAt?: IsoDateTime | null;
+  plannedStartAt?: IsoDateTime | null;
+  plannedEndAt?: IsoDateTime | null;
   objectiveId?: string | null;
   keyResultId?: string | null;
   projectId?: string | null;
@@ -376,6 +390,7 @@ export interface UpdateTaskInput extends Partial<Omit<
   completedPomodoros?: number;
   pomodoroEventIds?: string[];
   codexThreadId?: string | null;
+  codexProjectId?: string | null;
   workflowState?: TaskWorkflowState | null;
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];

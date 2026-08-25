@@ -6,6 +6,7 @@ import {
   assertTaskPomodoroUpdateAllowed,
   assertTaskUpdateAllowed,
 } from "./task-state";
+import { resolveTaskPlanning } from "./task-planning";
 import { JsonCollectionStore } from "./store";
 import { normalizedClassification } from "./execution-services";
 import type {
@@ -98,6 +99,8 @@ function normalizedTask(task: Task): Task {
     acceptanceCriteria: [...(task.acceptanceCriteria ?? [])],
     acceptanceEvidence: [...(task.acceptanceEvidence ?? [])],
     acceptanceHistory: [...(task.acceptanceHistory ?? [])],
+    blockedByTaskIds: [...(task.blockedByTaskIds ?? [])],
+    relatedTaskIds: [...(task.relatedTaskIds ?? [])],
   };
 }
 
@@ -148,6 +151,7 @@ export class LocalTaskProvider implements TaskProvider {
     const taskId = input.idempotencyKey
       ? `task_${crypto.createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32)}`
       : `task_${crypto.randomUUID()}`;
+    const planning = resolveTaskPlanning(input, undefined, taskId);
     const task: Task = {
       id: taskId,
       revision: 1,
@@ -161,6 +165,7 @@ export class LocalTaskProvider implements TaskProvider {
       priority: input.priority ?? 1,
       tier: input.tier ?? (input.keyResultId ? "frog" : "side"),
       dueAt: input.dueAt,
+      ...planning,
       assigneeIds: [...(input.assigneeIds ?? [])],
       objectiveId: input.objectiveId,
       keyResultId: input.keyResultId,
@@ -176,6 +181,7 @@ export class LocalTaskProvider implements TaskProvider {
       completedPomodoros: 0,
       tags: [...(input.tags ?? [])],
       codexThreadId: input.codexThreadId,
+      codexProjectId: input.codexProjectId,
       workflowState: input.workflowState,
       acceptanceCriteria: [...(input.acceptanceCriteria ?? [])],
       acceptanceEvidence: [...(input.acceptanceEvidence ?? [])],
@@ -207,6 +213,7 @@ export class LocalTaskProvider implements TaskProvider {
       assertTaskUpdateAllowed(current, input);
       assertTaskClassificationUpdateAllowed(current, input, context);
       assertTaskPomodoroUpdateAllowed(current, input, context);
+      const planning = resolveTaskPlanning(input, current);
       const next: Task = {
         ...current,
         ...input,
@@ -220,6 +227,7 @@ export class LocalTaskProvider implements TaskProvider {
           : input.description?.trim() || undefined,
         listId: input.listId === undefined ? current.listId : input.listId ?? undefined,
         dueAt: input.dueAt === undefined ? current.dueAt : input.dueAt ?? undefined,
+        ...planning,
         objectiveId: input.objectiveId === undefined
           ? current.objectiveId
           : input.objectiveId ?? undefined,
@@ -240,6 +248,9 @@ export class LocalTaskProvider implements TaskProvider {
         codexThreadId: input.codexThreadId === undefined
           ? current.codexThreadId
           : input.codexThreadId ?? undefined,
+        codexProjectId: input.codexProjectId === undefined
+          ? current.codexProjectId
+          : input.codexProjectId ?? undefined,
         workflowState: input.workflowState === undefined
           ? current.workflowState
           : input.workflowState ?? undefined,

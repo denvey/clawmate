@@ -9,9 +9,10 @@ import {
   assertTaskPomodoroUpdateAllowed,
   assertTaskUpdateAllowed,
 } from "./task-state";
+import { resolveTaskPlanning } from "./task-planning";
 
 interface XinmoTaskMetadata {
-  schemaVersion: 1 | 2 | 3 | 4;
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6;
   status?: TaskStatus;
   priority?: TaskPriority;
   tier?: TaskTier;
@@ -22,10 +23,15 @@ interface XinmoTaskMetadata {
   classification?: Task["classification"];
   origin?: Task["origin"];
   estimatedPomodoros?: number;
+  plannedStartAt?: string;
+  plannedEndAt?: string;
+  blockedByTaskIds?: string[];
+  relatedTaskIds?: string[];
   completedPomodoros?: number;
   pomodoroEventIds?: string[];
   tags?: string[];
   codexThreadId?: string;
+  codexProjectId?: string;
   workflowState?: Task["workflowState"];
   acceptanceCriteria?: string[];
   acceptanceEvidence?: string[];
@@ -102,7 +108,7 @@ function decodeMetadata(value: unknown): XinmoTaskMetadata {
   if (typeof value !== "string" || !value.trim()) return { schemaVersion: 1 };
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64").toString("utf8")) as Partial<XinmoTaskMetadata>;
-    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3 || parsed.schemaVersion === 4
+    return parsed.schemaVersion === 1 || parsed.schemaVersion === 2 || parsed.schemaVersion === 3 || parsed.schemaVersion === 4 || parsed.schemaVersion === 5 || parsed.schemaVersion === 6
       ? parsed as XinmoTaskMetadata
       : { schemaVersion: 1 };
   } catch {
@@ -171,6 +177,10 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     priority: metadata.priority ?? 1,
     tier: metadata.tier ?? (metadata.keyResultId ? "frog" : "side"),
     dueAt: due.timestamp ? parseTimestamp(due.timestamp) : undefined,
+    plannedStartAt: metadata.plannedStartAt,
+    plannedEndAt: metadata.plannedEndAt,
+    blockedByTaskIds: [...(metadata.blockedByTaskIds ?? [])],
+    relatedTaskIds: [...(metadata.relatedTaskIds ?? [])],
     completedAt,
     assigneeIds: members
       .filter((member) => member.role === "assignee" && typeof member.id === "string")
@@ -188,6 +198,7 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     pomodoroEventIds: [...(metadata.pomodoroEventIds ?? [])],
     tags: [...(metadata.tags ?? [])],
     codexThreadId: metadata.codexThreadId,
+    codexProjectId: metadata.codexProjectId,
     workflowState: metadata.workflowState,
     acceptanceCriteria: [...(metadata.acceptanceCriteria ?? [])],
     acceptanceEvidence: [...(metadata.acceptanceEvidence ?? [])],
@@ -208,8 +219,9 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
   const estimatedPomodoros = input.estimatedPomodoros === undefined
     ? current?.estimatedPomodoros
     : input.estimatedPomodoros ?? undefined;
+  const planning = resolveTaskPlanning(input, current);
   return {
-    schemaVersion: 4,
+    schemaVersion: 6,
     status: "status" in input ? input.status ?? current?.status : current?.status,
     priority: input.priority ?? current?.priority ?? 1,
     tier: input.tier ?? current?.tier ?? (keyResultId ? "frog" : "side"),
@@ -229,6 +241,7 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
         }
       : current?.origin ?? { type: "feishu", createdAt: new Date().toISOString() },
     estimatedPomodoros,
+    ...planning,
     completedPomodoros: "completedPomodoros" in input
       ? input.completedPomodoros ?? current?.completedPomodoros ?? 0
       : current?.completedPomodoros ?? 0,
@@ -239,6 +252,9 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
     codexThreadId: input.codexThreadId === undefined
       ? current?.codexThreadId
       : input.codexThreadId ?? undefined,
+    codexProjectId: input.codexProjectId === undefined
+      ? current?.codexProjectId
+      : input.codexProjectId ?? undefined,
     workflowState: input.workflowState === undefined
       ? current?.workflowState
       : input.workflowState ?? undefined,

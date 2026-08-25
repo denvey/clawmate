@@ -12,17 +12,24 @@ export function resolveObserverTaskAliases(
   action: ObserverAction,
   aliases: Map<string, string>,
 ): ObserverAction {
-  if (action.type === "task.create") return action;
   if (action.type === "daily_plan.update") {
     return {
       ...action,
       taskIds: action.taskIds.map((taskId) => aliases.get(taskId) ?? taskId),
     };
   }
-  if ("taskId" in action && action.taskId && aliases.has(action.taskId)) {
-    return { ...action, taskId: aliases.get(action.taskId)! } as ObserverAction;
+  let resolved = action;
+  if (action.type === "task.create" || action.type === "task.update") {
+    resolved = {
+      ...action,
+      blockedByTaskIds: action.blockedByTaskIds?.map((taskId) => aliases.get(taskId) ?? taskId),
+      relatedTaskIds: action.relatedTaskIds?.map((taskId) => aliases.get(taskId) ?? taskId),
+    };
   }
-  return action;
+  if ("taskId" in resolved && resolved.taskId && aliases.has(resolved.taskId)) {
+    return { ...resolved, taskId: aliases.get(resolved.taskId)! } as ObserverAction;
+  }
+  return resolved;
 }
 
 export function resolveObserverProjectAliases(action: ObserverAction, aliases: Map<string, string>): ObserverAction {
@@ -46,10 +53,21 @@ function taskMatchesUpdate(
     && task.priority === action.priority
     && (action.tier === undefined || task.tier === action.tier)
     && task.dueAt === (action.dueAt ?? undefined)
+    && (action.plannedStartAt === undefined || task.plannedStartAt === (action.plannedStartAt ?? undefined))
+    && (action.plannedEndAt === undefined || task.plannedEndAt === (action.plannedEndAt ?? undefined))
+    && (action.blockedByTaskIds === undefined
+      || JSON.stringify(task.blockedByTaskIds ?? []) === JSON.stringify(action.blockedByTaskIds))
+    && (action.relatedTaskIds === undefined
+      || JSON.stringify(task.relatedTaskIds ?? []) === JSON.stringify(action.relatedTaskIds))
     && task.objectiveId === (action.objectiveId ?? undefined)
     && task.keyResultId === (action.keyResultId ?? undefined)
     && task.projectId === (action.projectId ?? undefined)
-    && task.estimatedPomodoros === (action.estimatedPomodoros ?? undefined);
+    && task.estimatedPomodoros === (action.estimatedPomodoros ?? undefined)
+    && (action.status === undefined || task.status === action.status)
+    && (action.codexThreadId === undefined || task.codexThreadId === (action.codexThreadId ?? undefined))
+    && (action.codexProjectId === undefined || task.codexProjectId === (action.codexProjectId ?? undefined))
+    && (action.workflowState === undefined || task.workflowState === (action.workflowState ?? undefined))
+    && (action.reviewNote === undefined || task.reviewNote === (action.reviewNote ?? undefined));
 }
 
 export async function applyObserverTaskAction(
@@ -71,6 +89,10 @@ export async function applyObserverTaskAction(
         priority: action.priority,
         tier: action.tier,
         dueAt: action.dueAt,
+        plannedStartAt: action.plannedStartAt,
+        plannedEndAt: action.plannedEndAt,
+        blockedByTaskIds: action.blockedByTaskIds,
+        relatedTaskIds: action.relatedTaskIds,
         assigneeIds: action.assigneeIds,
         objectiveId: action.objectiveId,
         keyResultId: action.keyResultId,
@@ -79,6 +101,7 @@ export async function applyObserverTaskAction(
         origin: action.origin,
         estimatedPomodoros: action.estimatedPomodoros,
         tags: action.tags,
+        codexProjectId: action.codexProjectId,
       });
       return { task, clientTaskId: action.clientTaskId };
     }
@@ -91,10 +114,19 @@ export async function applyObserverTaskAction(
         priority: action.priority,
         tier: action.tier,
         dueAt: action.dueAt,
+        plannedStartAt: action.plannedStartAt,
+        plannedEndAt: action.plannedEndAt,
+        blockedByTaskIds: action.blockedByTaskIds,
+        relatedTaskIds: action.relatedTaskIds,
         objectiveId: action.objectiveId,
         keyResultId: action.keyResultId,
         projectId: action.projectId,
         estimatedPomodoros: action.estimatedPomodoros,
+        status: action.status,
+        codexThreadId: action.codexThreadId,
+        codexProjectId: action.codexProjectId,
+        workflowState: action.workflowState,
+        reviewNote: action.reviewNote,
         expectedRevision: action.expectedRevision ?? current?.revision,
       };
       return {

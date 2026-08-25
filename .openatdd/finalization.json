@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "surface": "mixed",
+  "environment": "local",
+  "source": {
+    "include": [
+      ".openatdd/finalization.json",
+      "apps/xinmo-desktop/README.md",
+      "apps/xinmo-desktop/DESIGN.md",
+      "apps/xinmo-desktop/src-tauri/migrations/0001_init.sql",
+      "apps/xinmo-desktop/src-tauri/src/codex_controller.rs",
+      "apps/xinmo-desktop/src-tauri/src/lib.rs",
+      "apps/xinmo-desktop/src-tauri/src/sync.rs",
+      "apps/xinmo-desktop/src/App.test.tsx",
+      "apps/xinmo-desktop/src/components/TaskEditor.tsx",
+      "apps/xinmo-desktop/src/lib/backend.test.ts",
+      "apps/xinmo-desktop/src/lib/backend.ts",
+      "apps/xinmo-desktop/src/styles/components.css",
+      "apps/xinmo-desktop/src/types.ts",
+      "apps/xinmo-desktop/src/views/ExecutionView.tsx",
+      "packages/clawmate-companion/src/core/productivity/feishu-task-provider.ts",
+      "packages/clawmate-companion/src/core/productivity/local-providers.ts",
+      "packages/clawmate-companion/src/core/productivity/observer-task-actions.ts",
+      "packages/clawmate-companion/src/core/productivity/policy-providers.ts",
+      "packages/clawmate-companion/src/core/productivity/protocol.ts",
+      "packages/clawmate-companion/src/core/productivity/task-planning.test.ts",
+      "packages/clawmate-companion/src/core/productivity/task-state.ts",
+      "packages/clawmate-companion/src/core/productivity/types.ts",
+      "openspec/changes/add-xinmo-codex-project-binding/**"
+    ],
+    "exclude": [
+      "apps/xinmo-desktop/dist/**",
+      "apps/xinmo-desktop/src-tauri/target/**"
+    ]
+  },
+  "preflight": {
+    "scope": "project",
+    "reason": "The approved journey runs entirely against deterministic local TypeScript, React, Rust, SQLite, and browser-preview harnesses without a live service or credential."
+  },
+  "dryRun": {
+    "commands": [
+      {
+        "id": "smoke-typecheck",
+        "argv": ["npm", "run", "typecheck"],
+        "timeoutMs": 180000,
+        "deterministic": true
+      },
+      {
+        "id": "smoke-openspec",
+        "argv": ["npx", "openspec", "validate", "add-xinmo-codex-project-binding", "--strict"],
+        "timeoutMs": 120000,
+        "deterministic": true
+      }
+    ],
+    "checkHttpLinks": false
+  },
+  "checks": [
+    {
+      "id": "focused",
+      "scope": "focused",
+      "commands": [
+        {
+          "id": "focused-task-editor-backend",
+          "argv": ["npm", "test", "--workspace", "@xinmo/desktop", "--", "--run", "src/App.test.tsx", "src/lib/backend.test.ts"],
+          "timeoutMs": 180000,
+          "deterministic": true
+        },
+        {
+          "id": "focused-execution-view",
+          "argv": ["npm", "test", "--workspace", "@xinmo/desktop", "--", "--run", "src/views/ExecutionView.test.tsx"],
+          "timeoutMs": 180000,
+          "deterministic": true
+        }
+      ]
+    },
+    {
+      "id": "module",
+      "scope": "module",
+      "commands": [
+        {
+          "id": "module-productivity",
+          "argv": ["node", "--import", "tsx", "--test", "packages/clawmate-companion/src/core/productivity/task-planning.test.ts"],
+          "timeoutMs": 240000,
+          "deterministic": true
+        },
+        {
+          "id": "module-rust",
+          "argv": [
+            "env",
+            "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/Users/denvey/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/rust-lld",
+            "RUSTFLAGS=-C linker-flavor=ld64.lld",
+            "cargo",
+            "test",
+            "--release",
+            "--lib"
+          ],
+          "cwd": "apps/xinmo-desktop/src-tauri",
+          "timeoutMs": 300000,
+          "deterministic": true
+        },
+        {
+          "id": "module-typecheck",
+          "argv": ["npm", "run", "typecheck"],
+          "timeoutMs": 180000,
+          "deterministic": true
+        }
+      ]
+    },
+    {
+      "id": "broad",
+      "scope": "broad",
+      "commands": [
+        {
+          "id": "broad-all-tests",
+          "argv": ["npm", "test"],
+          "timeoutMs": 300000,
+          "deterministic": true
+        },
+        {
+          "id": "broad-desktop-build",
+          "argv": ["npm", "run", "build", "--workspace", "@xinmo/desktop"],
+          "timeoutMs": 240000,
+          "deterministic": true
+        },
+        {
+          "id": "broad-openspec",
+          "argv": ["npx", "openspec", "validate", "add-xinmo-codex-project-binding", "--strict"],
+          "timeoutMs": 120000,
+          "deterministic": true
+        }
+      ]
+    }
+  ],
+  "uat": {
+    "estimatedRoundTrips": 2,
+    "batches": [
+      {
+        "id": "project-binding",
+        "name": "Register a local project, bind it to a task, preserve compatibility, and reject silent rebinding",
+        "acceptanceIds": ["AC-01", "AC-02", "AC-04"],
+        "commands": [
+          {
+            "id": "uat-task-editor-backend",
+            "argv": ["npm", "test", "--workspace", "@xinmo/desktop", "--", "--run", "src/App.test.tsx", "src/lib/backend.test.ts"],
+            "timeoutMs": 180000,
+            "deterministic": true
+          },
+          {
+            "id": "uat-productivity-roundtrip",
+            "argv": ["node", "--import", "tsx", "--test", "packages/clawmate-companion/src/core/productivity/task-planning.test.ts"],
+            "timeoutMs": 240000,
+            "deterministic": true
+          }
+        ],
+        "reuseSession": true
+      },
+      {
+        "id": "execution-routing",
+        "name": "Route different tasks to their own project cwd through one controller without a global workspace",
+        "acceptanceIds": ["AC-03", "AC-05"],
+        "commands": [
+          {
+            "id": "uat-execution-view",
+            "argv": ["npm", "test", "--workspace", "@xinmo/desktop", "--", "--run", "src/views/ExecutionView.test.tsx"],
+            "timeoutMs": 180000,
+            "deterministic": true
+          },
+          {
+            "id": "uat-rust-routing",
+            "argv": [
+              "env",
+              "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/Users/denvey/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/bin/rust-lld",
+              "RUSTFLAGS=-C linker-flavor=ld64.lld",
+              "cargo",
+              "test",
+              "--release",
+              "--lib"
+            ],
+            "cwd": "apps/xinmo-desktop/src-tauri",
+            "timeoutMs": 300000,
+            "deterministic": true
+          },
+          {
+            "id": "uat-desktop-build",
+            "argv": ["npm", "run", "build", "--workspace", "@xinmo/desktop"],
+            "timeoutMs": 240000,
+            "deterministic": true
+          }
+        ],
+        "reuseSession": true
+      }
+    ]
+  },
+  "acceptance": {
+    "AC-01": ["check:module", "batch:project-binding"],
+    "AC-02": ["check:module", "batch:project-binding"],
+    "AC-03": ["check:module", "batch:execution-routing"],
+    "AC-04": ["check:focused", "batch:project-binding"],
+    "AC-05": ["check:broad", "batch:execution-routing"]
+  },
+  "history": {
+    "mode": "deferred",
+    "overrides": [
+      {
+        "taskId": "xinmo-codex-session-controller-dnd",
+        "acceptanceIds": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+        "evidenceFrom": ["check:broad", "batch:execution-routing"]
+      },
+      {
+        "taskId": "xinmo-execution-board-gantt-beta",
+        "acceptanceIds": ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05"],
+        "evidenceFrom": ["check:broad", "batch:project-binding", "batch:execution-routing"]
+      }
+    ]
+  },
+  "handoff": {
+    "estimatedMinutes": 10
+  },
+  "budgets": {
+    "wallTimeMs": 900000,
+    "commandInvocations": 20,
+    "browserRoundTrips": 0,
+    "evidenceWrites": 60
+  }
+}

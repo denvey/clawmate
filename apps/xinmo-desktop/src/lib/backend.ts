@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import type {
   DashboardState,
+  CodexProject,
+  CodexControllerSnapshot,
   DesktopCompanionMessage,
   DesktopDailyPlan,
   DesktopKeyResult,
@@ -9,6 +12,7 @@ import type {
   DesktopProject,
   DesktopTask,
   DesktopTaskUpdate,
+  DesktopTaskRuntime,
   DesktopTrendPoint,
   ProductivityDataSources,
   SupervisionScheduleUpdate,
@@ -88,6 +92,10 @@ const mockState: DashboardState = {
       priority: 3,
       tier: "frog",
       dueAt: new Date(Date.now() + 86_400_000).toISOString(),
+      plannedStartAt: new Date().toISOString(),
+      plannedEndAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+      blockedByTaskIds: [],
+      relatedTaskIds: ["task-provider"],
       estimatedPomodoros: 3,
       completedPomodoros: 1,
       objectiveId: "objective-xinmo",
@@ -98,6 +106,9 @@ const mockState: DashboardState = {
       classificationReason: "直接推进 macOS 原生验收",
       classificationLocked: false,
       originType: "agent",
+      codexProjectId: "codex-project-clawmate",
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "executing",
       provider: "local",
       revision: 2,
       syncState: "synced",
@@ -108,6 +119,10 @@ const mockState: DashboardState = {
       status: "todo",
       priority: 2,
       tier: "frog",
+      plannedStartAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+      plannedEndAt: new Date(Date.now() + 4 * 86_400_000).toISOString(),
+      blockedByTaskIds: ["task-desktop"],
+      relatedTaskIds: [],
       estimatedPomodoros: 2,
       completedPomodoros: 0,
       objectiveId: "objective-xinmo",
@@ -117,6 +132,7 @@ const mockState: DashboardState = {
       classificationReason: "任务内容与同步闭环直接相关",
       classificationLocked: false,
       originType: "feishu",
+      codexProjectId: "codex-project-provider",
       provider: "feishu",
       externalUrl: "https://applink.feishu.cn/client/todo/detail?guid=task-provider",
       revision: 1,
@@ -128,6 +144,8 @@ const mockState: DashboardState = {
       status: "todo",
       priority: 2,
       tier: "side",
+      blockedByTaskIds: [],
+      relatedTaskIds: [],
       estimatedPomodoros: 1,
       completedPomodoros: 0,
       classificationStatus: "unclassified",
@@ -137,6 +155,43 @@ const mockState: DashboardState = {
       provider: "local",
       revision: 1,
       syncState: "synced",
+    },
+  ],
+  taskRuntimes: [{
+    taskId: "task-desktop",
+    state: "running",
+    updatedAt: new Date().toISOString(),
+    detail: "浏览器预览：Codex 正在执行",
+    threadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+    turnId: "019f7487-788d-71c1-b883-2a65c3c78275",
+  }],
+  codexController: {
+    status: "connected",
+    detail: "浏览器预览使用确定性模拟控制器，不会启动本地进程",
+    runtimes: [{
+      taskId: "task-desktop",
+      state: "running",
+      updatedAt: new Date().toISOString(),
+      detail: "浏览器预览：Codex 正在执行",
+      threadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      turnId: "019f7487-788d-71c1-b883-2a65c3c78275",
+    }],
+    pendingRequests: [],
+  },
+  codexProjects: [
+    {
+      id: "codex-project-clawmate",
+      name: "ClawMate",
+      workspacePath: "/Users/denvey/Workspace/Coding/Personal/clawmate",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+    {
+      id: "codex-project-provider",
+      name: "Provider Playground",
+      workspacePath: "/Users/denvey/Workspace/Coding/Personal/provider-playground",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     },
   ],
   projects: [{
@@ -256,6 +311,7 @@ const mockState: DashboardState = {
 let mockSyncIssues: SyncIssue[] = [];
 let mockSyncRecovery: SyncRecoveryEntry[] = [];
 let mockLastTick = Date.now();
+let previewCodexProjectsLoaded = false;
 let mockSyncConfig: SyncConfig = {
   enabled: false,
   gatewayUrl: "http://127.0.0.1:18789",
@@ -298,6 +354,84 @@ function refreshMockDailySummary(): void {
   };
 }
 
+function mockTaskPlanning(task: DesktopTask, input: DesktopTaskUpdate) {
+  const normalizeDate = (value: string | undefined, current: string | undefined, label: string) => {
+    if (value === undefined) return current;
+    if (!value.trim()) return undefined;
+    const timestamp = Date.parse(value);
+    if (!Number.isFinite(timestamp)) throw new Error(`${label}必须是有效的 ISO 8601 时间`);
+    return new Date(timestamp).toISOString();
+  };
+  const normalizeLinks = (values: string[] | undefined, current: string[] | undefined, label: string) => {
+    if (values === undefined) return [...(current ?? [])];
+    const normalized = values.map((value) => value.trim()).filter(Boolean);
+    if (new Set(normalized).size !== normalized.length) throw new Error(`${label}不能包含重复任务`);
+    if (normalized.includes(task.id)) throw new Error(`任务不能把自己设为${label}`);
+    if (normalized.length > 100) throw new Error(`${label}不能超过 100 项`);
+    const missing = normalized.find((taskId) => !mockState.tasks.some((item) => item.id === taskId));
+    if (missing) throw new Error(`${label}不存在: ${missing}`);
+    return normalized;
+  };
+
+  const plannedStartAt = normalizeDate(input.plannedStartAt, task.plannedStartAt, "计划开始时间");
+  const plannedEndAt = normalizeDate(input.plannedEndAt, task.plannedEndAt, "计划完成时间");
+  if (plannedStartAt && plannedEndAt && Date.parse(plannedEndAt) < Date.parse(plannedStartAt)) {
+    throw new Error("计划完成时间不能早于计划开始时间");
+  }
+  const blockedByTaskIds = normalizeLinks(input.blockedByTaskIds, task.blockedByTaskIds, "前置任务");
+  const relatedTaskIds = normalizeLinks(input.relatedTaskIds, task.relatedTaskIds, "关联任务");
+  if (blockedByTaskIds.some((id) => relatedTaskIds.includes(id))) {
+    throw new Error("同一任务不能同时是前置任务和普通关联任务");
+  }
+  return { plannedStartAt, plannedEndAt, blockedByTaskIds, relatedTaskIds };
+}
+
+function setMockRuntime(runtime: DesktopTaskRuntime | undefined, taskId: string): void {
+  mockState.taskRuntimes = (mockState.taskRuntimes ?? []).filter((item) => item.taskId !== taskId);
+  if (runtime) mockState.taskRuntimes.push(runtime);
+  if (!mockState.codexController) return;
+  mockState.codexController.runtimes = (mockState.codexController.runtimes ?? [])
+    .filter((item) => item.taskId !== taskId);
+  if (runtime) mockState.codexController.runtimes.push(runtime);
+}
+
+function mockCodexProjects(): CodexProject[] {
+  return mockState.codexProjects ??= [];
+}
+
+async function refreshPreviewCodexProjects(): Promise<void> {
+  if (isTauri || previewCodexProjectsLoaded || typeof window === "undefined") return;
+  previewCodexProjectsLoaded = true;
+  try {
+    const response = await fetch("/__xinmo/codex-projects", { cache: "no-store" });
+    if (!response.ok) return;
+    const value: unknown = await response.json();
+    if (!Array.isArray(value)) return;
+    const projects = value.filter((item): item is CodexProject => {
+      if (!item || typeof item !== "object") return false;
+      const project = item as Partial<CodexProject>;
+      return typeof project.id === "string"
+        && typeof project.name === "string"
+        && typeof project.workspacePath === "string"
+        && typeof project.createdAt === "string"
+        && typeof project.updatedAt === "string";
+    });
+    if (projects.length === 0) return;
+
+    const previousProjects = mockCodexProjects();
+    const previousPathById = new Map(previousProjects.map((project) => [project.id, project.workspacePath]));
+    const nextProjectByPath = new Map(projects.map((project) => [project.workspacePath, project]));
+    for (const task of mockState.tasks) {
+      if (!task.codexProjectId) continue;
+      const previousPath = previousPathById.get(task.codexProjectId);
+      task.codexProjectId = previousPath ? nextProjectByPath.get(previousPath)?.id : undefined;
+    }
+    mockState.codexProjects = projects;
+  } catch {
+    // Unit tests and static previews may not provide the local-only Vite endpoint.
+  }
+}
+
 async function call<T>(command: string, payload?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, payload);
 }
@@ -335,8 +469,168 @@ export async function openCodexThread(threadId: string): Promise<void> {
   window.open(`codex://threads/${normalized}`, "_blank", "noopener,noreferrer");
 }
 
+export async function connectCodexController(): Promise<CodexControllerSnapshot> {
+  if (!isTauri) {
+    mockState.codexController = {
+      ...(mockState.codexController ?? { runtimes: [], pendingRequests: [] }),
+      status: "connected",
+      detail: "浏览器预览使用确定性模拟控制器，不会启动本地进程",
+      runtimes: [...(mockState.taskRuntimes ?? [])],
+      pendingRequests: [...(mockState.codexController?.pendingRequests ?? [])],
+    };
+    return structuredClone(mockState.codexController);
+  }
+  return call<CodexControllerSnapshot>("connect_codex_controller");
+}
+
+export async function pickAndRegisterCodexProject(): Promise<CodexProject | undefined> {
+  if (!isTauri) {
+    const projects = mockCodexProjects();
+    const index = projects.length + 1;
+    const workspacePath = `/preview/codex-project-${index}`;
+    const existing = projects.find((project) => project.workspacePath === workspacePath);
+    if (existing) return structuredClone(existing);
+    const timestamp = new Date().toISOString();
+    const project: CodexProject = {
+      id: `codex-project-preview-${index}`,
+      name: `浏览器预览项目 ${index}`,
+      workspacePath,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    projects.push(project);
+    return structuredClone(project);
+  }
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择 Codex 项目目录",
+  });
+  if (typeof selected !== "string") return undefined;
+  return call<CodexProject>("register_codex_project", { path: selected });
+}
+
+export async function startCodexTask(taskId: string, expectedRevision: number): Promise<DesktopTask> {
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    if (["completed", "cancelled"].includes(task.status)) throw new Error("已结束的任务不能启动 Codex；请先重开任务");
+    if (!task.codexProjectId) throw new Error("请先在任务详情中选择 Codex 项目");
+    const codexProject = mockCodexProjects().find((project) => project.id === task.codexProjectId);
+    if (!codexProject) throw new Error("这个任务绑定的 Codex 项目在本机不存在，请重新选择项目");
+    const active = mockState.taskRuntimes?.find((runtime) => runtime.taskId === taskId
+      && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state));
+    if (active) throw new Error("这个任务已有正在运行或等待处理的 Codex turn");
+    task.codexThreadId ??= crypto.randomUUID();
+    task.status = "in_progress";
+    task.workflowState = "executing";
+    delete task.reviewNote;
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    setMockRuntime({
+      taskId,
+      state: "running",
+      updatedAt: new Date().toISOString(),
+      detail: `浏览器预览：Codex 正在 ${codexProject.name} 执行`,
+      threadId: task.codexThreadId,
+      turnId: crypto.randomUUID(),
+    }, taskId);
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("start_codex_task", { taskId, expectedRevision });
+}
+
+export async function steerCodexTask(taskId: string, prompt: string): Promise<void> {
+  const normalized = prompt.trim();
+  if (!normalized) throw new Error("请输入要追加给 Codex 的要求");
+  if (!isTauri) {
+    const runtime = mockState.taskRuntimes?.find((item) => item.taskId === taskId);
+    if (!runtime?.turnId) throw new Error("这个任务当前没有可追加要求的 Codex turn");
+    runtime.state = "running";
+    runtime.updatedAt = new Date().toISOString();
+    runtime.detail = `已追加要求：${normalized}`;
+    setMockRuntime(runtime, taskId);
+    return;
+  }
+  await call("steer_codex_task", { taskId, prompt: normalized });
+}
+
+export async function interruptCodexTask(taskId: string, expectedRevision: number): Promise<DesktopTask> {
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    const runtime = mockState.taskRuntimes?.find((item) => item.taskId === taskId);
+    if (!runtime?.turnId) throw new Error("这个任务当前没有可中断的 Codex turn");
+    task.status = "todo";
+    task.workflowState = "ready";
+    delete task.reviewNote;
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    setMockRuntime({
+      ...runtime,
+      state: "interrupted",
+      updatedAt: new Date().toISOString(),
+      detail: "Codex 已由你中断，可稍后继续",
+    }, taskId);
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("interrupt_codex_task", { taskId, expectedRevision });
+}
+
+export async function requestCodexChanges(
+  taskId: string,
+  reviewNote: string,
+  expectedRevision: number,
+): Promise<DesktopTask> {
+  const normalized = reviewNote.trim();
+  if (!normalized) throw new Error("请说明需要 Codex 修改的内容");
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
+    const completedTurn = mockState.taskRuntimes?.some((item) => item.taskId === taskId && item.state === "completed");
+    if (task.workflowState !== "awaiting_acceptance" && !completedTurn) {
+      throw new Error("只有 Codex 已交付并等待验收的任务才能退回修改");
+    }
+    task.status = "in_progress";
+    task.workflowState = "changes_requested";
+    task.reviewNote = normalized;
+    task.revision += 1;
+    task.syncState = "pending";
+    mockState.sync.pendingEvents += 1;
+    setMockRuntime(undefined, taskId);
+    return structuredClone(task);
+  }
+  return call<DesktopTask>("request_codex_changes", { taskId, reviewNote: normalized, expectedRevision });
+}
+
+export async function respondCodexRequest(
+  requestId: string,
+  decision?: "accept" | "acceptForSession" | "decline" | "cancel",
+  answers: Record<string, string[]> = {},
+): Promise<void> {
+  if (!isTauri) {
+    const controller = mockState.codexController;
+    const request = controller?.pendingRequests.find((item) => item.id === requestId);
+    if (!request) throw new Error("这条 Codex 请求已经处理或失效");
+    if (!controller) throw new Error("Codex 控制器状态不可用");
+    if (request.kind !== "user_input" && !decision) throw new Error("请选择批准或拒绝");
+    if (request.kind === "user_input" && Object.keys(answers).length === 0) throw new Error("请输入给 Codex 的回答");
+    controller.pendingRequests = controller.pendingRequests.filter((item) => item.id !== requestId);
+    const runtime = mockState.taskRuntimes?.find((item) => item.taskId === request.taskId);
+    if (runtime) setMockRuntime({ ...runtime, state: "running", updatedAt: new Date().toISOString(), detail: "请求已处理，Codex 继续执行" }, request.taskId);
+    return;
+  }
+  await call("respond_codex_request", { requestId, decision, answers });
+}
+
 export async function getDashboardState(): Promise<DashboardState> {
   if (!isTauri) {
+    await refreshPreviewCodexProjects();
     const now = Date.now();
     if (mockState.focusSession.status === "running") {
       const elapsed = Math.floor((now - mockLastTick) / 1000);
@@ -593,15 +887,27 @@ export async function updateTask(taskId: string, input: DesktopTaskUpdate): Prom
     const task = mockState.tasks.find((item) => item.id === taskId);
     if (!task) throw new Error("任务不存在");
     if (task.revision !== input.expectedRevision) throw new Error("任务已更新，请重新打开后再保存");
+    const planning = mockTaskPlanning(task, input);
+    const nextCodexProjectId = input.codexProjectId === undefined
+      ? task.codexProjectId
+      : input.codexProjectId?.trim() || undefined;
+    if (task.codexThreadId && task.codexProjectId && nextCodexProjectId !== task.codexProjectId) {
+      throw new Error("已绑定 Codex 会话的任务不能切换项目；请保留原项目或新建会话");
+    }
+    if (nextCodexProjectId && !mockCodexProjects().some((project) => project.id === nextCodexProjectId)) {
+      throw new Error("选择的 Codex 项目在本机不存在，请重新选择");
+    }
     Object.assign(task, {
       title: input.title.trim(),
       description: input.description?.trim() || undefined,
       priority: input.priority,
       dueAt: input.dueAt,
+      ...planning,
       estimatedPomodoros: input.estimatedPomodoros,
       objectiveId: input.objectiveId,
       keyResultId: input.keyResultId,
       projectId: input.projectId,
+      codexProjectId: nextCodexProjectId,
       classificationStatus: input.keyResultId || input.projectId ? "classified" : "needs_confirmation",
       classificationConfidence: input.keyResultId || input.projectId ? 1 : undefined,
       classificationReason: "用户已人工确认目标路径",
@@ -884,6 +1190,11 @@ export async function setPetEnabled(enabled: boolean): Promise<void> {
     return;
   }
   await call("set_pet_enabled", { enabled });
+}
+
+export async function setPetTemporarilyHidden(hidden: boolean): Promise<void> {
+  if (!isTauri) return;
+  await call("set_pet_temporarily_hidden", { hidden });
 }
 
 export async function testCompanionChat(): Promise<CompanionChatTestResult> {

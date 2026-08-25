@@ -16,7 +16,9 @@ import type {
   SupervisionScheduleSlotInput,
   SupervisionScheduleState,
   TaskPriority,
+  TaskStatus,
   TaskTier,
+  TaskWorkflowState,
   Task,
   TaskDeleteScope,
   TaskRecommendation,
@@ -166,10 +168,19 @@ export type ObserverAction =
     priority: TaskPriority;
     tier?: TaskTier;
     dueAt: IsoDateTime | null;
+    plannedStartAt?: IsoDateTime | null;
+    plannedEndAt?: IsoDateTime | null;
+    blockedByTaskIds?: string[];
+    relatedTaskIds?: string[];
     objectiveId: string | null;
     keyResultId: string | null;
     projectId?: string | null;
     estimatedPomodoros: number | null;
+    status?: TaskStatus;
+    codexThreadId?: string | null;
+    codexProjectId?: string | null;
+    workflowState?: TaskWorkflowState | null;
+    reviewNote?: string | null;
     expectedRevision?: number;
   }
   | { type: "task.complete"; taskId: string; expectedRevision?: number }
