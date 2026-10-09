@@ -1,3 +1,4 @@
+import { useConfirmation, offerAiLaunchCommand } from "../components/Confirmation";
 import { useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -20,7 +21,8 @@ import type { ActionRunner } from "../lib/actions";
 import {
   connectCodexController,
   interruptCodexTask,
-  openCodexThread,
+  openAiTask,
+  installAiHooks,
   requestCodexChanges,
   respondCodexRequest,
   startCodexTask,
@@ -35,6 +37,8 @@ import {
   groupExecutionTasks,
   runtimeForTask,
   runtimeLabel,
+  taskAiSession,
+  aiProviderLabel,
   type ExecutionColumnId,
   type ExecutionFilters,
 } from "../lib/execution-board";
@@ -115,6 +119,8 @@ function TaskBadges({ task, dashboard }: { task: DesktopTask; dashboard: Dashboa
   return (
     <span className="execution-card__badges">
       {status && <span className={`execution-status status-${runtime?.state ?? task.workflowState ?? "local"}`}>{status}</span>}
+      {taskAiSession(task) && <span className="execution-dependency">{aiProviderLabel(task)}</span>}
+      {task.workflowState && <span className="execution-dependency">交付：{workflowLabels[task.workflowState]}</span>}
       {unfinishedDependencies.length > 0 && <span className="execution-dependency is-blocked"><GitBranch size={11} />被 {unfinishedDependencies.length} 项阻塞</span>}
       {(task.relatedTaskIds ?? []).length > 0 && <span className="execution-dependency"><Link2 size={11} />关联 {task.relatedTaskIds?.length}</span>}
       {codexProject && <span className="execution-dependency"><Code2 size={11} />{codexProject.name}</span>}
@@ -200,18 +206,24 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
   onDragStart: (event: DragEvent<HTMLElement>, task: DesktopTask) => void;
   onDragEnd: () => void;
 }) {
+  const confirm = useConfirmation();
   const runtime = runtimeForTask(task.id, dashboard.taskRuntimes);
-  const request = dashboard.codexController?.pendingRequests.find((item) => item.taskId === task.id);
+  const request = dashboard.codexController?.status === "connected" && taskAiSession(task)?.provider === "codex" && runtime?.source === "controller"
+    && ["waiting_input", "waiting_approval"].includes(runtime.state)
+    ? dashboard.codexController.pendingRequests.find((item) => item.taskId === task.id && item.threadId === taskAiSession(task)?.sessionId && item.turnId === runtime.turnId) : undefined;
   const [steerOpen, setSteerOpen] = useState(false);
   const [steerText, setSteerText] = useState("");
   const [changesOpen, setChangesOpen] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
   const dragged = useRef(false);
   const active = runtime && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state);
+  const binding = taskAiSession(task);
+  const controlled = binding?.provider !== "claude-code" && runtime?.source !== "hooks";
   const needsDefinition = column === "defining";
   const needsUserAction = column === "waiting_user" && !request;
-  const canStart = (column === "ready" || column === "changes_requested") && !active;
-  const canRequestChanges = column === "waiting_user" && !request;
+  const canStart = controlled && (column === "ready" || column === "changes_requested"
+    || (task.workflowState === "executing" && runtime && ["idle", "completed", "failed", "interrupted"].includes(runtime.state))) && !active;
+  const canRequestChanges = task.workflowState === "awaiting_acceptance" && !request;
 
   return (
     <article
@@ -236,6 +248,13 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
         <strong>{task.title}</strong>
         <small>{taskContext(task, dashboard)}{task.dueAt ? ` · 截止 ${dueLabel(task.dueAt)}` : ""}</small>
         <TaskBadges task={task} dashboard={dashboard} />
+        {runtime?.detail && <small>{runtime.detail}</small>}
+        {runtime?.plan?.length ? <ol className="execution-card__plan">{runtime.plan.map((item, index) => <li key={index}>
+          {item.status === "completed" ? "✓ " : item.status === "in_progress" ? "当前：" : "待办："}{item.step}
+        </li>)}</ol> : null}
+        {runtime && <small title={runtime.correlation === "session-order" ? "Claude Code 未提供轮次 ID；按本机会话事件顺序观测" : undefined}>
+          {runtime.source === "hooks" ? "外部会话" : "心魔控制"} · {runtime.updatedAt ? `最后状态 ${new Date(runtime.updatedAt).toLocaleTimeString("zh-CN")}` : "尚未收到状态"}
+        </small>}
       </button>
       <div className="execution-card__actions">
         {needsDefinition && <button type="button" disabled={busy} onClick={() => onOpenTask(task.id)}><ListTodo size={12} />补齐定义</button>}
@@ -245,8 +264,8 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
           task.codexThreadId ? "已继续关联的 Codex 任务" : "已创建并启动 Codex 任务",
         )}><Play size={12} />{task.codexThreadId ? "继续" : "开始 Codex"}</button>}
         {needsUserAction && <button type="button" disabled={busy} onClick={() => onOpenTask(task.id)}><ListTodo size={12} />处理任务</button>}
-        {active && <button type="button" disabled={busy} onClick={() => setSteerOpen((value) => !value)}><Send size={12} />追加要求</button>}
-        {active && <button type="button" disabled={busy} className="is-danger" onClick={() => void run(
+        {active && controlled && <button type="button" disabled={busy} onClick={() => setSteerOpen((value) => !value)}><Send size={12} />追加要求</button>}
+        {active && controlled && <button type="button" disabled={busy} className="is-danger" onClick={() => void run(
           `codex-interrupt-${task.id}`,
           () => interruptCodexTask(task.id, task.revision),
           "已中断 Codex，可稍后继续",
@@ -255,11 +274,10 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
         {active && <button type="button" disabled={busy} aria-label={`查看任务进度 ${task.title}`} title="在心魔中查看当前进度" onClick={() => onOpenTask(task.id)}>
           <Code2 size={12} />查看进度
         </button>}
-        {task.codexThreadId && !active && <button type="button" disabled={busy} aria-label={`打开 Codex 会话 ${task.title}`} title="打开关联的 Codex 会话" onClick={() => void run(
+        {binding && (!active || !controlled) && <button type="button" disabled={busy} aria-label={`打开 ${aiProviderLabel(task)} 会话 ${task.title}`} title="打开关联的 AI 主会话" onClick={() => void run(
           `open-codex-${task.id}`,
-          () => openCodexThread(task.codexThreadId!),
-          "已打开关联的 Codex 会话",
-        )}><ExternalLink size={12} />打开 Codex</button>}
+          async () => offerAiLaunchCommand(await openAiTask(task), confirm),
+        )}><ExternalLink size={12} />打开 {aiProviderLabel(task)}</button>}
       </div>
       {steerOpen && (
         <form className="execution-inline-action" onSubmit={(event) => {
@@ -280,7 +298,7 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
           void run(
             `codex-changes-${task.id}`,
             () => requestCodexChanges(task.id, reviewNote, task.revision),
-            "任务已退回修改，请在同一 Codex 会话继续",
+            "任务已退回修改，请在同一 AI 主会话继续",
           ).then((success) => { if (success) { setReviewNote(""); setChangesOpen(false); } });
         }}>
           <textarea value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="具体说明哪里不符合预期" />
@@ -605,6 +623,14 @@ export function ExecutionView({ dashboard, busy = false, run, onOpenTask }: {
         </div>
       </header>
       {controllerStatus !== "connected" && <ControllerPanel dashboard={dashboard} busy={busy} run={run} />}
+      <details className="execution-controller">
+        <summary>接入外部 AI 会话</summary>
+        <p>安装钩子后，Codex 和 Claude Code 的运行状态会同步到关联任务。已有会话请重新进入。规划写回还需配置心魔 MCP。</p>
+        <div className="execution-controller__actions">
+          <button type="button" disabled={busy} onClick={() => void run("install-codex-hooks", () => installAiHooks("codex"), "Codex 钩子已安装；请重新进入会话")}>安装 Codex 钩子</button>
+          <button type="button" disabled={busy} onClick={() => void run("install-claude-hooks", () => installAiHooks("claude-code"), "Claude Code 钩子已安装；请重新进入会话")}>安装 Claude Code 钩子</button>
+        </div>
+      </details>
       <div className="execution-filters" aria-label="筛选执行任务">
         <SelectField
           label="任务归属"

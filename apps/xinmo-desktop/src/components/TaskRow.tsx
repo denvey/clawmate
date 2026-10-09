@@ -1,3 +1,4 @@
+import { taskAiSession } from "../lib/execution-board";
 import { Check, Clock3, ExternalLink, Pause, Play } from "lucide-react";
 import { taskExternalTarget } from "../lib/external-links";
 import { dueLabel, priorityLabel, taskTierMark } from "../lib/format";
@@ -17,7 +18,7 @@ export function TaskRow({ task, onToggle, active, paused, planned, busy, onOpen,
   const completed = task.status === "completed";
   const cancelled = task.status === "cancelled";
   const ended = completed || cancelled;
-  const acceptanceRequired = Boolean(task.codexThreadId && !ended && task.workflowState !== "accepted");
+  const acceptanceRequired = Boolean(taskAiSession(task) && !ended && task.workflowState !== "accepted");
   const estimatedMinutes = task.estimatedPomodoros ? task.estimatedPomodoros * 25 : undefined;
   const externalTarget = taskExternalTarget(task);
   const tierMark = taskTierMark(task.tier);

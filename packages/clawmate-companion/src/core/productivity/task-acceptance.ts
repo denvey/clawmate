@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { taskAiSession } from "./task-state";
 import type { TaskProvider } from "./ports";
 import type { Task, TaskAcceptanceAudit, TaskAcceptanceSource, TaskWorkflowState } from "./types";
 
@@ -36,7 +37,7 @@ export async function recordTaskAcceptance(
   if (current.workflowState === "accepted" && current.status === "completed") return current;
 
   if (input.source === "workflow") {
-    if (!current.codexThreadId) throw new Error("任务尚未绑定 Codex 主任务");
+    if (!taskAiSession(current)) throw new Error("任务尚未绑定 AI 主会话");
     if (current.workflowState !== "awaiting_acceptance" && current.workflowState !== "accepted") {
       throw new Error("只有待验收任务才能确认通过；流程外完成请使用 record_manual_acceptance");
     }

@@ -2,7 +2,10 @@ export type TaskStatus = "todo" | "in_progress" | "completed" | "cancelled";
 export type TaskTier = "frog" | "habit" | "side";
 export type WorkItemStage = "inbox" | "task" | "archived";
 export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_acceptance" | "changes_requested" | "accepted";
-export type TaskRuntimeState = "queued" | "running" | "waiting_approval" | "waiting_input" | "interrupted" | "failed" | "completed";
+export type TaskRuntimeState = "queued" | "running" | "waiting_approval" | "waiting_input" | "interrupted" | "failed" | "completed" | "idle" | "unknown";
+export type AiProvider = "codex" | "claude-code";
+export interface AiSessionBinding { provider: AiProvider; sessionId: string }
+export interface AiLaunchResult { task: DesktopTask; command: string; opened: boolean; directoryKnown: boolean }
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
 export type FeishuTaskScope = "assigned" | "related";
 export type TaskDeleteScope = "local" | "feishu" | "all";
@@ -45,6 +48,7 @@ export interface DesktopTask {
   originAgentId?: string;
   originChannel?: string;
   codexThreadId?: string;
+  aiSession?: AiSessionBinding;
   codexProjectId?: string;
   workflowState?: TaskWorkflowState;
   acceptanceCriteria?: string[];
@@ -154,6 +158,11 @@ export interface DesktopTaskRuntime {
   detail?: string;
   threadId?: string;
   turnId?: string;
+  provider?: AiProvider;
+  source?: "controller" | "hooks";
+  questions?: string[];
+  plan?: Array<{ step: string; status: "pending" | "in_progress" | "completed" }>;
+  correlation?: "turn" | "session-order" | "unknown";
 }
 
 export interface CodexPendingQuestion {

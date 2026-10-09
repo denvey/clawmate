@@ -1,3 +1,4 @@
+import { resolveTaskAiBinding } from "./task-state";
 import { ClawMateError } from "../errors";
 import type { ProductivityDataSourcePolicyService } from "./data-source-policy";
 import type { OkrProvider, ProviderReadCoverage, TaskMutationContext, TaskProvider } from "./ports";
@@ -103,6 +104,8 @@ function mergeLogicalTaskPair(local: Task, remote: Task): Task {
   const blockedByTaskIdSet = new Set(blockedByTaskIds);
   const relatedTaskIds = [...new Set([...(local.relatedTaskIds ?? []), ...(remote.relatedTaskIds ?? [])])]
     .filter((taskId) => !blockedByTaskIdSet.has(taskId));
+  const bindingOwner = local.aiSession || local.codexThreadId ? local : remote;
+  const binding = resolveTaskAiBinding({}, bindingOwner);
   return {
     ...local,
     createdAt: Date.parse(local.createdAt) <= Date.parse(remote.createdAt) ? local.createdAt : remote.createdAt,
@@ -129,8 +132,8 @@ function mergeLogicalTaskPair(local: Task, remote: Task): Task {
     completedPomodoros: Math.max(local.completedPomodoros, remote.completedPomodoros),
     pomodoroEventIds: [...new Set([...(local.pomodoroEventIds ?? []), ...(remote.pomodoroEventIds ?? [])])],
     tags: [...new Set([...local.tags, ...remote.tags])],
-    codexThreadId: local.codexThreadId ?? remote.codexThreadId,
-    codexProjectId: local.codexProjectId ?? remote.codexProjectId,
+    ...binding,
+    codexProjectId: binding.aiSession?.provider === "claude-code" ? undefined : bindingOwner.codexProjectId,
     workflowState,
     acceptanceCriteria: local.acceptanceCriteria?.length ? local.acceptanceCriteria : remote.acceptanceCriteria,
     acceptanceEvidence: local.acceptanceEvidence?.length ? local.acceptanceEvidence : remote.acceptanceEvidence,

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   origin_channel TEXT,
   origin_created_at TEXT,
   codex_thread_id TEXT,
+  ai_session TEXT,
   codex_project_id TEXT,
   workflow_state TEXT,
   acceptance_criteria TEXT NOT NULL DEFAULT '[]',

@@ -6,7 +6,7 @@ import type { ProductivityRuntime } from "./runtime";
 import { rankTaskRecommendations } from "./recommendation";
 import { createSupervisionScheduleTool } from "./supervision-schedule-tool";
 import { recordTaskAcceptance } from "./task-acceptance";
-import { assertWorkflowTaskIsActive } from "./task-state";
+import { assertWorkflowTaskIsActive, assertUniqueAiSession, taskAiSession, validateAiSession } from "./task-state";
 import type {
   CreateKeyResultInput,
   CreateObjectiveInput,
@@ -95,9 +95,8 @@ function requireTask(task: Task | null, id: string): Task {
   return task;
 }
 
-function requireCodexBinding(task: Task): string {
-  if (!task.codexThreadId) throw new Error("任务尚未绑定 Codex 主任务");
-  return task.codexThreadId;
+function requireAiBinding(task: Task): void {
+  if (!taskAiSession(task)) throw new Error("任务尚未绑定 AI 主会话");
 }
 
 function taskRevisionParam(params: Params, current: Task): number {
@@ -155,7 +154,7 @@ const TASK_PARAMETERS = {
       type: "string",
       enum: [
         "list", "get", "create", "update", "complete", "reopen", "delete",
-        "bind_codex", "set_ready", "start_execution", "submit_for_acceptance",
+        "bind_codex", "bind_ai", "set_ready", "start_execution", "submit_for_acceptance",
         "request_changes", "accept", "record_manual_acceptance",
       ],
     },
@@ -190,6 +189,8 @@ const TASK_PARAMETERS = {
     addToToday: { type: "boolean" },
     estimatedPomodoros: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
     tags: { type: "array", items: { type: "string" } },
+    provider: { type: "string", enum: ["codex", "claude-code"], description: "bind_ai 的 AI 工具来源" },
+    sessionId: { type: "string", description: "Hooks 提供的当前主会话 session_id；不得猜测或使用子 Agent ID" },
     threadId: { type: "string", description: "Codex 主任务的技术 thread ID；不得使用侧边聊天或子 Agent ID" },
     workflowState: { type: "string", enum: ["defining", "ready", "executing", "awaiting_acceptance", "changes_requested", "accepted"] },
     acceptanceCriteria: { type: "array", minItems: 1, items: { type: "string" }, description: "由人先确认的可观察验收标准" },
@@ -263,7 +264,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
   const motivationRulesTool = createMotivationRulesTool(options);
   const taskTool: ProductivityTool = {
     name: "clawmate_task",
-    description: "管理心魔任务及 Codex 交付闭环：正常交付按 set_ready → start_execution → submit_for_acceptance → accept；已在线下人工验收或需补录历史验收时使用 record_manual_acceptance。两种验收都必须由人明确确认 confirmed=true；新的 record_manual_acceptance 必须传入人实际审阅状态的 expectedRevision，accept 省略 revision 仅用于兼容旧调用并以调用时最新状态为准。AI 不得自行验收，也不得伪造执行阶段或测试证据。创建重试应复用 idempotencyKey。",
+    description: "管理心魔任务及 AI 交付闭环：正常交付按 set_ready → start_execution → submit_for_acceptance → accept；已在线下人工验收或需补录历史验收时使用 record_manual_acceptance。两种验收都必须由人明确确认 confirmed=true；新的 record_manual_acceptance 必须传入人实际审阅状态的 expectedRevision，accept 省略 revision 仅用于兼容旧调用并以调用时最新状态为准。AI 不得自行验收，也不得伪造执行阶段或测试证据。创建重试应复用 idempotencyKey。",
     parameters: TASK_PARAMETERS,
     execute: withErrors("clawmate_task", options.logger, async (params, toolCallId) => {
       const provider = options.getRuntime().tasks;
@@ -388,31 +389,37 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
         }
         return { provider: provider.name, workspaceId: runtime.workspaceId, task, addedToToday: params.addToToday === true, ...(frogNotice ? { frogNotice } : {}) };
       }
-      if (action === "bind_codex") {
+      if (action === "bind_codex" || action === "bind_ai") {
         const current = requireTask(await provider.getTask(id!), id!);
-        if (current.status === "completed" || current.status === "cancelled") {
-          throw new Error("已结束的任务不能绑定新的 Codex 主任务");
+        const binding = action === "bind_codex"
+          ? { provider: "codex" as const, sessionId: codexThreadIdParam(params) }
+          : validateAiSession({ provider: requiredText(params, "provider") as "codex" | "claude-code", sessionId: requiredText(params, "sessionId") });
+        const previous = taskAiSession(current);
+        const same = previous?.provider === binding.provider && previous.sessionId === binding.sessionId;
+        const expectedRevision = numberParam(params, "expectedRevision");
+        if (same) return { provider: provider.name, task: current, linked: true };
+        if (current.status === "completed" || current.status === "cancelled") throw new Error("已结束的任务不能绑定新的 AI 主会话");
+        if (expectedRevision !== undefined && expectedRevision !== current.revision) throw new Error("数据已被其他客户端更新，请刷新后重试");
+        if (previous && (params.confirmed !== true || expectedRevision === undefined)) {
+          throw new Error("重新绑定 AI 主会话必须由用户明确确认 confirmed=true，并提供实际审阅状态的 expectedRevision");
         }
-        const threadId = codexThreadIdParam(params);
-        if (current.codexThreadId && current.codexThreadId !== threadId && params.confirmed !== true) {
-          throw new Error("任务已经绑定其他 Codex 主任务；只有用户明确要求重新绑定时才能 confirmed=true 覆盖");
-        }
+        assertUniqueAiSession(await provider.listTasks({ lifecycleStages: ["inbox", "task", "archived"] }), id!, binding);
         const workflowState = current.workflowState ?? "defining";
-        const status = ["executing", "awaiting_acceptance", "changes_requested"].includes(workflowState)
-          ? "in_progress"
-          : "todo";
+        const status = ["executing", "awaiting_acceptance", "changes_requested"].includes(workflowState) ? "in_progress" : "todo";
         const task = await provider.updateTask(id!, {
           status,
-          codexThreadId: threadId,
+          aiSession: binding,
+          codexThreadId: binding.provider === "codex" ? binding.sessionId : null,
+          ...(binding.provider === "claude-code" ? { codexProjectId: null } : {}),
           workflowState,
-          expectedRevision: taskRevisionParam(params, current),
+          expectedRevision: expectedRevision ?? current.revision,
         });
         return { provider: provider.name, task, linked: true, nextAction: "与用户定义需求、方案和人工验收标准" };
       }
       if (action === "set_ready") {
         const current = requireTask(await provider.getTask(id!), id!);
         assertWorkflowTaskIsActive(current);
-        requireCodexBinding(current);
+        requireAiBinding(current);
         if (current.workflowState && !["defining", "ready", "changes_requested"].includes(current.workflowState)) {
           throw new Error(`当前阶段 ${current.workflowState} 不能重新定义验收标准`);
         }
@@ -430,7 +437,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       if (action === "start_execution") {
         const current = requireTask(await provider.getTask(id!), id!);
         assertWorkflowTaskIsActive(current);
-        requireCodexBinding(current);
+        requireAiBinding(current);
         if (current.workflowState !== "ready" && current.workflowState !== "changes_requested") {
           throw new Error("只有已就绪或验收退回的任务才能开始执行");
         }
@@ -447,7 +454,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       if (action === "submit_for_acceptance") {
         const current = requireTask(await provider.getTask(id!), id!);
         assertWorkflowTaskIsActive(current);
-        requireCodexBinding(current);
+        requireAiBinding(current);
         if (current.workflowState !== "executing") throw new Error("只有执行中的任务才能提交验收");
         const acceptanceEvidence = requiredStringArray(params, "acceptanceEvidence");
         const task = await provider.updateTask(id!, {
@@ -462,7 +469,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       if (action === "request_changes") {
         const current = requireTask(await provider.getTask(id!), id!);
         assertWorkflowTaskIsActive(current);
-        requireCodexBinding(current);
+        requireAiBinding(current);
         if (current.workflowState !== "awaiting_acceptance") throw new Error("只有待验收任务才能退回修改");
         const reviewNote = requiredText(params, "reviewNote");
         const task = await provider.updateTask(id!, {
@@ -471,7 +478,7 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
           reviewNote,
           expectedRevision: taskRevisionParam(params, current),
         });
-        return { provider: provider.name, task, changesRequested: true, nextAction: "在同一 Codex 主任务中按反馈返工" };
+        return { provider: provider.name, task, changesRequested: true, nextAction: "在同一 AI 主会话中按反馈返工" };
       }
       if (action === "accept") {
         const expectedRevision = numberParam(params, "expectedRevision");
@@ -517,8 +524,8 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       if (action === "update") {
         const current = await provider.getTask(id!);
         if (!current) throw new Error(`任务不存在: ${id}`);
-        if (current.codexThreadId && textParam(params, "status") && textParam(params, "status") !== "cancelled") {
-          throw new Error("已绑定 Codex 的任务不能通过 update 改状态；请使用工作流动作、人工验收或 reopen");
+        if (taskAiSession(current) && textParam(params, "status") && textParam(params, "status") !== "cancelled") {
+          throw new Error("已绑定 AI 的任务不能通过 update 改状态；请使用工作流动作、人工验收或 reopen");
         }
         const input: UpdateTaskInput = {
           title: textParam(params, "title"),
@@ -578,14 +585,14 @@ export function createProductivityTools(options: CreateProductivityToolsOptions)
       }
       if (action === "complete") {
         const current = requireTask(await provider.getTask(id!), id!);
-        if (current.codexThreadId && current.workflowState !== "accepted") {
-          throw new Error("已绑定 Codex 的任务必须先经过人工验收，不能直接标记完成");
+        if (taskAiSession(current) && current.workflowState !== "accepted") {
+          throw new Error("已绑定 AI 的任务必须先经过人工验收，不能直接标记完成");
         }
         return { provider: provider.name, task: await provider.completeTask(id!, taskRevisionParam(params, current)) };
       }
       if (action === "reopen") {
         const current = requireTask(await provider.getTask(id!), id!);
-        if (current.codexThreadId) {
+        if (taskAiSession(current)) {
           return {
             provider: provider.name,
             task: await provider.updateTask(id!, {

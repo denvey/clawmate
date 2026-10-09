@@ -8,11 +8,14 @@ import {
   assertTaskClassificationUpdateAllowed,
   assertTaskPomodoroUpdateAllowed,
   assertTaskUpdateAllowed,
+  resolveTaskAiBinding,
+  assertUniqueAiSession,
 } from "./task-state";
 import { resolveTaskPlanning } from "./task-planning";
 
 interface XinmoTaskMetadata {
   schemaVersion: 1 | 2 | 3 | 4 | 5 | 6;
+  createClientToken?: string;
   status?: TaskStatus;
   priority?: TaskPriority;
   tier?: TaskTier;
@@ -31,6 +34,7 @@ interface XinmoTaskMetadata {
   pomodoroEventIds?: string[];
   tags?: string[];
   codexThreadId?: string;
+  aiSession?: Task["aiSession"];
   codexProjectId?: string;
   workflowState?: Task["workflowState"];
   acceptanceCriteria?: string[];
@@ -116,6 +120,10 @@ function decodeMetadata(value: unknown): XinmoTaskMetadata {
   }
 }
 
+function taskCreateToken(idempotencyKey: string): string {
+  return crypto.createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32);
+}
+
 function encodeMetadata(metadata: XinmoTaskMetadata): string {
   return Buffer.from(JSON.stringify(metadata), "utf8").toString("base64");
 }
@@ -197,7 +205,7 @@ export function mapFeishuTask(raw: Record<string, unknown>): Task {
     completedPomodoros: metadata.completedPomodoros ?? 0,
     pomodoroEventIds: [...(metadata.pomodoroEventIds ?? [])],
     tags: [...(metadata.tags ?? [])],
-    codexThreadId: metadata.codexThreadId,
+    ...resolveTaskAiBinding({}, metadata),
     codexProjectId: metadata.codexProjectId,
     workflowState: metadata.workflowState,
     acceptanceCriteria: [...(metadata.acceptanceCriteria ?? [])],
@@ -249,10 +257,8 @@ function taskMetadata(input: CreateTaskInput | UpdateTaskInput, current?: Task):
       ? [...(input.pomodoroEventIds ?? current?.pomodoroEventIds ?? [])]
       : [...(current?.pomodoroEventIds ?? [])],
     tags: input.tags ? [...input.tags] : [...(current?.tags ?? [])],
-    codexThreadId: input.codexThreadId === undefined
-      ? current?.codexThreadId
-      : input.codexThreadId ?? undefined,
-    codexProjectId: input.codexProjectId === undefined
+    ...resolveTaskAiBinding(input, current),
+    codexProjectId: resolveTaskAiBinding(input, current).aiSession?.provider === "claude-code" ? undefined : input.codexProjectId === undefined
       ? current?.codexProjectId
       : input.codexProjectId ?? undefined,
     workflowState: input.workflowState === undefined
@@ -334,6 +340,17 @@ export class FeishuTaskProvider implements TaskProvider {
   }
 
   async listTasks(query: TaskQuery = {}): Promise<Task[]> {
+    return (await this.readTasksWithCreateTokens(query)).tasks;
+  }
+
+  private async readTasksWithCreateTokens(query: TaskQuery): Promise<{ tasks: Task[]; createClientTokens: Map<string, string> }> {
+    const createClientTokens = new Map<string, string>();
+    const mapTask = (raw: Record<string, unknown>): Task => {
+      const task = mapFeishuTask(raw);
+      const token = decodeMetadata(raw.extra).createClientToken;
+      if (typeof token === "string" && task.id) createClientTokens.set(token, task.id);
+      return task;
+    };
     if (this.scope === "related") {
       const args = ["task", "+get-related-tasks"];
       const statuses = query.statuses ?? [];
@@ -342,7 +359,7 @@ export class FeishuTaskProvider implements TaskProvider {
       }
       args.push("--page-limit", String(this.maxPages), "--as", this.identity, "--json");
       const pageResult = taskItemsFromPayload(await this.run(args, 2));
-      let tasks = pageResult.items.map(mapFeishuTask).filter((task) => task.id);
+      let tasks = pageResult.items.map(mapTask).filter((task) => task.id);
       if (query.statuses?.length) tasks = tasks.filter((task) => query.statuses!.includes(task.status));
       if (query.objectiveId) tasks = tasks.filter((task) => task.objectiveId === query.objectiveId);
       if (query.keyResultId) tasks = tasks.filter((task) => task.keyResultId === query.keyResultId);
@@ -358,7 +375,7 @@ export class FeishuTaskProvider implements TaskProvider {
         tasks = tasks.filter((task) => task.dueAt && Date.parse(task.dueAt) >= cutoff);
       }
       tasks.sort((a, b) => b.priority - a.priority || (a.dueAt ?? "9999").localeCompare(b.dueAt ?? "9999"));
-      return query.limit ? tasks.slice(0, query.limit) : tasks;
+      return { tasks: query.limit ? tasks.slice(0, query.limit) : tasks, createClientTokens };
     }
     const params: Record<string, unknown> = { page_size: 100, type: "my_tasks", user_id_type: "open_id" };
     const statuses = query.statuses ?? [];
@@ -379,7 +396,7 @@ export class FeishuTaskProvider implements TaskProvider {
       pageToken = pageResult.pageToken;
     }
 
-    let tasks = rawItems.map(mapFeishuTask).filter((task) => task.id);
+    let tasks = rawItems.map(mapTask).filter((task) => task.id);
     if (query.statuses?.length) tasks = tasks.filter((task) => query.statuses!.includes(task.status));
     if (query.objectiveId) tasks = tasks.filter((task) => task.objectiveId === query.objectiveId);
     if (query.keyResultId) tasks = tasks.filter((task) => task.keyResultId === query.keyResultId);
@@ -395,7 +412,7 @@ export class FeishuTaskProvider implements TaskProvider {
       tasks = tasks.filter((task) => task.dueAt && Date.parse(task.dueAt) >= cutoff);
     }
     tasks.sort((a, b) => b.priority - a.priority || (a.dueAt ?? "9999").localeCompare(b.dueAt ?? "9999"));
-    return query.limit ? tasks.slice(0, query.limit) : tasks;
+    return { tasks: query.limit ? tasks.slice(0, query.limit) : tasks, createClientTokens };
   }
 
   private async readTaskState(id: string): Promise<FeishuTaskState | null> {
@@ -423,12 +440,26 @@ export class FeishuTaskProvider implements TaskProvider {
   }
 
   async createTask(input: CreateTaskInput): Promise<Task> {
+    if (input.aiSession || input.codexThreadId || input.idempotencyKey) return withFeishuTaskWriteLock(`${this.command}:${this.identity}:ai-bindings`, async () => {
+      const { tasks, createClientTokens } = await this.readTasksWithCreateTokens({ lifecycleStages: ["inbox", "task", "archived"] });
+      const retryId = input.idempotencyKey ? createClientTokens.get(taskCreateToken(input.idempotencyKey)) : undefined;
+      const existing = retryId ? tasks.find((task) => task.id === retryId) : undefined;
+      if (existing) {
+        if (existing.title !== input.title.trim()) throw new ClawMateError("相同幂等键已用于不同的任务内容", { code: "XINMO_IDEMPOTENCY_CONFLICT" });
+        return existing;
+      }
+      assertUniqueAiSession(tasks, "", resolveTaskAiBinding(input).aiSession);
+      return this.createTaskUnlocked(input);
+    });
+    return this.createTaskUnlocked(input);
+  }
+
+  private async createTaskUnlocked(input: CreateTaskInput): Promise<Task> {
+    const clientToken = input.idempotencyKey ? taskCreateToken(input.idempotencyKey) : crypto.randomUUID();
     const data: Record<string, unknown> = {
       summary: input.title.trim(),
-      client_token: input.idempotencyKey
-        ? crypto.createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 32)
-        : crypto.randomUUID(),
-      extra: encodeMetadata(taskMetadata(input)),
+      client_token: clientToken,
+      extra: encodeMetadata({ ...taskMetadata(input), createClientToken: clientToken }),
     };
     if (!data.summary) throw new ClawMateError("任务标题不能为空", { code: "XINMO_TASK_TITLE_REQUIRED" });
     if (input.description) data.description = input.description;
@@ -450,9 +481,9 @@ export class FeishuTaskProvider implements TaskProvider {
   }
 
   async updateTask(id: string, input: UpdateTaskInput, context?: TaskMutationContext): Promise<Task> {
-    return withFeishuTaskWriteLock(`${this.command}:${this.identity}:${id}`, () => (
-      this.updateTaskUnlocked(id, input, context)
-    ));
+    const update = () => withFeishuTaskWriteLock(`${this.command}:${this.identity}:${id}`, () => this.updateTaskUnlocked(id, input, context));
+    return input.aiSession !== undefined || input.codexThreadId !== undefined || input.status !== undefined
+      ? withFeishuTaskWriteLock(`${this.command}:${this.identity}:ai-bindings`, update) : update();
   }
 
   private async updateTaskUnlocked(
@@ -464,6 +495,10 @@ export class FeishuTaskProvider implements TaskProvider {
     if (!state) throw new ClawMateError(`任务不存在: ${id}`, { code: "XINMO_ENTITY_NOT_FOUND" });
     const current = state.task;
     const desiredMetadata = taskMetadata(input, current);
+    if ((input.aiSession !== undefined || input.codexThreadId !== undefined || input.status !== undefined)
+      && (input.status ?? current.status) !== "cancelled" && desiredMetadata.aiSession) {
+      assertUniqueAiSession(await this.listTasks({ lifecycleStages: ["inbox", "task", "archived"] }), id, desiredMetadata.aiSession);
+    }
     const requestedTarget = input.status === undefined
       ? undefined
       : input.status === "completed" ? "completed" as const : "open" as const;
@@ -520,6 +555,7 @@ export class FeishuTaskProvider implements TaskProvider {
     const needsNativeTransition = requestedTarget !== undefined && !targetReached(state);
     const metadata: XinmoTaskMetadata = {
       ...desiredMetadata,
+      createClientToken: state.metadata.createClientToken,
       ...(needsNativeTransition
         ? {
             nativeStatusTransition: {

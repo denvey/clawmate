@@ -1,7 +1,10 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { taskAiSession } from "./execution-board";
 import type {
+  AiProvider,
+  AiLaunchResult,
   DashboardState,
   CodexProject,
   CodexControllerSnapshot,
@@ -513,6 +516,25 @@ export async function openCodexThread(threadId: string): Promise<void> {
   window.open(`codex://threads/${normalized}`, "_blank", "noopener,noreferrer");
 }
 
+export async function installAiHooks(provider: AiProvider): Promise<void> {
+  if (!isTauri) throw new Error("AI 钩子需要在心魔桌面应用中安装");
+  await call("install_ai_hooks", { provider });
+}
+
+export async function openClaudeTask(task: DesktopTask, intent: "open" | "planning" | "execution" = "open"): Promise<AiLaunchResult> {
+  if (!isTauri) throw new Error("Claude Code 会话需要在心魔桌面应用中打开");
+  return call<AiLaunchResult>("open_claude_task", {
+    taskId: task.id, expectedRevision: task.revision, intent,
+  });
+}
+
+export async function openAiTask(task: DesktopTask): Promise<AiLaunchResult | undefined> {
+  const binding = taskAiSession(task);
+  if (!binding) throw new Error("任务尚未关联 AI 会话");
+  if (binding.provider === "claude-code") return openClaudeTask(task);
+  await openCodexThread(binding.sessionId);
+}
+
 function mockCodexPlanningPrompt(task: DesktopTask): string {
   const sections = [
     `请先规划这条心魔任务，不要开始实现：${task.title}`,
@@ -523,7 +545,7 @@ function mockCodexPlanningPrompt(task: DesktopTask): string {
     sections.push(`当前验收标准：\n- ${task.acceptanceCriteria!.join("\n- ")}`);
   }
   sections.push(
-    "进入会话后，先取得当前 Codex 主任务的技术 threadId，并调用 clawmate_task 的 bind_codex 动作绑定这个心魔 taskId。不要创建重复任务。",
+    "进入会话后，使用 Hooks 提供的当前主会话来源和 session_id，通过 clawmate_task.bind_ai 绑定这个心魔 taskId。旧 Codex 客户端可用 bind_codex；不要猜测 ID 或创建重复任务。",
     "请与用户澄清范围、约束和可观察的验收标准。规划阶段只讨论和整理，不修改代码、不执行实现。用户确认后，通过 clawmate_task 的 set_ready 动作写入最终验收标准；只有用户随后明确要求执行时，才开始实现。",
   );
   return sections.join("\n\n");
@@ -611,7 +633,9 @@ export async function startCodexTask(taskId: string, expectedRevision: number): 
     if (task.workflowState && !["ready", "changes_requested"].includes(task.workflowState)) {
       throw new Error("只有待执行或待返工的任务才能启动 Codex");
     }
+    if (taskAiSession(task)?.provider === "claude-code") throw new Error("请继续原 Claude Code 会话");
     task.codexThreadId ??= crypto.randomUUID();
+    task.aiSession = { provider: "codex", sessionId: task.codexThreadId };
     task.status = "in_progress";
     task.workflowState = "executing";
     delete task.reviewNote;
@@ -644,7 +668,9 @@ export async function startCodexPlanning(taskId: string, expectedRevision: numbe
     const active = mockState.taskRuntimes?.find((runtime) => runtime.taskId === taskId
       && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state));
     if (active) throw new Error("这个任务已有正在运行或等待处理的 Codex turn");
+    if (taskAiSession(task)?.provider === "claude-code") throw new Error("请继续原 Claude Code 会话");
     task.codexThreadId ??= crypto.randomUUID();
+    task.aiSession = { provider: "codex", sessionId: task.codexThreadId };
     task.status = "todo";
     task.workflowState = "defining";
     delete task.reviewNote;
@@ -724,12 +750,6 @@ export async function interruptCodexTask(taskId: string, expectedRevision: numbe
     if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
     const runtime = mockState.taskRuntimes?.find((item) => item.taskId === taskId);
     if (!runtime?.turnId) throw new Error("这个任务当前没有可中断的 Codex turn");
-    task.status = "todo";
-    task.workflowState = runtime.mode === "planning" ? "defining" : "ready";
-    delete task.reviewNote;
-    task.revision += 1;
-    task.syncState = "pending";
-    mockState.sync.pendingEvents += 1;
     setMockRuntime({
       ...runtime,
       state: "interrupted",
@@ -752,9 +772,8 @@ export async function requestCodexChanges(
     const task = mockState.tasks.find((item) => item.id === taskId);
     if (!task) throw new Error("任务不存在");
     if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
-    const completedTurn = mockState.taskRuntimes?.some((item) => item.taskId === taskId && item.state === "completed");
-    if (task.workflowState !== "awaiting_acceptance" && !completedTurn) {
-      throw new Error("只有 Codex 已交付并等待验收的任务才能退回修改");
+    if (task.workflowState !== "awaiting_acceptance") {
+      throw new Error("只有明确提交待验收的任务才能退回修改");
     }
     task.status = "in_progress";
     task.workflowState = "changes_requested";
@@ -1250,7 +1269,7 @@ export async function updateTask(taskId: string, input: DesktopTaskUpdate): Prom
     const nextCodexProjectId = input.codexProjectId === undefined
       ? task.codexProjectId
       : input.codexProjectId?.trim() || undefined;
-    if (task.codexThreadId && task.codexProjectId && nextCodexProjectId !== task.codexProjectId) {
+    if (taskAiSession(task)?.provider === "codex" && task.codexProjectId && nextCodexProjectId !== task.codexProjectId) {
       throw new Error("已绑定 Codex 会话的任务不能切换项目；请保留原项目或新建会话");
     }
     if (nextCodexProjectId && !mockCodexProjects().some((project) => project.id === nextCodexProjectId)) {
@@ -1339,11 +1358,11 @@ export async function toggleTask(
     const task = mockState.tasks.find((item) => item.id === taskId);
     if (!task) throw new Error("任务不存在");
     if (task.revision !== expectedRevision) throw new Error("任务已更新，请刷新后重试");
-    if (completed && task.codexThreadId && task.workflowState !== "accepted") {
+    if (completed && taskAiSession(task) && task.workflowState !== "accepted") {
       throw new Error("这个 Codex 任务还没有通过人工验收，请先返回原 Codex 任务验收");
     }
     task.status = completed ? "completed" : "todo";
-    if (!completed && task.codexThreadId) task.workflowState = "changes_requested";
+    if (!completed && taskAiSession(task)) task.workflowState = "changes_requested";
     else if (!completed && task.workflowState === "accepted") delete task.workflowState;
     task.revision += 1;
     if (finishFocus) await endFocusSession("completed");

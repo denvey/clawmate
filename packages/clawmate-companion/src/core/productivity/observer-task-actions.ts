@@ -2,6 +2,7 @@ import type { TaskProvider } from "./ports";
 import type { ObserverAction } from "./protocol";
 import type { Task, UpdateTaskInput } from "./types";
 import { recordTaskAcceptance } from "./task-acceptance";
+import { resolveTaskAiBinding, taskAiSession } from "./task-state";
 
 export interface ObserverTaskActionResult {
   clientTaskId?: string;
@@ -64,7 +65,8 @@ function taskMatchesUpdate(
     && task.projectId === (action.projectId ?? undefined)
     && task.estimatedPomodoros === (action.estimatedPomodoros ?? undefined)
     && (action.status === undefined || task.status === action.status)
-    && (action.codexThreadId === undefined || task.codexThreadId === (action.codexThreadId ?? undefined))
+    && ((action.aiSession === undefined && action.codexThreadId === undefined)
+      || JSON.stringify(taskAiSession(task) ?? null) === JSON.stringify(resolveTaskAiBinding(action, task).aiSession ?? null))
     && (action.codexProjectId === undefined || task.codexProjectId === (action.codexProjectId ?? undefined))
     && (action.workflowState === undefined || task.workflowState === (action.workflowState ?? undefined))
     && (action.reviewNote === undefined || task.reviewNote === (action.reviewNote ?? undefined))
@@ -111,6 +113,7 @@ export async function applyObserverTaskAction(
         origin: action.origin,
         estimatedPomodoros: action.estimatedPomodoros,
         tags: action.tags,
+        aiSession: action.aiSession,
         codexProjectId: action.codexProjectId,
         acceptanceCriteria: action.acceptanceCriteria,
       });
@@ -135,6 +138,7 @@ export async function applyObserverTaskAction(
         estimatedPomodoros: action.estimatedPomodoros,
         status: action.status,
         codexThreadId: action.codexThreadId,
+        aiSession: action.aiSession,
         codexProjectId: action.codexProjectId,
         workflowState: action.workflowState,
         reviewNote: action.reviewNote,
@@ -157,12 +161,12 @@ export async function applyObserverTaskAction(
     case "task.reopen": {
       const current = await provider.getTask(action.taskId);
       if (current?.status === "todo") return { task: current };
-      if (current?.codexThreadId) {
+      if (current && taskAiSession(current)) {
         return {
           task: await provider.updateTask(action.taskId, {
             status: "in_progress",
             workflowState: "changes_requested",
-            reviewNote: "任务已从心魔重新打开，需要在原 Codex 主任务中回归检查",
+            reviewNote: "任务已从心魔重新打开，需要在原 AI 主会话中回归检查",
             expectedRevision: action.expectedRevision ?? current.revision,
           }),
         };

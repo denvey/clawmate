@@ -8,7 +8,7 @@ import {
   endFocusSession,
   getDashboardState,
   isTauri,
-  openCodexThread,
+  openAiTask,
   openExternalUrl,
   pauseFocusSession,
   resumeFocusSession,
@@ -22,6 +22,7 @@ import { syncStatus } from "./lib/sync-status";
 import { executionWindowSize } from "./lib/window-layout";
 import type { ActionRunner } from "./lib/actions";
 import {
+  offerAiLaunchCommand,
   ConfirmationContext,
   ConfirmationDialog,
   type ConfirmationOptions,
@@ -499,11 +500,10 @@ function MainApp() {
             );
           }}
           onOpenCodex={(task) => {
-            if (!task.codexThreadId) return;
+            if (!task.aiSession && !task.codexThreadId) return;
             void run(
               `open-codex-${task.id}`,
-              () => openCodexThread(task.codexThreadId!),
-              "已返回关联的 Codex 主任务",
+              async () => offerAiLaunchCommand(await openAiTask(task), requestConfirmation),
             );
           }}
         />
@@ -520,8 +520,8 @@ function MainApp() {
           onDeleted={async () => undefined}
           onOpenExternal={() => undefined}
           onOpenCodex={(task) => {
-            if (!task.codexThreadId) return;
-            void run(`open-codex-${task.id}`, () => openCodexThread(task.codexThreadId!), "已返回关联的 Codex 主任务");
+            if (!task.aiSession && !task.codexThreadId) return;
+            void run(`open-codex-${task.id}`, async () => offerAiLaunchCommand(await openAiTask(task), requestConfirmation));
           }}
         />
       )}

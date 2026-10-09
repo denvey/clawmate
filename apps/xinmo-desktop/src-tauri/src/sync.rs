@@ -163,6 +163,8 @@ struct GatewayTask {
     #[serde(default)]
     codex_thread_id: Option<String>,
     #[serde(default)]
+    ai_session: Option<crate::AiSession>,
+    #[serde(default)]
     codex_project_id: Option<String>,
     #[serde(default)]
     workflow_state: Option<String>,
@@ -396,14 +398,15 @@ fn merge_gateway_task_pair(local: &GatewayTask, remote: &GatewayTask) -> Gateway
         (None, None) => None,
     };
     merged.origin = local.origin.clone().or_else(|| remote.origin.clone());
-    merged.codex_thread_id = local
-        .codex_thread_id
-        .clone()
-        .or_else(|| remote.codex_thread_id.clone());
-    merged.codex_project_id = local
-        .codex_project_id
-        .clone()
-        .or_else(|| remote.codex_project_id.clone());
+    let binding_source = if local.ai_session.is_some() || local.codex_thread_id.is_some() { local } else { remote };
+    merged.ai_session = binding_source.ai_session.clone();
+    merged.codex_thread_id = match binding_source.ai_session.as_ref() {
+        Some(binding) if binding.provider == "codex" => Some(binding.session_id.clone()),
+        Some(_) => None,
+        None => binding_source.codex_thread_id.clone(),
+    };
+    merged.codex_project_id = if merged.ai_session.as_ref().is_some_and(|binding| binding.provider == "claude-code") { None }
+        else { binding_source.codex_project_id.clone() };
     merged.workflow_state = if accepted.is_some() {
         Some("accepted".into())
     } else {
@@ -2670,6 +2673,10 @@ fn apply_snapshot(
             .iter()
             .find(|reference| reference.provider == "feishu")
             .map(|reference| reference.provider.as_str());
+        if let Some(binding) = &task.ai_session { binding.validate()?; }
+        let codex_thread_id = task.ai_session.as_ref().map(|binding| if binding.provider == "codex" { Some(binding.session_id.clone()) } else { None }).unwrap_or_else(|| task.codex_thread_id.clone());
+        if task.ai_session.is_some() && task.codex_thread_id.is_some() && codex_thread_id != task.codex_thread_id { return Err("AI 会话与旧 Codex 标识不一致".into()); }
+        let codex_project_id = if task.ai_session.as_ref().is_some_and(|binding| binding.provider == "claude-code") { None } else { task.codex_project_id.clone() };
         let tier = task
             .tier
             .as_deref()
@@ -2679,8 +2686,8 @@ fn apply_snapshot(
                 "side"
             });
         transaction.execute(
-            "INSERT INTO tasks (id, title, lifecycle_stage, captured_text, captured_at, archived_at, description, status, priority, tier, due_at, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, sync_state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, 'synced')
+            "INSERT INTO tasks (id, title, lifecycle_stage, captured_text, captured_at, archived_at, description, status, priority, tier, due_at, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, origin_created_at, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, provider, external_url, linked_provider, revision, updated_at, ai_session, sync_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, 'synced')
              ON CONFLICT(id) DO UPDATE SET title = excluded.title,
                lifecycle_stage = excluded.lifecycle_stage,
                captured_text = excluded.captured_text,
@@ -2702,9 +2709,10 @@ fn apply_snapshot(
                classification_locked = excluded.classification_locked,
                origin_type = excluded.origin_type, origin_agent_id = excluded.origin_agent_id,
                origin_channel = excluded.origin_channel, origin_created_at = excluded.origin_created_at,
+               ai_session = excluded.ai_session,
                codex_thread_id = excluded.codex_thread_id,
                codex_project_id = CASE
-                 WHEN tasks.codex_thread_id IS NOT NULL AND tasks.codex_project_id IS NOT NULL
+                 WHEN excluded.codex_thread_id IS NOT NULL AND tasks.codex_thread_id IS NOT NULL AND tasks.codex_project_id IS NOT NULL
                    THEN tasks.codex_project_id
                  ELSE excluded.codex_project_id
                END,
@@ -2736,7 +2744,7 @@ fn apply_snapshot(
                 task.origin.as_ref().and_then(|item| item.created_at.as_deref())
                     .or(task.created_at.as_deref())
                     .unwrap_or(&task.updated_at),
-                task.codex_thread_id, task.codex_project_id, task.workflow_state,
+                codex_thread_id, codex_project_id, task.workflow_state,
                 serde_json::to_string(&task.acceptance_criteria).unwrap_or_else(|_| "[]".into()),
                 serde_json::to_string(&task.acceptance_evidence).unwrap_or_else(|_| "[]".into()),
                 task.review_note, task.accepted_at, task.accepted_by, task.acceptance_source,
@@ -2744,7 +2752,7 @@ fn apply_snapshot(
                 serde_json::to_string(&task.acceptance_history).unwrap_or_else(|_| "[]".into()),
                 provider,
                 task.provider_ref.as_ref().and_then(|item| item.external_url.as_deref()), linked_provider,
-                task.revision, task.updated_at],
+                task.revision, task.updated_at, task.ai_session.as_ref().map(|value| serde_json::to_string(value).unwrap())],
         ).map_err(|error| error.to_string())?;
     }
     let local_ids = if snapshot.coverage.tasks.is_complete() {

@@ -230,8 +230,8 @@ describe("browser fallback state", () => {
     expect(runtime?.detail).toContain("先补齐回归测试");
 
     const interrupted = await interruptCodexTask(created.id, started.revision);
-    expect(interrupted.workflowState).toBe("ready");
-    expect(interrupted.status).toBe("todo");
+    expect(interrupted.workflowState).toBe("executing");
+    expect(interrupted.status).toBe("in_progress");
     runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
     expect(runtime?.state).toBe("interrupted");
   });
