@@ -63,7 +63,7 @@ describe("ExecutionView", () => {
     render(<ExecutionView dashboard={dashboard} run={async (_key, action) => { await action(); return true; }} onOpenTask={onOpenTask} />);
 
     expect(screen.getByText("AI 处理中")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /实现执行看板/ }));
+    fireEvent.click(screen.getByRole("button", { name: "打开任务 实现执行看板" }));
     expect(onOpenTask).toHaveBeenCalledWith("task-board");
 
     fireEvent.click(screen.getByRole("button", { name: /时间线/ }));
@@ -102,8 +102,8 @@ describe("ExecutionView", () => {
     await user.click(within(assignmentList).getByRole("option", { name: "ClawMate" }));
 
     expect(assignmentSelect.getAttribute("title")).toBe("ClawMate");
-    expect(screen.getByRole("button", { name: /实现执行看板/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /补齐验收文档/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "打开任务 实现执行看板" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "打开任务 补齐验收文档" })).toBeNull();
     expect(screen.getByRole("button", { name: "清除筛选" })).toBeTruthy();
   });
 
@@ -138,9 +138,10 @@ describe("ExecutionView", () => {
     expect(onOpenTask).toHaveBeenCalledWith("task-defining");
   });
 
-  it("opens the bound Codex session and keeps command approval explicit", async () => {
+  it("keeps active progress inside Xinmo and command approval explicit", async () => {
     const open = vi.spyOn(backend, "openCodexThread").mockResolvedValue();
     const respond = vi.spyOn(backend, "respondCodexRequest").mockResolvedValue();
+    const onOpenTask = vi.fn();
     const codexDashboard = {
       ...dashboard,
       tasks: dashboard.tasks.map((item) => item.id === "task-board" ? {
@@ -169,10 +170,11 @@ describe("ExecutionView", () => {
         }],
       },
     };
-    render(<ExecutionView dashboard={codexDashboard} run={async (_key, action) => { await action(); return true; }} onOpenTask={vi.fn()} />);
+    render(<ExecutionView dashboard={codexDashboard} run={async (_key, action) => { await action(); return true; }} onOpenTask={onOpenTask} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "打开 Codex 会话 实现执行看板" }));
-    expect(open).toHaveBeenCalledWith("019f7487-788d-71c1-b883-2a65c3c78274");
+    fireEvent.click(screen.getByRole("button", { name: "查看任务进度 实现执行看板" }));
+    expect(onOpenTask).toHaveBeenCalledWith("task-board");
+    expect(open).not.toHaveBeenCalled();
     expect(screen.getByText("npm test")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /批准一次/ }));
     await waitFor(() => expect(respond).toHaveBeenCalledWith("17", "accept"));

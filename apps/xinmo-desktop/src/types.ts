@@ -62,11 +62,33 @@ export interface DesktopTask {
     previousWorkflowState: TaskWorkflowState | "legacy";
     note?: string;
   }>;
+  attachments?: TaskAttachment[];
   provider: string;
   linkedProvider?: "feishu" | string;
   externalUrl?: string;
   revision: number;
   syncState: "synced" | "pending" | "conflict";
+}
+
+export interface TaskAttachment {
+  id: string;
+  taskId: string;
+  kind: "image";
+  mimeType: "image/png" | "image/jpeg" | string;
+  fileName?: string;
+  localPath: string;
+  sha256: string;
+  width: number;
+  height: number;
+  source: "clipboard" | "drag" | "capture";
+  createdAt: string;
+}
+
+export interface TaskImageAttachmentInput {
+  fileName?: string;
+  mimeType: string;
+  bytes: number[];
+  source: "clipboard" | "drag" | "capture";
 }
 
 export interface DesktopTaskUpdate {

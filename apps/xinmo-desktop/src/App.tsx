@@ -139,6 +139,10 @@ function MainApp() {
     return () => { void cleanup.then((unlisten) => unlisten()); };
   }, [refresh]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [view]);
+
   const taskEditorOpen = Boolean(editingTaskId);
   useEffect(() => {
     if (!isTauri) return;

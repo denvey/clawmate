@@ -2651,6 +2651,8 @@ fn apply_snapshot(
             .map_err(|error| error.to_string())?;
     }
     hidden_task_ids.extend(delete_intent_ids);
+    // Pending/conflicted outbox intents are protected below. A pending flag alone
+    // can remain after acknowledgement; it must not block newer server snapshots.
     let task_intent_ids = task_intent_ids(&transaction)?;
     let mut server_ids = HashSet::new();
     for task in &logical_tasks {
@@ -2716,7 +2718,7 @@ fn apply_snapshot(
                external_url = excluded.external_url,
                linked_provider = excluded.linked_provider,
                revision = excluded.revision, updated_at = excluded.updated_at, sync_state = 'synced'
-             WHERE excluded.revision >= tasks.revision AND tasks.sync_state = 'synced'",
+             WHERE excluded.revision >= tasks.revision AND tasks.sync_state IN ('synced', 'pending')",
             params![task.id, task.title, task.lifecycle_stage, task.captured_text, task.captured_at,
                 task.archived_at, task.description, task.status, task.priority, tier, task.due_at,
                 task.planned_start_at, task.planned_end_at,
@@ -4821,6 +4823,32 @@ mod tests {
         ];
 
         assert_eq!(merge_logical_gateway_tasks(&tasks).0.len(), 2);
+    }
+
+    #[test]
+    fn snapshot_recovers_acknowledged_task_with_orphan_pending_flag() {
+        let mut connection = Connection::open_in_memory().expect("open database");
+        init_database(&connection).expect("initialize database");
+        let initial: GatewaySnapshot =
+            serde_json::from_value(snapshot_json()).expect("initial snapshot");
+        apply_snapshot(&mut connection, &initial).expect("seed snapshot");
+        connection.execute(
+            "UPDATE tasks SET status = 'todo', workflow_state = NULL, codex_thread_id = NULL,
+             revision = 3, sync_state = 'pending' WHERE id = 'task-1'", [],
+        ).expect("seed acknowledged task with stale pending flag");
+        let mut value = snapshot_json();
+        value["tasks"][0]["revision"] = json!(8);
+        value["tasks"][0]["status"] = json!("in_progress");
+        value["tasks"][0]["workflowState"] = json!("executing");
+        value["tasks"][0]["codexThreadId"] = json!("external-codex-thread");
+        let snapshot = serde_json::from_value(value).expect("updated snapshot");
+        apply_snapshot(&mut connection, &snapshot).expect("receive remote execution");
+        let task = load_task(&connection, "task-1").unwrap().unwrap();
+        assert_eq!(task.revision, 8);
+        assert_eq!(task.status, "in_progress");
+        assert_eq!(task.workflow_state.as_deref(), Some("executing"));
+        assert_eq!(task.codex_thread_id.as_deref(), Some("external-codex-thread"));
+        assert_eq!(task.sync_state, "synced");
     }
 
     #[test]

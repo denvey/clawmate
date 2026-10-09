@@ -226,7 +226,7 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
         window.setTimeout(() => { dragged.current = false; }, 0);
       }}
     >
-      <button type="button" className="execution-card__body" onClick={() => {
+      <button type="button" className="execution-card__body" aria-label={`打开任务 ${task.title}`} onClick={() => {
         if (!dragged.current) onOpenTask(task.id);
       }}>
         <span className="execution-card__topline">
@@ -252,11 +252,14 @@ function ExecutionCard({ task, dashboard, column, busy, run, onOpenTask, onDragS
           "已中断 Codex，可稍后继续",
         )}><Square size={11} />中断</button>}
         {canRequestChanges && <button type="button" disabled={busy} onClick={() => setChangesOpen((value) => !value)}><RotateCcw size={12} />退回修改</button>}
-        {task.codexThreadId && <button type="button" disabled={busy} aria-label={`打开 Codex 会话 ${task.title}`} title="打开关联的 Codex 会话" onClick={() => void run(
+        {active && <button type="button" disabled={busy} aria-label={`查看任务进度 ${task.title}`} title="在心魔中查看当前进度" onClick={() => onOpenTask(task.id)}>
+          <Code2 size={12} />查看进度
+        </button>}
+        {task.codexThreadId && !active && <button type="button" disabled={busy} aria-label={`打开 Codex 会话 ${task.title}`} title="打开关联的 Codex 会话" onClick={() => void run(
           `open-codex-${task.id}`,
           () => openCodexThread(task.codexThreadId!),
           "已打开关联的 Codex 会话",
-        )}><ExternalLink size={12} />{active ? "查看进度" : "打开 Codex"}</button>}
+        )}><ExternalLink size={12} />打开 Codex</button>}
       </div>
       {steerOpen && (
         <form className="execution-inline-action" onSubmit={(event) => {

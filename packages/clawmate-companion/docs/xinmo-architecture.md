@@ -64,7 +64,7 @@ Acceptance and Desktop edits carry the revision of the state the person actually
 
 Pomodoro and time-entry actions are attention records. They may increment `completedPomodoros`, but never change the Codex `workflowState`.
 
-Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
+Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. For a task that is not bound yet, **去 Codex 规划** uses the official `codex://new?prompt=<prompt>&path=<workspace>` deep link instead of starting an App Server turn first; the prompt tells the Codex main task to call `bind_codex`, so Codex Desktop is the only interactive owner while Xinmo learns the real thread ID through MCP synchronization. Controller-owned execution never auto-opens the same active thread in Codex Desktop. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
 
 ## Observer synchronization
 

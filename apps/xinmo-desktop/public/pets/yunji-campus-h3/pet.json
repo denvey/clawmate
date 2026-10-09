@@ -5,7 +5,7 @@
   "renderer": "video",
   "videoPath": "video/idle.mp4",
   "nativeAlphaDirectory": "motion/macos-alpha",
-  "videoVersionNumber": 13,
+  "videoVersionNumber": 17,
   "backgroundProcessing": "person-segmentation-green-screen",
   "chromaKey": "#00FF00",
   "defaultVideoAction": "idle",

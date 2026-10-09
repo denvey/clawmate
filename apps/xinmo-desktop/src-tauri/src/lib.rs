@@ -5,7 +5,7 @@ mod vision;
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
@@ -18,6 +18,7 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -74,6 +75,10 @@ pub(crate) struct AppState {
 
 const MIN_CAPTURE_INTERVAL_MINUTES: i64 = 1;
 const MAX_CAPTURE_INTERVAL_MINUTES: i64 = 60;
+const MAX_TASK_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+const MAX_TASK_IMAGE_DIMENSION: u32 = 12_000;
+const MAX_TASK_IMAGE_PIXELS: u64 = 40_000_000;
+const MAX_TASK_IMAGE_ATTACHMENTS: i64 = 4;
 
 pub(crate) fn normalize_capture_interval_minutes(value: i64) -> i64 {
     value.clamp(MIN_CAPTURE_INTERVAL_MINUTES, MAX_CAPTURE_INTERVAL_MINUTES)
@@ -125,11 +130,28 @@ struct DesktopTask {
     acceptance_source: Option<String>,
     acceptance_note: Option<String>,
     acceptance_history: Vec<Value>,
+    attachments: Vec<TaskAttachment>,
     provider: String,
     external_url: Option<String>,
     linked_provider: Option<String>,
     revision: i64,
     sync_state: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskAttachment {
+    id: String,
+    task_id: String,
+    kind: String,
+    mime_type: String,
+    file_name: Option<String>,
+    local_path: String,
+    sha256: String,
+    width: u32,
+    height: u32,
+    source: String,
+    created_at: String,
 }
 
 #[derive(Deserialize)]
@@ -665,13 +687,23 @@ fn codex_thread_url(value: &str) -> Result<String, String> {
     Ok(format!("codex://threads/{thread_id}"))
 }
 
-#[tauri::command]
-fn open_codex_thread(thread_id: String) -> Result<(), String> {
-    let url = codex_thread_url(&thread_id)?;
+fn codex_new_thread_url(prompt: &str, workspace: &Path) -> Result<String, String> {
+    let workspace = workspace
+        .to_str()
+        .ok_or_else(|| "Codex 项目路径不是有效文本".to_string())?;
+    let mut url = reqwest::Url::parse("codex://new")
+        .map_err(|error| format!("无法创建 Codex 新会话链接: {error}"))?;
+    url.query_pairs_mut()
+        .append_pair("prompt", prompt)
+        .append_pair("path", workspace);
+    Ok(url.to_string())
+}
+
+fn open_codex_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let status = Command::new("/usr/bin/open")
-            .arg(&url)
+            .arg(url)
             .status()
             .map_err(|error| format!("无法打开 Codex: {error}"))?;
         if !status.success() {
@@ -684,6 +716,12 @@ fn open_codex_thread(thread_id: String) -> Result<(), String> {
         let _ = url;
         Err("当前版本暂不支持在此系统打开 Codex 任务".into())
     }
+}
+
+#[tauri::command]
+fn open_codex_thread(thread_id: String) -> Result<(), String> {
+    let url = codex_thread_url(&thread_id)?;
+    open_codex_url(&url)
 }
 
 fn codex_project_workspace(connection: &Connection, task: &DesktopTask) -> Result<PathBuf, String> {
@@ -739,11 +777,42 @@ fn codex_planning_prompt(task: &DesktopTask) -> String {
             task.acceptance_criteria.join("\n- ")
         ));
     }
+    sections.push(format!(
+        "进入会话后，先取得当前 Codex 主任务的技术 threadId，并调用 clawmate_task 的 bind_codex 动作绑定心魔 taskId {}。不要创建重复任务。",
+        task.id
+    ));
     sections.push(
         "请与用户澄清范围、约束和可观察的验收标准。规划阶段只讨论和整理，不修改代码、不执行实现。用户确认后，更新原心魔任务（不要创建重复任务），再通过 clawmate_task.set_ready 写入最终验收标准；只有用户随后明确要求执行时，才开始实现。"
             .into(),
     );
     sections.join("\n\n")
+}
+
+#[tauri::command]
+fn open_codex_planning(task_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let task = load_task(&connection, &task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if task.status == "cancelled" || task.status == "completed" {
+        return Err("已结束的任务不能进入 Codex 规划".into());
+    }
+    if task
+        .workflow_state
+        .as_deref()
+        .is_some_and(|value| matches!(value, "executing" | "awaiting_acceptance" | "accepted"))
+    {
+        return Err("当前阶段不能进入规划；请先处理正在执行或待验收的任务".into());
+    }
+    if codex_runtime_is_active(&state.codex.snapshot(), &task_id) {
+        return Err("这个任务正由心魔控制 Codex，请先中断或等待当前 turn 结束".into());
+    }
+    let url = if let Some(thread_id) = task.codex_thread_id.as_deref() {
+        codex_thread_url(thread_id)?
+    } else {
+        let workspace = codex_project_workspace(&connection, &task)?;
+        codex_new_thread_url(&codex_planning_prompt(&task), &workspace)?
+    };
+    drop(connection);
+    open_codex_url(&url)
 }
 
 fn codex_runtime_is_active(snapshot: &CodexControllerSnapshot, task_id: &str) -> bool {
@@ -1252,6 +1321,22 @@ fn start_codex_task(
     if task.acceptance_criteria.is_empty() {
         return Err("开始执行前请先补齐验收标准，或去 Codex 规划".into());
     }
+    let local_images = task
+        .attachments
+        .iter()
+        .filter(|attachment| attachment.kind == "image")
+        .map(|attachment| {
+            let path = PathBuf::from(&attachment.local_path);
+            if path.is_file() {
+                Ok(path)
+            } else {
+                Err(format!(
+                    "图片附件已丢失，请重新粘贴后再执行: {}",
+                    attachment.file_name.as_deref().unwrap_or("未命名图片")
+                ))
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     if task
         .workflow_state
         .as_deref()
@@ -1317,7 +1402,7 @@ fn start_codex_task(
         }
     };
     let prompt = codex_task_prompt(&task);
-    let turn_id = match state.codex.start_turn(&thread_id, &prompt) {
+    let turn_id = match state.codex.start_turn(&thread_id, &prompt, &local_images) {
         Ok(turn_id) => turn_id,
         Err(error) => {
             state.codex.set_runtime_mode(
@@ -1451,7 +1536,7 @@ fn start_codex_planning(
         }
     };
     let prompt = codex_planning_prompt(&task);
-    let turn_id = match state.codex.start_turn(&thread_id, &prompt) {
+    let turn_id = match state.codex.start_turn(&thread_id, &prompt, &[]) {
         Ok(turn_id) => turn_id,
         Err(error) => {
             state.codex.set_runtime_mode(
@@ -2924,6 +3009,7 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
         acceptance_source: row.get(28)?,
         acceptance_note: row.get(29)?,
         acceptance_history: serde_json::from_str(&acceptance_history).unwrap_or_default(),
+        attachments: Vec::new(),
         provider: row.get(35)?,
         external_url: row.get(36)?,
         linked_provider: row.get(37)?,
@@ -2932,8 +3018,171 @@ fn desktop_task_from_row(row: &Row<'_>) -> rusqlite::Result<DesktopTask> {
     })
 }
 
+fn task_attachment_from_row(row: &Row<'_>) -> rusqlite::Result<TaskAttachment> {
+    let width = row.get::<_, i64>(7)?;
+    let height = row.get::<_, i64>(8)?;
+    Ok(TaskAttachment {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        kind: row.get(2)?,
+        mime_type: row.get(3)?,
+        file_name: row.get(4)?,
+        local_path: row.get(5)?,
+        sha256: row.get(6)?,
+        width: width.max(0) as u32,
+        height: height.max(0) as u32,
+        source: row.get(9)?,
+        created_at: row.get(10)?,
+    })
+}
+
+fn load_task_attachments(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Vec<TaskAttachment>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT id, task_id, kind, mime_type, file_name, local_path, sha256, width, height, source, created_at
+             FROM task_attachments WHERE task_id = ?1 ORDER BY created_at, id",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![task_id], task_attachment_from_row)
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn normalized_attachment_file_name(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        Path::new(value.trim())
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| name.chars().take(255).collect::<String>())
+    })
+}
+
+fn task_image_format(
+    bytes: &[u8],
+) -> Result<(image::ImageFormat, &'static str, &'static str), String> {
+    match image::guess_format(bytes)
+        .map_err(|_| "无法识别图片格式，请粘贴 PNG 或 JPEG 图片".to_string())?
+    {
+        image::ImageFormat::Png => Ok((image::ImageFormat::Png, "image/png", "png")),
+        image::ImageFormat::Jpeg => Ok((image::ImageFormat::Jpeg, "image/jpeg", "jpg")),
+        _ => Err("暂时只支持 PNG 和 JPEG 图片".into()),
+    }
+}
+
+#[tauri::command]
+fn save_task_image_attachment(
+    task_id: String,
+    file_name: Option<String>,
+    mime_type: String,
+    bytes: Vec<u8>,
+    source: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TaskAttachment, String> {
+    if !mime_type.starts_with("image/") {
+        return Err("只能添加图片附件".into());
+    }
+    if bytes.is_empty() {
+        return Err("图片内容为空，请重新粘贴".into());
+    }
+    if bytes.len() > MAX_TASK_IMAGE_BYTES {
+        return Err("单张图片不能超过 15 MB".into());
+    }
+    if !matches!(source.as_str(), "clipboard" | "drag" | "capture") {
+        return Err("图片来源无效".into());
+    }
+    let (format, actual_mime_type, extension) = task_image_format(&bytes)?;
+    let decoded = image::load_from_memory_with_format(&bytes, format)
+        .map_err(|_| "图片内容已损坏，请重新粘贴".to_string())?;
+    let width = decoded.width();
+    let height = decoded.height();
+    if width == 0
+        || height == 0
+        || width > MAX_TASK_IMAGE_DIMENSION
+        || height > MAX_TASK_IMAGE_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_TASK_IMAGE_PIXELS
+    {
+        return Err("图片尺寸过大，请先缩小后再粘贴".into());
+    }
+
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    let task = load_task(&connection, &task_id)?.ok_or_else(|| "任务不存在".to_string())?;
+    if task.status == "cancelled" {
+        return Err("已取消的任务不能添加附件".into());
+    }
+    let count = connection
+        .query_row(
+            "SELECT COUNT(*) FROM task_attachments WHERE task_id = ?1",
+            params![task_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if count >= MAX_TASK_IMAGE_ATTACHMENTS {
+        return Err("单个任务最多添加 4 张截图".into());
+    }
+
+    let attachment_id = Uuid::new_v4().to_string();
+    let attachment_root = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法定位心魔数据目录: {error}"))?
+        .join("task-attachments");
+    fs::create_dir_all(&attachment_root).map_err(|error| format!("无法创建附件目录: {error}"))?;
+    #[cfg(target_os = "macos")]
+    fs::set_permissions(&attachment_root, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("无法保护附件目录权限: {error}"))?;
+    let local_path = attachment_root.join(format!("{attachment_id}.{extension}"));
+    fs::write(&local_path, &bytes).map_err(|error| format!("无法保存图片附件: {error}"))?;
+    #[cfg(target_os = "macos")]
+    fs::set_permissions(&local_path, fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("无法保护图片附件权限: {error}"))?;
+
+    let attachment = TaskAttachment {
+        id: attachment_id,
+        task_id,
+        kind: "image".into(),
+        mime_type: actual_mime_type.into(),
+        file_name: normalized_attachment_file_name(file_name),
+        local_path: local_path.to_string_lossy().into_owned(),
+        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        width,
+        height,
+        source,
+        created_at: now_iso(),
+    };
+    if let Err(error) = connection.execute(
+        "INSERT INTO task_attachments
+         (id, task_id, kind, mime_type, file_name, local_path, sha256, width, height, source, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            attachment.id,
+            attachment.task_id,
+            attachment.kind,
+            attachment.mime_type,
+            attachment.file_name,
+            attachment.local_path,
+            attachment.sha256,
+            attachment.width,
+            attachment.height,
+            attachment.source,
+            attachment.created_at,
+        ],
+    ) {
+        let _ = fs::remove_file(&local_path);
+        return Err(error.to_string());
+    }
+    Ok(attachment)
+}
+
 fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTask>, String> {
-    connection
+    let mut task = connection
         .query_row(
             "SELECT id, title, description, status, priority, tier, due_at, completed_at, estimated_pomodoros, completed_pomodoros, objective_id, key_result_id, project_id, classification_status, classification_confidence, classification_reason, classification_locked, origin_type, origin_agent_id, origin_channel, codex_thread_id, codex_project_id, workflow_state, acceptance_criteria, acceptance_evidence, review_note, accepted_at, accepted_by, acceptance_source, acceptance_note, acceptance_history, planned_start_at, planned_end_at, blocked_by_task_ids, related_task_ids, provider, external_url, linked_provider, revision, sync_state, lifecycle_stage, captured_text, captured_at, archived_at
              FROM tasks WHERE id = ?1",
@@ -2941,7 +3190,11 @@ fn load_task(connection: &Connection, task_id: &str) -> Result<Option<DesktopTas
             desktop_task_from_row,
         )
         .optional()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if let Some(task) = task.as_mut() {
+        task.attachments = load_task_attachments(connection, task_id)?;
+    }
+    Ok(task)
 }
 
 fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
@@ -2956,8 +3209,13 @@ fn load_tasks(connection: &Connection) -> Result<Vec<DesktopTask>, String> {
     let rows = statement
         .query_map([], desktop_task_from_row)
         .map_err(|error| error.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())
+    let mut tasks = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    for task in &mut tasks {
+        task.attachments = load_task_attachments(connection, &task.id)?;
+    }
+    Ok(tasks)
 }
 
 fn load_codex_projects(connection: &Connection) -> Result<Vec<CodexProject>, String> {
@@ -4150,6 +4408,7 @@ fn create_task(
         acceptance_source: None,
         acceptance_note: None,
         acceptance_history: Vec::new(),
+        attachments: Vec::new(),
         provider: "local".into(),
         external_url: None,
         linked_provider: None,
@@ -4306,6 +4565,7 @@ fn capture_inbox_item(text: String, state: State<'_, AppState>) -> Result<Deskto
         acceptance_source: None,
         acceptance_note: None,
         acceptance_history: Vec::new(),
+        attachments: Vec::new(),
         provider: "local".into(),
         external_url: None,
         linked_provider: None,
@@ -5298,6 +5558,15 @@ fn delete_task_record(
             params![task_id],
         )
         .map_err(|error| error.to_string())?;
+    // SQLite does not enable foreign-key cascades unless the connection opts
+    // in explicitly. Remove attachment rows ourselves so deleted tasks cannot
+    // leave stale metadata behind even on an existing database connection.
+    transaction
+        .execute(
+            "DELETE FROM task_attachments WHERE task_id = ?1",
+            params![task_id],
+        )
+        .map_err(|error| error.to_string())?;
     transaction
         .execute("DELETE FROM tasks WHERE id = ?1", params![task_id])
         .map_err(|error| error.to_string())?;
@@ -5346,7 +5615,11 @@ fn delete_task_record(
             )?;
         }
     }
-    transaction.commit().map_err(|error| error.to_string())
+    transaction.commit().map_err(|error| error.to_string())?;
+    for attachment in existing.attachments {
+        let _ = fs::remove_file(attachment.local_path);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -7736,6 +8009,24 @@ mod task_tests {
     }
 
     #[test]
+    fn codex_new_thread_link_encodes_prompt_and_workspace() {
+        let url = codex_new_thread_url("规划任务：验证空格与中文", Path::new("/tmp/Xinmo Project"))
+            .expect("new thread url");
+        let parsed = reqwest::Url::parse(&url).expect("parse new thread url");
+        assert_eq!(parsed.scheme(), "codex");
+        assert_eq!(parsed.host_str(), Some("new"));
+        let query = parsed.query_pairs().collect::<HashMap<_, _>>();
+        assert_eq!(
+            query.get("prompt").map(|value| value.as_ref()),
+            Some("规划任务：验证空格与中文")
+        );
+        assert_eq!(
+            query.get("path").map(|value| value.as_ref()),
+            Some("/tmp/Xinmo Project")
+        );
+    }
+
+    #[test]
     fn capture_toast_uses_physical_window_width_on_retina_displays() {
         let position = capture_toast_position(
             PhysicalPosition::new(0, 0),
@@ -8253,6 +8544,17 @@ mod task_tests {
         let task_id: String = connection
             .query_row("SELECT id FROM tasks LIMIT 1", [], |row| row.get(0))
             .expect("load seeded task");
+        let attachment_path =
+            std::env::temp_dir().join(format!("xinmo-task-attachment-{}.png", Uuid::new_v4()));
+        fs::write(&attachment_path, b"attachment").expect("write attachment fixture");
+        connection
+            .execute(
+                "INSERT INTO task_attachments
+                 (id, task_id, kind, mime_type, file_name, local_path, sha256, width, height, source, created_at)
+                 VALUES ('attachment-1', ?1, 'image', 'image/png', 'fixture.png', ?2, 'fixture-hash', 1, 1, 'clipboard', ?3)",
+                params![task_id, attachment_path.to_string_lossy(), now_iso()],
+            )
+            .expect("insert attachment fixture");
 
         let updated = update_task_record(
             &mut connection,
@@ -8312,6 +8614,15 @@ mod task_tests {
         assert!(load_task(&connection, &task_id)
             .expect("query task")
             .is_none());
+        assert!(!attachment_path.exists());
+        let attachment_rows: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM task_attachments WHERE task_id = ?1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .expect("count deleted task attachment rows");
+        assert_eq!(attachment_rows, 0);
         assert!(load_daily_plan(&connection)
             .expect("load daily plan")
             .expect("daily plan exists")
@@ -8842,6 +9153,7 @@ pub fn run() {
             delete_objective,
             delete_key_result,
             create_task,
+            save_task_image_attachment,
             capture_inbox_item,
             promote_inbox_item,
             archive_inbox_item,
@@ -8875,6 +9187,7 @@ pub fn run() {
             open_screen_capture_settings,
             open_external_url,
             open_codex_thread,
+            open_codex_planning,
             connect_codex_controller,
             register_codex_project,
             save_codex_task_definition,

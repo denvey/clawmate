@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
@@ -25,6 +25,8 @@ import type {
   TaskDeleteScope,
   TaskDraftInput,
   TaskDraftImprovement,
+  TaskAttachment,
+  TaskImageAttachmentInput,
   VisionConfig,
 } from "../types";
 import {
@@ -351,6 +353,7 @@ const mockState: DashboardState = {
 };
 let mockSyncIssues: SyncIssue[] = [];
 let mockSyncRecovery: SyncRecoveryEntry[] = [];
+const mockAttachmentData = new Map<string, string>();
 let mockLastTick = Date.now();
 let previewCodexProjectsLoaded = false;
 let mockSyncConfig: SyncConfig = {
@@ -508,6 +511,47 @@ export async function openCodexThread(threadId: string): Promise<void> {
     return;
   }
   window.open(`codex://threads/${normalized}`, "_blank", "noopener,noreferrer");
+}
+
+function mockCodexPlanningPrompt(task: DesktopTask): string {
+  const sections = [
+    `请先规划这条心魔任务，不要开始实现：${task.title}`,
+    `心魔 taskId：${task.id}`,
+  ];
+  if (task.description) sections.push(`当前任务说明：${task.description}`);
+  if ((task.acceptanceCriteria ?? []).length > 0) {
+    sections.push(`当前验收标准：\n- ${task.acceptanceCriteria!.join("\n- ")}`);
+  }
+  sections.push(
+    "进入会话后，先取得当前 Codex 主任务的技术 threadId，并调用 clawmate_task 的 bind_codex 动作绑定这个心魔 taskId。不要创建重复任务。",
+    "请与用户澄清范围、约束和可观察的验收标准。规划阶段只讨论和整理，不修改代码、不执行实现。用户确认后，通过 clawmate_task 的 set_ready 动作写入最终验收标准；只有用户随后明确要求执行时，才开始实现。",
+  );
+  return sections.join("\n\n");
+}
+
+export async function openCodexPlanning(taskId: string): Promise<void> {
+  if (!isTauri) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    if (["completed", "cancelled"].includes(task.status)) throw new Error("已结束的任务不能进入 Codex 规划");
+    const active = mockState.taskRuntimes?.find((runtime) => runtime.taskId === taskId
+      && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state));
+    if (active) throw new Error("这个任务正由心魔控制 Codex，请先中断或等待当前 turn 结束");
+    if (task.codexThreadId) {
+      await openCodexThread(task.codexThreadId);
+      return;
+    }
+    if (!task.codexProjectId) throw new Error("请先在任务详情中选择 Codex 项目");
+    const project = mockCodexProjects().find((item) => item.id === task.codexProjectId);
+    if (!project) throw new Error("这个任务绑定的 Codex 项目在本机不存在，请重新选择项目");
+    const params = new URLSearchParams({
+      prompt: mockCodexPlanningPrompt(task),
+      path: project.workspacePath,
+    });
+    window.open(`codex://new?${params.toString()}`, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await call("open_codex_planning", { taskId });
 }
 
 export async function connectCodexController(): Promise<CodexControllerSnapshot> {
@@ -831,6 +875,78 @@ export async function createTask(title: string, context?: { projectId?: string; 
     keyResultId: context?.keyResultId,
     addToToday: context?.addToToday,
   });
+}
+
+function bytesToDataUrl(bytes: number[], mimeType: string): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.slice(offset, offset + chunkSize));
+  }
+  return `data:${mimeType};base64,${btoa(binary)}`;
+}
+
+export function taskAttachmentPreviewUrl(attachment: TaskAttachment): string {
+  if (!isTauri) return mockAttachmentData.get(attachment.id) ?? "";
+  return convertFileSrc(attachment.localPath);
+}
+
+export async function saveTaskImageAttachment(
+  taskId: string,
+  input: TaskImageAttachmentInput,
+): Promise<TaskAttachment> {
+  if (!input.mimeType.startsWith("image/")) throw new Error("只能添加图片附件");
+  if (input.bytes.length === 0) throw new Error("图片内容为空，请重新粘贴");
+  if (!isTauri) {
+    const task = [...mockState.tasks, ...(mockState.inboxItems ?? [])].find((item) => item.id === taskId);
+    if (!task) throw new Error("任务不存在");
+    const attachment: TaskAttachment = {
+      id: crypto.randomUUID(),
+      taskId,
+      kind: "image",
+      mimeType: input.mimeType,
+      fileName: input.fileName,
+      localPath: `preview://task-attachments/${taskId}/${crypto.randomUUID()}`,
+      sha256: "browser-preview",
+      width: 0,
+      height: 0,
+      source: input.source,
+      createdAt: new Date().toISOString(),
+    };
+    (task.attachments ??= []).push(attachment);
+    mockAttachmentData.set(attachment.id, bytesToDataUrl(input.bytes, input.mimeType));
+    return structuredClone(attachment);
+  }
+  return call<TaskAttachment>("save_task_image_attachment", { taskId, ...input });
+}
+
+export async function createQuickCodexTask(
+  title: string,
+  codexProjectId: string,
+  attachments: TaskImageAttachmentInput[],
+): Promise<DesktopTask> {
+  const normalizedTitle = title.trim();
+  if (!normalizedTitle) throw new Error("请先说明希望 Codex 处理什么");
+  if (!codexProjectId) throw new Error("请选择 Codex 工作目录");
+  if (attachments.length === 0) throw new Error("请先粘贴至少一张截图");
+  if (attachments.length > 4) throw new Error("单个任务最多添加 4 张截图");
+
+  let task = await createTask(normalizedTitle, { addToToday: true });
+  task = await updateTask(task.id, {
+    expectedRevision: task.revision,
+    title: normalizedTitle,
+    description: `参考任务附件中的截图处理：${normalizedTitle}`,
+    priority: task.priority,
+    codexProjectId,
+  });
+  for (const attachment of attachments) {
+    await saveTaskImageAttachment(task.id, attachment);
+  }
+  task = await saveCodexTaskDefinition(task.id, task.revision, [
+    `在对应界面复核时，“${normalizedTitle}”所描述的问题已按附件截图完成处理。`,
+    "相关界面和交互仍可正常使用，没有出现明显回归。",
+  ], true);
+  return startCodexTask(task.id, task.revision);
 }
 
 export async function captureInboxItem(text: string): Promise<DesktopTask> {
@@ -1191,6 +1307,9 @@ export async function deleteTask(taskId: string, scope?: TaskDeleteScope): Promi
     if (!applyMockTaskDeleteScope(mockState.tasks[index], scope)) {
       mockState.sync.pendingEvents += 1;
       return;
+    }
+    for (const attachment of mockState.tasks[index].attachments ?? []) {
+      mockAttachmentData.delete(attachment.id);
     }
     mockState.tasks.splice(index, 1);
     mockState.recommendations = mockState.recommendations.filter((item) => item.taskId !== taskId);

@@ -384,7 +384,10 @@
   .schedule-slot { grid-template-columns: 42px minmax(0, 1fr) 86px; gap: 8px; }
   .schedule-slot > input[type="time"] { width: 86px; }
   .deviation-alert { grid-template-columns: 22px minmax(0, 1fr) 36px; }
-  .deviation-alert__return { grid-column: 2 / 4; justify-self: start; }
+  .deviation-alert > svg { grid-column: 1; grid-row: 1; }
+  .deviation-alert > div { grid-column: 2; grid-row: 1; }
+  .deviation-alert__dismiss { grid-column: 3; grid-row: 1; }
+  .deviation-alert__return { grid-column: 2 / 4; grid-row: 2; justify-self: start; }
   .legacy-banner { grid-template-columns: 22px minmax(0, 1fr); }
   .legacy-banner .legacy-actions { grid-column: 2; justify-content: flex-start; }
   .focus-history-detail { padding-left: 0; }

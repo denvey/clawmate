@@ -431,14 +431,16 @@ impl CodexController {
         Ok(())
     }
 
-    pub(crate) fn start_turn(&self, thread_id: &str, prompt: &str) -> Result<String, String> {
+    pub(crate) fn start_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        local_images: &[PathBuf],
+    ) -> Result<String, String> {
         self.ensure_connected()?;
         let result = self.request_connected(
             "turn/start",
-            json!({
-                "threadId": thread_id,
-                "input": [{ "type": "text", "text": prompt }]
-            }),
+            turn_start_params(thread_id, prompt, local_images)?,
         )?;
         result
             .pointer("/turn/id")
@@ -623,6 +625,21 @@ fn thread_resume_params(thread_id: &str, cwd: &Path) -> Value {
         "approvalsReviewer": "user",
         "sandbox": "workspace-write"
     })
+}
+
+fn turn_start_params(
+    thread_id: &str,
+    prompt: &str,
+    local_images: &[PathBuf],
+) -> Result<Value, String> {
+    let mut input = vec![json!({ "type": "text", "text": prompt })];
+    for path in local_images {
+        let path = path
+            .to_str()
+            .ok_or_else(|| "图片附件路径不是有效文本".to_string())?;
+        input.push(json!({ "type": "localImage", "path": path }));
+    }
+    Ok(json!({ "threadId": thread_id, "input": input }))
 }
 
 fn project_workspaces_from_response(result: &Value) -> Vec<CodexProjectWorkspace> {
@@ -1513,6 +1530,20 @@ mod tests {
         );
         assert_eq!(resumed["threadId"], "019f7487-788d-71c1-b883-2a65c3c78274");
         assert_eq!(resumed["cwd"], "/tmp/codex-project-a");
+    }
+
+    #[test]
+    fn attaches_local_images_to_a_codex_turn_without_embedding_them_in_text() {
+        let params = turn_start_params(
+            "019f7487-788d-71c1-b883-2a65c3c78274",
+            "按截图修复边距",
+            &[PathBuf::from("/tmp/xinmo-shot.png")],
+        )
+        .expect("turn params");
+        assert_eq!(params["input"][0]["type"], "text");
+        assert_eq!(params["input"][0]["text"], "按截图修复边距");
+        assert_eq!(params["input"][1]["type"], "localImage");
+        assert_eq!(params["input"][1]["path"], "/tmp/xinmo-shot.png");
     }
 
     #[test]

@@ -25,6 +25,8 @@ const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.H3_ALPHA_JOBS) ||
 const FORCE = process.argv.includes("--force");
 const UNUSED_LEGACY_VIDEOS = new Set(["flirt-close.mp4", "success.mp4"]);
 const FILTERS_BY_VIDEO = new Map([
+  // Normalized idle green screen: suppress green spill without shifting blue clothing.
+  ["idle.mp4", "chromakey=0x00ff00:0.16:0.05,format=rgba,despill=green:mix=0:expand=0:green=-1,scale=720:960:flags=lanczos,format=bgra"],
   ["pat-shy.mp4", [
     "format=rgba",
     "colorkey=0xF9F9F9:0.04:0.03",

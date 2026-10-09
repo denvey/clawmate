@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Link2, ListChecks, Play, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
-import { acceptTask, createTask, deleteTask, endFocusSession, endLegacyTimeEntry, improveTaskDraft, pickAndRegisterCodexProject, saveCodexTaskDefinition, startCodexPlanning, startCodexTask, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
+import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Image as ImageIcon, Link2, ListChecks, Play, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
+import { acceptTask, createTask, deleteTask, endFocusSession, endLegacyTimeEntry, improveTaskDraft, openCodexPlanning, pickAndRegisterCodexProject, saveCodexTaskDefinition, startCodexTask, taskAttachmentPreviewUrl, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputToStartIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
 import { taskExternalTarget } from "../lib/external-links";
 import { useConfirmation } from "./Confirmation";
@@ -701,6 +701,10 @@ export function TaskEditor({
     ? task.acceptanceSource !== "workflow" || !task.codexThreadId
     : manualAcceptance;
   const codexProjectLocked = Boolean(task.codexThreadId && task.codexProjectId);
+  const codexRuntimeActive = (dashboard.taskRuntimes ?? []).some((runtime) => (
+    runtime.taskId === task.id
+    && ["queued", "running", "waiting_approval", "waiting_input"].includes(runtime.state)
+  ));
   const selectedCodexProject = codexProjects.find((project) => project.id === codexProjectId);
   const selectedProject = dashboard.projects.find((project) => project.id === projectId);
   const selectedKeyResult = dashboard.goals
@@ -801,11 +805,9 @@ export function TaskEditor({
         );
       }
       if (intent === "planning") {
-        saved = await startCodexPlanning(saved.id, saved.revision);
-        onOpenCodex(saved);
+        await openCodexPlanning(saved.id);
       } else if (intent === "start") {
         saved = await startCodexTask(saved.id, saved.revision);
-        onOpenCodex(saved);
       }
       await onSaved(saved);
       return saved;
@@ -1001,7 +1003,7 @@ export function TaskEditor({
             <h2 id="task-editor-title">{creating ? "新建任务" : "编辑任务"}</h2>
           </div>
           <div className="task-editor__header-actions">
-            {task.codexThreadId && (
+            {task.codexThreadId && !codexRuntimeActive && (
               <button className="text-button codex-detail-link" onClick={() => onOpenCodex(task)} disabled={busy}>
                 <Code2 size={14} />
                 <span>返回 Codex</span>
@@ -1026,6 +1028,19 @@ export function TaskEditor({
               clearAiSuggestion();
             }} maxLength={500} autoFocus />
           </label>
+          {(task.attachments ?? []).length > 0 && (
+            <section className="task-attachments" aria-label="任务图片附件">
+              <header><ImageIcon size={14} /><strong>参考截图</strong><small>{task.attachments!.length} 张</small></header>
+              <div>
+                {task.attachments!.map((attachment, index) => (
+                  <figure key={attachment.id}>
+                    <img src={taskAttachmentPreviewUrl(attachment)} alt={`任务参考截图 ${index + 1}`} />
+                    <figcaption>{attachment.fileName ?? `截图 ${index + 1}`}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </section>
+          )}
           <fieldset className="editor-field priority-field">
             <legend>优先级</legend>
             <div className="priority-segment">
@@ -1234,7 +1249,7 @@ export function TaskEditor({
                 <p>规划会绑定当前心魔任务并打开 Codex；确认定义后，执行继续复用同一条主会话，心魔会持续跟踪状态。</p>
                 <div>
                   <button type="button" className="codex-plan-task" onClick={() => void persist("planning")} disabled={busy || !codexProjectId || definitionLocked}>
-                    <ListChecks size={15} />{busyAction === "planning" ? "正在打开" : task.codexThreadId ? "回 Codex 继续规划" : "去 Codex 规划"}
+                    <ListChecks size={15} />{busyAction === "planning" ? "正在打开 Codex" : task.codexThreadId ? "回 Codex 继续规划" : "去 Codex 规划"}
                   </button>
                   <button type="button" className="codex-start-task" onClick={() => void persist("start")} disabled={busy || !codexProjectId || normalizedCriteria.length === 0 || definitionLocked}>
                     <Play size={15} />{busyAction === "start" ? "正在启动" : task.codexThreadId ? "保存并继续执行" : "保存并开始 Codex"}
