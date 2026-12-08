@@ -5,6 +5,7 @@ import {
   acceptDailyCandidates,
   applyMockTaskDeleteScope,
   connectCodexController,
+  confirmAiSession,
   captureInboxItem,
   createQuickCodexTask,
   createKeyResult,
@@ -22,6 +23,7 @@ import {
   listSyncRecovery,
   openCodexPlanning,
   openCodexThread,
+  openAiSession,
   openExternalUrl,
   endFocusSession,
   pauseFocusSession,
@@ -148,6 +150,34 @@ describe("browser fallback state", () => {
     await expect(openCodexThread("../../settings")).rejects.toThrow(/ID 无效/);
   });
 
+  it("opens an unbound observed Codex session without creating or updating a business task", async () => {
+    const before = await getDashboardState();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const sessionId = "019f7487-788d-71c1-b883-2a65c3c78276";
+    await openAiSession({ provider: "codex", sessionId });
+    expect(open).toHaveBeenCalledWith(`codex://threads/${sessionId}`, "_blank", "noopener,noreferrer");
+    const after = await getDashboardState();
+    expect(after.tasks).toEqual(before.tasks);
+    expect(after.sync.pendingEvents).toBe(before.sync.pendingEvents);
+    await expect(openAiSession({ provider: "claude-code", sessionId: "session;pwd" })).rejects.toThrow("AI 会话标识无效");
+    await expect(openAiSession({ provider: "claude-code", sessionId: "valid-session" })).rejects.toThrow(/桌面应用/);
+  });
+
+  it("confirms the current standalone result idempotently without accepting business tasks", async () => {
+    const before = await getDashboardState();
+    const session = before.aiSessions!.find((item) => item.sessionId === "019f7487-788d-71c1-b883-2a65c3c78278")!;
+    await expect(confirmAiSession({ ...session, updatedAt: "stale" })).rejects.toThrow(/状态已更新/);
+    await expect(confirmAiSession(before.aiSessions!.find((item) => item.state === "running")!)).rejects.toThrow(/原会话|验收/);
+    await confirmAiSession(session);
+    const after = await getDashboardState();
+    const confirmedAt = after.aiSessions!.find((item) => item.sessionId === session.sessionId)!.confirmedAt;
+    expect(confirmedAt).toBeTruthy();
+    await confirmAiSession(session);
+    expect((await getDashboardState()).aiSessions!.find((item) => item.sessionId === session.sessionId)!.confirmedAt).toBe(confirmedAt);
+    expect(after.tasks).toEqual(before.tasks);
+    expect(after.sync.pendingEvents).toBe(before.sync.pendingEvents);
+  });
+
   it("opens new Codex planning with the task context without starting a controller turn", async () => {
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     const created = await createTask("Plan from Codex Desktop");
@@ -208,6 +238,7 @@ describe("browser fallback state", () => {
     expect(runtime?.state).toBe("running");
     expect(runtime?.mode).toBe("execution");
     expect(runtime?.turnId).toBeTruthy();
+    expect((await getDashboardState()).aiSessions?.find((session) => session.sessionId === started.codexThreadId)?.state).toBe("running");
 
     const anotherProject = (await getDashboardState()).codexProjects?.find((item) => item.id !== project!.id);
     expect(anotherProject).toBeTruthy();
@@ -234,6 +265,7 @@ describe("browser fallback state", () => {
     expect(interrupted.status).toBe("in_progress");
     runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
     expect(runtime?.state).toBe("interrupted");
+    expect((await getDashboardState()).aiSessions?.some((session) => session.sessionId === started.codexThreadId)).toBe(false);
   });
 
   it("persists pasted images on the same task and starts Codex with a ready definition", async () => {

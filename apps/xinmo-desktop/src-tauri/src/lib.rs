@@ -1,6 +1,6 @@
 mod codex_controller;
 mod ai_observation;
-use ai_observation::{AiSession, AiTaskRuntime};
+use ai_observation::{AiSession, AiSessionRuntime, AiTaskRuntime};
 mod sync;
 mod vision;
 
@@ -624,6 +624,7 @@ struct DashboardState {
     inbox_items: Vec<DesktopTask>,
     archived_inbox_items: Vec<DesktopTask>,
     task_runtimes: Vec<AiTaskRuntime>,
+    ai_sessions: Vec<AiSessionRuntime>,
     codex_controller: CodexControllerSnapshot,
     codex_projects: Vec<CodexProject>,
     projects: Vec<DesktopProject>,
@@ -733,11 +734,27 @@ fn open_codex_thread(thread_id: String) -> Result<(), String> {
     open_codex_url(&url)
 }
 
+#[tauri::command]
+fn confirm_ai_session(app: AppHandle, provider: String, session_id: String, expected_updated_at: String, state: State<'_, AppState>) -> Result<(), String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    ai_observation::consume(&connection, &app.path().app_data_dir().map_err(|error| error.to_string())?)?;
+    ai_observation::confirm_session(&connection, &AiSession { provider, session_id },
+        &load_tasks(&connection)?, &state.codex.snapshot(), &expected_updated_at)
+}
+
 fn ai_hook_helper(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app.path().app_data_dir().map_err(|error| error.to_string())?;
     let helper = root.join("ai-events/xinmo-ai-hooks.cjs");
     fs::create_dir_all(helper.parent().unwrap()).map_err(|error| error.to_string())?;
-    fs::write(&helper, include_str!("../../../../bin/xinmo-ai-hooks.cjs")).map_err(|error| error.to_string())?;
+    let content = include_str!("../../../../bin/xinmo-ai-hooks.cjs");
+    if fs::read(&helper).ok().as_deref() != Some(content.as_bytes()) {
+        let temporary = helper.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&temporary, content).map_err(|error| error.to_string())?;
+        if let Ok(metadata) = fs::metadata(&helper) {
+            fs::set_permissions(&temporary, metadata.permissions()).map_err(|error| error.to_string())?;
+        }
+        fs::rename(&temporary, &helper).map_err(|error| error.to_string())?;
+    }
     Ok(helper)
 }
 
@@ -760,6 +777,28 @@ fn quote_shell(value: &str) -> String { format!("'{}'", value.replace('\'', "'\\
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AiLaunchResult { task: DesktopTask, command: String, opened: bool, directory_known: bool }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiSessionLaunchResult { command: String, opened: bool, directory_known: bool }
+
+fn claude_session_command(connection: &Connection, session_id: String) -> Result<(String, bool), String> {
+    let binding = AiSession { provider: "claude-code".into(), session_id };
+    let workspace = ai_observation::observed_session_cwd(connection, &binding)?
+        .map(PathBuf::from).filter(|path| path.is_dir());
+    let command = format!("claude --resume {}", quote_shell(&binding.session_id));
+    Ok((workspace.as_ref().map(|path| format!("cd {} && {command}", quote_shell(&path.to_string_lossy()))).unwrap_or(command), workspace.is_some()))
+}
+
+#[tauri::command]
+fn open_claude_session(app: AppHandle, session_id: String, state: State<'_, AppState>) -> Result<AiSessionLaunchResult, String> {
+    let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
+    ai_observation::consume(&connection, &app.path().app_data_dir().map_err(|error| error.to_string())?)?;
+    let (command, directory_known) = claude_session_command(&connection, session_id)?;
+    drop(connection);
+    let opened = launch_claude_terminal(&app, &command, directory_known);
+    Ok(AiSessionLaunchResult { command, opened, directory_known })
+}
 
 #[tauri::command]
 fn open_claude_task(app: AppHandle, task_id: String, expected_revision: i64, intent: String, state: State<'_, AppState>) -> Result<AiLaunchResult, String> {
@@ -797,6 +836,11 @@ fn open_claude_task(app: AppHandle, task_id: String, expected_revision: i64, int
     let directory_known = workspace.is_some();
     let command = workspace.as_ref().map(|path| format!("cd {} && {command}", quote_shell(&path.to_string_lossy()))).unwrap_or(command);
     drop(connection);
+    let opened = launch_claude_terminal(&app, &command, directory_known);
+    Ok(AiLaunchResult { task, command, opened, directory_known })
+}
+
+fn launch_claude_terminal(app: &AppHandle, command: &str, directory_known: bool) -> bool {
     let mut opened = false;
     #[cfg(target_os = "macos")]
     if directory_known {
@@ -812,7 +856,7 @@ fn open_claude_task(app: AppHandle, task_id: String, expected_revision: i64, int
             Ok(opened)
         })().unwrap_or(false);
     }
-    Ok(AiLaunchResult { task, command, opened, directory_known })
+    opened
 }
 
 fn codex_project_workspace(connection: &Connection, task: &DesktopTask) -> Result<PathBuf, String> {
@@ -4308,7 +4352,7 @@ fn get_dashboard_state(app: AppHandle, state: State<'_, AppState>) -> Result<Das
     let codex_controller = state.codex.snapshot();
     let connection = state.db.lock().map_err(|_| "数据库锁已损坏".to_string())?;
     ai_observation::consume(&connection, &app.path().app_data_dir().map_err(|e| e.to_string())?)?;
-    let task_runtimes = ai_observation::runtimes(&connection, &tasks, &codex_controller)?;
+    let (task_runtimes, ai_sessions) = ai_observation::projection(&connection, &tasks, &codex_controller)?;
     drop(connection);
 
     Ok(DashboardState {
@@ -4326,6 +4370,7 @@ fn get_dashboard_state(app: AppHandle, state: State<'_, AppState>) -> Result<Das
         inbox_items,
         archived_inbox_items,
         task_runtimes,
+        ai_sessions,
         codex_controller,
         codex_projects,
         projects,
@@ -9119,6 +9164,9 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;
+            if data_dir.join("ai-events/xinmo-ai-hooks.cjs").exists() {
+                if let Err(error) = ai_hook_helper(app.handle()) { eprintln!("无法更新已安装的 AI 钩子：{error}"); }
+            }
             backup_database_before_v3(&data_dir)?;
             let stale_captures = app.path().app_cache_dir()?.join("captures");
             if stale_captures.exists() {
@@ -9208,8 +9256,10 @@ pub fn run() {
             open_screen_capture_settings,
             open_external_url,
             open_codex_thread,
+            confirm_ai_session,
             install_ai_hooks,
             open_claude_task,
+            open_claude_session,
             open_codex_planning,
             connect_codex_controller,
             register_codex_project,

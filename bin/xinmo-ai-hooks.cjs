@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Hooks enqueue local diagnostics synchronously; business task transitions use MCP.
+// Hooks enqueue runtime events and explicit session confirmations; business tasks use MCP.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -38,15 +38,19 @@ function readJson(file, fallback) {
 }
 function normalize(provider, event, payload, previous, observedAt) {
   const sessionId = payload.session_id;
-  if (!PROVIDERS.includes(provider) || !events[provider].includes(event)
+  if (!PROVIDERS.includes(provider) || (!events[provider].includes(event) && event !== "SessionConfirmed")
     || typeof sessionId !== "string" || !/^[a-zA-Z0-9._-]{1,200}$/.test(sessionId)) throw new Error("Invalid hook identity");
   if (payload.agent_id || payload.subagent_id) return undefined;
+  if (event === "SessionConfirmed" && (payload.confirmed !== true || !previous?.turn || previous.pendingRequests?.length)) {
+    throw new Error("Confirm only an observed main session after explicit user confirmation and pending requests are resolved");
+  }
   // Delayed notifications have no attributable request/turn; immediate request hooks own waiting state.
   if (event === "Notification") return undefined;
   const sequence = (previous?.sequence || 0) + 1;
   let turn = previous?.turn || 0;
   let turns = { ...(previous?.turns || {}) };
-  const explicitTurn = typeof payload.turn_id === "string" && /^[a-zA-Z0-9._-]{1,200}$/.test(payload.turn_id) ? payload.turn_id : undefined;
+  const payloadTurn = event === "SessionConfirmed" ? previous.currentTurnId : payload.turn_id;
+  const explicitTurn = typeof payloadTurn === "string" && /^[a-zA-Z0-9._-]{1,200}$/.test(payloadTurn) ? payloadTurn : undefined;
   if (event === "UserPromptSubmit") {
     if (!explicitTurn || !turns[explicitTurn]) turn++;
     if (explicitTurn) turns[explicitTurn] = turn;
@@ -94,6 +98,7 @@ function normalize(provider, event, payload, previous, observedAt) {
     case "Interrupt": state = "interrupted"; detail = "本轮已中断"; break;
     case "StopFailure": state = "failed"; detail = "本轮执行失败，请回原会话检查"; break;
     case "SessionEnd": state = "unknown"; detail = "会话已关闭；任务交付状态未改变"; break;
+    case "SessionConfirmed": state = "idle"; detail = "用户已确认本轮结果"; break;
   }
   if (tool === "update_plan" && event === "PreToolUse" && Array.isArray(input.plan)) {
     plan = input.plan.slice(0, 20).map(item => ({ step: safeText(item.step, 250), status: safeText(item.status, 30) }))
@@ -129,6 +134,7 @@ function normalize(provider, event, payload, previous, observedAt) {
     ...(typeof payload.cwd === "string" && path.isAbsolute(payload.cwd) ? { cwd: payload.cwd.slice(0, 4096) } : {}),
     ...(pending.length ? { requestIds: pending.map(item => item.id).filter(Boolean) } : {}),
     correlation: explicitTurn ? "turn" : "session-order",
+    ...(event === "SessionConfirmed" ? { confirmation: { at: observedAt, turnId: explicitTurn || `local-${turn}` } } : {}),
   };
   return { result, cursor: { sequence, turn, currentTurnId: event === "UserPromptSubmit" ? explicitTurn : previous?.currentTurnId || (sameTurn ? explicitTurn : undefined), pendingRequests: pending, turns: Object.fromEntries(Object.entries(turns).slice(-50)) } };
 }
@@ -157,7 +163,8 @@ function record(provider, event, payload, root = dataDir()) {
     atomicJson(path.join(root, "ai-events", "inbox", `${key}-${String(normalized.result.sequence).padStart(16, "0")}-${normalized.result.eventId}.json`), normalized.result);
   } finally { fs.rmdirSync(lock); }
   if (event === "SessionStart" && !payload.agent_id) {
-    const context = `心魔 AI 主会话来源=${provider}，session_id=${sessionId}。若用户指定心魔 taskId，调用 clawmate_task(action=bind_ai,id=taskId,provider=${provider},sessionId=${sessionId}) 绑定原任务；不要猜测 ID 或重复建任务。规划使用 get/update/set_ready；执行使用 start_execution，真实交付后附证据 submit_for_acceptance。Stop 只代表本轮结束。人工确认后才能 accept。`;
+    const confirmCommand = `${shellQuote(process.execPath)} ${shellQuote(path.join(root, "ai-events", "xinmo-ai-hooks.cjs"))} confirm ${provider} ${shellQuote(sessionId)} --confirmed ${shellQuote(root)}`;
+    const context = `心魔 AI 主会话来源=${provider}，session_id=${sessionId}。若用户指定心魔 taskId，调用 clawmate_task(action=bind_ai,id=taskId,provider=${provider},sessionId=${sessionId}) 绑定原任务；不要猜测 ID 或重复建任务。规划使用 get/update/set_ready；执行使用 start_execution，真实交付后附证据 submit_for_acceptance。Stop 只代表本轮结束。人工确认后才能 accept。对于未关联业务任务的普通主会话，只有用户明确确认本轮结果完成后，才执行 ${confirmCommand} 将会话确认同步到心魔；不要凭 Stop、测试通过或沉默推断用户确认。关联业务任务继续使用任务验收，不得用此命令替代。`;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }));
   }
 }
@@ -217,7 +224,11 @@ if (require.main === module) {
       let payload;
       try { payload = JSON.parse(raw); } catch { throw new Error("Invalid hook input JSON"); }
       record(provider, event, payload, root || dataDir());
-    } else throw new Error("Usage: xinmo-ai-hooks install <codex|claude-code> [app-data-dir] | record <provider> <event> [app-data-dir]");
+    } else if (action === "confirm") {
+      if (root !== "--confirmed") throw new Error("Explicit user confirmation is required (--confirmed)");
+      record(provider, "SessionConfirmed", { session_id: event, confirmed: true }, process.argv[6] || dataDir());
+      process.stdout.write(JSON.stringify({ queued: true, provider, sessionId: event }));
+    } else throw new Error("Usage: xinmo-ai-hooks install <provider> [app-data-dir] | record <provider> <event> [app-data-dir] | confirm <provider> <session-id> --confirmed [app-data-dir]");
   } catch (error) {
     // Keep hook failures non-blocking; no raw payload or secrets in diagnostics.
     process.stderr.write(`Xinmo AI hooks: ${error.message}\n`);

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from "react";
-import type { AiLaunchResult } from "../types";
+import type { AiSessionLaunchResult } from "../types";
 
 export interface ConfirmationOptions {
   title: string;
@@ -22,7 +22,7 @@ export function useConfirmation(): ConfirmationRequester {
   return useContext(ConfirmationContext);
 }
 
-export function offerAiLaunchCommand(result: AiLaunchResult | undefined, confirm: ConfirmationRequester): void {
+export function offerAiLaunchCommand(result: AiSessionLaunchResult | undefined, confirm: ConfirmationRequester): void {
   if (!result || result.opened) return;
   const showCommand = (failed = false): void => confirm({
     title: "在终端继续 Claude Code",

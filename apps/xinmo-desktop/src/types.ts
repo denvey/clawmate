@@ -5,7 +5,8 @@ export type TaskWorkflowState = "defining" | "ready" | "executing" | "awaiting_a
 export type TaskRuntimeState = "queued" | "running" | "waiting_approval" | "waiting_input" | "interrupted" | "failed" | "completed" | "idle" | "unknown";
 export type AiProvider = "codex" | "claude-code";
 export interface AiSessionBinding { provider: AiProvider; sessionId: string }
-export interface AiLaunchResult { task: DesktopTask; command: string; opened: boolean; directoryKnown: boolean }
+export interface AiSessionLaunchResult { command: string; opened: boolean; directoryKnown: boolean }
+export interface AiLaunchResult extends AiSessionLaunchResult { task: DesktopTask }
 export type ProductivityDataSourceMode = "local" | "remote" | "merge";
 export type FeishuTaskScope = "assigned" | "related";
 export type TaskDeleteScope = "local" | "feishu" | "all";
@@ -162,6 +163,19 @@ export interface DesktopTaskRuntime {
   source?: "controller" | "hooks";
   questions?: string[];
   plan?: Array<{ step: string; status: "pending" | "in_progress" | "completed" }>;
+  correlation?: "turn" | "session-order" | "unknown";
+}
+
+export interface DesktopAiSessionRuntime extends AiSessionBinding {
+  state: TaskRuntimeState;
+  confirmedAt?: string;
+  mode?: "planning" | "execution";
+  updatedAt: string;
+  detail?: string;
+  questions?: string[];
+  cwd?: string;
+  title?: string;
+  source: "controller" | "hooks";
   correlation?: "turn" | "session-order" | "unknown";
 }
 
@@ -473,8 +487,8 @@ export interface DashboardState {
   tasks: DesktopTask[];
   inboxItems?: DesktopTask[];
   archivedInboxItems?: DesktopTask[];
-  /** Optional live projection supplied by a future local Session Controller. */
   taskRuntimes?: DesktopTaskRuntime[];
+  aiSessions?: DesktopAiSessionRuntime[];
   codexController?: CodexControllerSnapshot;
   codexProjects?: CodexProject[];
   projects: DesktopProject[];

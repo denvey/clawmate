@@ -1,10 +1,12 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { taskAiSession } from "./execution-board";
+import { canConfirmAiSession, taskAiSession } from "./execution-board";
 import type {
   AiProvider,
   AiLaunchResult,
+  AiSessionBinding,
+  AiSessionLaunchResult,
   DashboardState,
   CodexProject,
   CodexControllerSnapshot,
@@ -16,6 +18,7 @@ import type {
   DesktopTask,
   DesktopTaskUpdate,
   DesktopTaskRuntime,
+  DesktopAiSessionRuntime,
   DesktopTrendPoint,
   InboxPromotionInput,
   ProductivityDataSources,
@@ -211,6 +214,33 @@ const mockState: DashboardState = {
     threadId: "019f7487-788d-71c1-b883-2a65c3c78274",
     turnId: "019f7487-788d-71c1-b883-2a65c3c78275",
   }],
+  aiSessions: [{
+    provider: "codex",
+    sessionId: "019f7487-788d-71c1-b883-2a65c3c78274",
+    state: "running",
+    updatedAt: new Date().toISOString(),
+    source: "controller",
+    cwd: "/Users/denvey/Workspace/Coding/Personal/clawmate",
+  }, {
+    provider: "codex",
+    sessionId: "019f7487-788d-71c1-b883-2a65c3c78276",
+    title: "外部会话等待确认",
+    state: "waiting_input",
+    updatedAt: new Date().toISOString(),
+    questions: ["请确认下一步范围"],
+    source: "hooks",
+    cwd: "/Users/denvey/Workspace/Coding/Personal/clawmate",
+  }, {
+    provider: "codex", sessionId: "019f7487-788d-71c1-b883-2a65c3c78278", title: "整理开发文档",
+    state: "idle", updatedAt: new Date().toISOString(), detail: "文档整理已完成，等待你确认结果", source: "hooks",
+    cwd: "/Users/denvey/Workspace/Coding/Personal/clawmate",
+  }, ...["更新接口说明", "调整任务卡片", "整理项目目录", "修复导入提示", "完善快捷操作", "同步会话标题"].map((title, index) => ({
+    provider: "codex" as const, sessionId: `019f7487-788d-71c1-b883-2a65c3c7828${index}`,
+    title, state: "idle" as const, source: "hooks" as const,
+    updatedAt: new Date(Date.now() - (index + 1) * 86400000).toISOString(),
+    confirmedAt: new Date(Date.now() - (index + 1) * 86400000).toISOString(),
+    cwd: "/Users/denvey/Workspace/Coding/Personal/clawmate",
+  }))],
   codexController: {
     status: "connected",
     detail: "浏览器预览使用确定性模拟控制器，不会启动本地进程",
@@ -434,6 +464,17 @@ function mockTaskPlanning(task: DesktopTask, input: DesktopTaskUpdate) {
 }
 
 function setMockRuntime(runtime: DesktopTaskRuntime | undefined, taskId: string): void {
+  const previous = mockState.taskRuntimes?.find((item) => item.taskId === taskId);
+  mockState.aiSessions = (mockState.aiSessions ?? []).filter((session) => session.source !== "controller"
+    || session.provider !== "codex" || ![previous?.threadId, runtime?.threadId].includes(session.sessionId));
+  if (runtime?.threadId && ["queued", "running", "waiting_approval", "waiting_input", "failed"].includes(runtime.state)) {
+    const task = mockState.tasks.find((item) => item.id === taskId);
+    mockState.aiSessions.push({
+      provider: "codex", sessionId: runtime.threadId, state: runtime.state, mode: runtime.mode,
+      updatedAt: runtime.updatedAt, detail: runtime.detail, source: "controller",
+      cwd: mockState.codexProjects?.find((project) => project.id === task?.codexProjectId)?.workspacePath,
+    });
+  }
   mockState.taskRuntimes = (mockState.taskRuntimes ?? []).filter((item) => item.taskId !== taskId);
   if (runtime) mockState.taskRuntimes.push(runtime);
   if (!mockState.codexController) return;
@@ -533,6 +574,31 @@ export async function openAiTask(task: DesktopTask): Promise<AiLaunchResult | un
   if (!binding) throw new Error("任务尚未关联 AI 会话");
   if (binding.provider === "claude-code") return openClaudeTask(task);
   await openCodexThread(binding.sessionId);
+}
+
+export async function openAiSession(binding: AiSessionBinding): Promise<AiSessionLaunchResult | undefined> {
+  if (binding.provider === "codex") {
+    await openCodexThread(binding.sessionId);
+    return;
+  }
+  if (binding.provider !== "claude-code" || !/^[A-Za-z0-9._-]{1,200}$/.test(binding.sessionId)) {
+    throw new Error("AI 会话标识无效");
+  }
+  if (!isTauri) throw new Error("Claude Code 会话需要在心魔桌面应用中打开");
+  return call<AiSessionLaunchResult>("open_claude_session", { sessionId: binding.sessionId });
+}
+
+export async function confirmAiSession(session: DesktopAiSessionRuntime): Promise<void> {
+  if (!isTauri) {
+    const current = mockState.aiSessions?.find((item) => item.provider === session.provider && item.sessionId === session.sessionId);
+    if (!current || current.updatedAt !== session.updatedAt) throw new Error("会话状态已更新，请查看最新结果后再确认");
+    if (!canConfirmAiSession({ ...current, confirmedAt: undefined }, mockState.tasks)) throw new Error("请先处理原会话或关联任务的验收");
+    current.confirmedAt ??= new Date().toISOString();
+    return;
+  }
+  await call("confirm_ai_session", {
+    provider: session.provider, sessionId: session.sessionId, expectedUpdatedAt: session.updatedAt,
+  });
 }
 
 function mockCodexPlanningPrompt(task: DesktopTask): string {
