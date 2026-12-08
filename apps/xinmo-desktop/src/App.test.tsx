@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { ConfirmationDialog, DeviationAlertBanner, GoalsView, LegacyTimeEntryBanner, TaskRow, TodayView } from "./App";
 import { DailyPlanEditor, TaskEditor } from "./components/TaskEditor";
 import { ConfirmationContext } from "./components/Confirmation";
@@ -12,6 +12,10 @@ import * as backend from "./lib/backend";
 import { endFocusSession, getDashboardState, toggleTask } from "./lib/backend";
 import { FEISHU_OKR_HOME_URL } from "./lib/external-links";
 import type { DesktopTask } from "./types";
+
+beforeEach(() => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+});
 
 afterEach(() => {
   cleanup();
@@ -668,12 +672,7 @@ describe("desktop interaction model", () => {
       codexProjectId: project!.id,
     };
     vi.spyOn(backend, "updateTask").mockResolvedValue({ ...roughTask, revision: 2 });
-    const plannedTask: DesktopTask = {
-      ...roughTask,
-      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
-      revision: 3,
-    };
-    const startPlanning = vi.spyOn(backend, "startCodexPlanning").mockResolvedValue(plannedTask);
+    const openPlanning = vi.spyOn(backend, "openCodexPlanning").mockResolvedValue();
     const onOpenCodex = vi.fn();
 
     render(
@@ -689,8 +688,51 @@ describe("desktop interaction model", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "去 Codex 规划" }));
-    await waitFor(() => expect(startPlanning).toHaveBeenCalledWith(roughTask.id, 2));
-    expect(onOpenCodex).toHaveBeenCalledWith(plannedTask);
+    await waitFor(() => expect(openPlanning).toHaveBeenCalledWith(roughTask.id));
+    expect(onOpenCodex).not.toHaveBeenCalled();
+  });
+
+  it("starts controller-owned execution without opening the same Codex task", async () => {
+    const user = userEvent.setup();
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+    const readyTask: DesktopTask = {
+      ...task,
+      workflowState: "ready",
+      codexProjectId: project!.id,
+      acceptanceCriteria: ["用户可以观察到执行结果"],
+    };
+    const updatedTask = { ...readyTask, revision: 2 };
+    const definedTask = { ...updatedTask, revision: 3 };
+    const executingTask: DesktopTask = {
+      ...definedTask,
+      codexThreadId: "019f7487-788d-71c1-b883-2a65c3c78274",
+      workflowState: "executing",
+      revision: 4,
+    };
+    vi.spyOn(backend, "updateTask").mockResolvedValue(updatedTask);
+    vi.spyOn(backend, "saveCodexTaskDefinition").mockResolvedValue(definedTask);
+    const start = vi.spyOn(backend, "startCodexTask").mockResolvedValue(executingTask);
+    const onOpenCodex = vi.fn();
+    const onSaved = vi.fn();
+
+    render(
+      <TaskEditor
+        task={readyTask}
+        dashboard={dashboard}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+        onDeleted={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onOpenCodex={onOpenCodex}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "保存并开始 Codex" }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(readyTask.id, definedTask.revision));
+    expect(onOpenCodex).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledWith(executingTask);
   });
 
   it("locks the Codex project after a session is bound but lets legacy sessions choose once", async () => {
@@ -1476,6 +1518,61 @@ describe("desktop interaction model", () => {
     expect((input as HTMLInputElement).value).toBe("");
   });
 
+  it("pastes a screenshot inline and uses Command plus Enter for direct Codex execution", async () => {
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+    const createObjectUrl = vi.fn(() => "blob:xinmo-screenshot");
+    const revokeObjectUrl = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectUrl });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectUrl });
+    const direct = vi.spyOn(backend, "createQuickCodexTask").mockResolvedValue({
+      ...task,
+      id: "quick-codex-image",
+      codexProjectId: project!.id,
+      workflowState: "executing",
+    });
+    const run = vi.fn(async (_key: string, action: () => Promise<unknown>) => {
+      await action();
+      return true;
+    });
+    render(
+      <TodayView dashboard={dashboard} busy={false} run={run}
+        onOpenSettings={vi.fn()} onOpenTask={vi.fn()} onStartTask={vi.fn()}
+        onPause={vi.fn()} onResume={vi.fn()} onEnd={vi.fn()} />,
+    );
+
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    const screenshot = new File([bytes], "spacing.png", { type: "image/png" });
+    Object.defineProperty(screenshot, "arrayBuffer", { value: async () => bytes.buffer });
+    const input = screen.getByRole("textbox", { name: "任务标题" });
+    fireEvent.paste(input, {
+      clipboardData: {
+        items: [{ kind: "file", type: "image/png", getAsFile: () => screenshot }],
+      },
+    });
+
+    expect(screen.getByRole("img", { name: "待添加截图 1" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "快速执行的 Codex 工作目录" }).textContent).toContain(project!.name);
+    expect(screen.queryByText("直接执行")).toBeNull();
+    expect(screen.getByLabelText("Command 加回车直接执行")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "修复截图里的边距" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", metaKey: true });
+
+    await waitFor(() => expect(direct).toHaveBeenCalledWith(
+      "修复截图里的边距",
+      project!.id,
+      [{ fileName: "spacing.png", mimeType: "image/png", bytes: [137, 80, 78, 71], source: "clipboard" }],
+    ));
+    expect(run).toHaveBeenCalledWith(
+      "create-quick-codex-task",
+      expect.any(Function),
+      "已创建今日任务，并把截图交给 Codex 执行",
+    );
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:xinmo-screenshot");
+  });
+
   it("keeps the Today header plus as a one-click focus shortcut", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -1496,6 +1593,15 @@ describe("desktop interaction model", () => {
     await user.click(screen.getByRole("button", { name: "快速添加" }));
 
     expect(await screen.findByRole("textbox", { name: "任务标题" })).toBeTruthy();
+  });
+
+  it("resets scrolling when opening the execution board", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const execution = await screen.findByRole("button", { name: /^执行$/ });
+    vi.mocked(window.scrollTo).mockClear();
+    await user.click(execution);
+    expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, left: 0, behavior: "instant" });
   });
 
   it("keeps inbox and settings in the left drawer", async () => {

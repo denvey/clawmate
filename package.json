@@ -14,7 +14,8 @@
     "esbuild": "^0.28.1"
   },
   "bin": {
-    "clawmate": "bin/clawmate.cjs"
+    "clawmate": "bin/clawmate.cjs",
+    "xinmo-ai-hooks": "bin/xinmo-ai-hooks.cjs"
   },
   "files": [
     "README.md",

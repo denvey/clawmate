@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from "react";
+import type { AiLaunchResult } from "../types";
 
 export interface ConfirmationOptions {
   title: string;
@@ -19,6 +20,20 @@ export const ConfirmationContext = createContext<ConfirmationRequester>(() => un
 
 export function useConfirmation(): ConfirmationRequester {
   return useContext(ConfirmationContext);
+}
+
+export function offerAiLaunchCommand(result: AiLaunchResult | undefined, confirm: ConfirmationRequester): void {
+  if (!result || result.opened) return;
+  const showCommand = (failed = false): void => confirm({
+    title: "在终端继续 Claude Code",
+    message: `${failed ? "复制失败，请手动选中命令复制，或重试复制。\n\n" : ""}${result.directoryKnown ? "在终端运行以下命令。" : "请先进入原工作目录，再在终端运行以下命令。"}\n\n${result.command}`,
+    confirmLabel: "复制终端命令",
+    action: async () => {
+      try { await navigator.clipboard.writeText(result.command); }
+      catch { showCommand(true); }
+    },
+  });
+  showCommand();
 }
 
 export function ConfirmationDialog({ options, busy, onCancel, onConfirm }: {
@@ -44,7 +59,7 @@ export function ConfirmationDialog({ options, busy, onCancel, onConfirm }: {
         <div>
           <span className="section-kicker">请确认</span>
           <h2 id="confirmation-title">{options.title}</h2>
-          <p id="confirmation-message">{options.message}</p>
+          <p id="confirmation-message" style={{ whiteSpace: "pre-wrap", userSelect: "text" }}>{options.message}</p>
         </div>
         <footer>
           <button type="button" className="text-button is-secondary" onClick={onCancel} disabled={busy}>取消</button>

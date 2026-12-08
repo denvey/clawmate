@@ -120,14 +120,14 @@ test("a task with an existing Codex session cannot switch or clear its project b
       codexProjectId: "codex-project-other",
       expectedRevision: task.revision,
     }),
-    /不能切换项目/,
+    /不能切换工作目录/,
   );
   await assert.rejects(
     provider.updateTask(task.id, {
       codexProjectId: null,
       expectedRevision: task.revision,
     }),
-    /不能切换项目/,
+    /不能切换工作目录/,
   );
 
   const unchanged = await provider.getTask(task.id);

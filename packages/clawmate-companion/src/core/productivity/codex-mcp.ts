@@ -16,14 +16,15 @@ const CODEX_TOOL_NAMES = new Set([
 ]);
 
 export const XINMO_CODEX_MCP_INSTRUCTIONS = [
-  "心魔用 taskId 管理业务交付，用 Codex threadId 返回同一个主任务。",
-  "首次进入心魔任务时，取得当前 Codex 主任务的技术 threadId，并用 clawmate_task.bind_codex 绑定；侧边聊天和子 Agent 不得覆盖它。",
+  "心魔用 taskId 管理业务交付，用 aiSession(provider,sessionId) 返回同一个 AI 主会话；支持 Codex 和 Claude Code。",
+  "首次进入心魔任务时，使用 Hooks 提供的当前主会话来源与 session_id 调用 clawmate_task.bind_ai；Codex 旧调用可使用 bind_codex。不得猜测 ID，侧边聊天和子 Agent 不得覆盖。重绑不同会话需要人的明确确认和实际审阅的 expectedRevision。",
+  "Hooks 的 Stop、SessionEnd 或 turn/completed 仅更新运行状态，不代表交付或验收；真实交付必须 submit_for_acceptance 附证据。",
   "先由人确认需求、方案和可观察的验收标准，再调用 set_ready。只有用户明确说执行时才调用 start_execution。",
   "实现、测试和自动修复完成后，必须直接调用 submit_for_acceptance 并附证据，不要再次询问用户是否提交。",
   "正常待验收任务由人确认后调用 accept；已在线下完成真实验收或需补录历史验收时调用 record_manual_acceptance。两者都必须 confirmed=true，且不得伪造 start_execution、submit_for_acceptance 或测试证据。",
   "验收和生命周期动作应携带最近一次展示给人的任务 expectedRevision；revision 变化时重新读取并请人复核，不能用旧确认验收新交付。创建动作重试必须复用 idempotencyKey。",
-  "AI 不能自行完成任务。只有人在实际验收通过后，才可调用 accept 且 confirmed=true；不通过则调用 request_changes，在同一 Codex 主任务返工。",
-  "不要创建重复的验收业务任务、不要置顶任务、不要自动创建新的 Codex 任务。",
+  "AI 不能自行完成任务。只有人在实际验收通过后，才可调用 accept 且 confirmed=true；不通过则调用 request_changes，在同一 AI 主会话返工。",
+  "不要创建重复的验收业务任务、不要置顶任务、不要自动创建新的 AI 会话。",
 ].join("\n");
 
 type JsonRpcId = string | number | null;

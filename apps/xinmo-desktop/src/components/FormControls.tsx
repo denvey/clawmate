@@ -27,6 +27,86 @@ export interface SelectFieldGroup {
   options: SelectFieldOption[];
 }
 
+export function SelectControl({
+  value,
+  groups,
+  onValueChange,
+  disabled = false,
+  ariaLabel,
+  labelledBy,
+  className,
+}: {
+  value: string;
+  groups: SelectFieldGroup[];
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+  ariaLabel?: string;
+  labelledBy?: string;
+  className?: string;
+}) {
+  const visibleGroups = groups.filter((group) => group.options.length > 0);
+  const options = visibleGroups.flatMap((group) => group.options);
+  const fallbackOption = options.find((option) => option.value === "");
+  const selectedOption = options.find((option) => option.value === value) ?? fallbackOption;
+  const normalizedValue = options.some((option) => option.value === value) ? value : "";
+
+  return (
+    <Select.Root
+      value={normalizedValue || EMPTY_SELECT_VALUE}
+      disabled={disabled}
+      onValueChange={(nextValue) => onValueChange(nextValue === EMPTY_SELECT_VALUE ? "" : nextValue)}
+    >
+      <Select.Trigger
+        className={`form-control-trigger app-select__trigger ${className ?? ""}`.trim()}
+        aria-label={ariaLabel}
+        aria-labelledby={labelledBy}
+        title={selectedOption?.displayLabel ?? selectedOption?.label}
+      >
+        <Select.Value>{selectedOption?.displayLabel ?? selectedOption?.label}</Select.Value>
+        <Select.Icon className="form-control-trigger__chevron">
+          <ChevronDown size={15} aria-hidden="true" />
+        </Select.Icon>
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Content
+          className="app-select__content"
+          position="popper"
+          sideOffset={6}
+          collisionPadding={12}
+          onEscapeKeyDown={(event) => event.stopPropagation()}
+        >
+          <Select.ScrollUpButton className="app-select__scroll-button">
+            <ChevronUp size={14} aria-hidden="true" />
+          </Select.ScrollUpButton>
+          <Select.Viewport className="app-select__viewport">
+            {visibleGroups.map((group, groupIndex) => (
+              <Select.Group key={`${group.label ?? "default"}-${groupIndex}`} className="app-select__group">
+                {group.label && <Select.Label className="app-select__label" title={group.label}>{group.label}</Select.Label>}
+                {group.options.map((option) => (
+                  <Select.Item
+                    key={option.value || EMPTY_SELECT_VALUE}
+                    value={option.value || EMPTY_SELECT_VALUE}
+                    className="app-select__item"
+                    title={option.label}
+                  >
+                    <Select.ItemText>{option.label}</Select.ItemText>
+                    <Select.ItemIndicator className="app-select__indicator">
+                      <Check size={14} aria-hidden="true" />
+                    </Select.ItemIndicator>
+                  </Select.Item>
+                ))}
+              </Select.Group>
+            ))}
+          </Select.Viewport>
+          <Select.ScrollDownButton className="app-select__scroll-button">
+            <ChevronDown size={14} aria-hidden="true" />
+          </Select.ScrollDownButton>
+        </Select.Content>
+      </Select.Portal>
+    </Select.Root>
+  );
+}
+
 export function SelectField({
   label,
   value,
@@ -41,67 +121,17 @@ export function SelectField({
   disabled?: boolean;
 }) {
   const labelId = useId();
-  const visibleGroups = groups.filter((group) => group.options.length > 0);
-  const options = visibleGroups.flatMap((group) => group.options);
-  const fallbackOption = options.find((option) => option.value === "");
-  const selectedOption = options.find((option) => option.value === value) ?? fallbackOption;
-  const normalizedValue = options.some((option) => option.value === value) ? value : "";
 
   return (
     <div className="editor-field">
       <span id={labelId}>{label}</span>
-      <Select.Root
-        value={normalizedValue || EMPTY_SELECT_VALUE}
+      <SelectControl
+        value={value}
+        groups={groups}
+        onValueChange={onValueChange}
         disabled={disabled}
-        onValueChange={(nextValue) => onValueChange(nextValue === EMPTY_SELECT_VALUE ? "" : nextValue)}
-      >
-        <Select.Trigger
-          className="form-control-trigger app-select__trigger"
-          aria-labelledby={labelId}
-          title={selectedOption?.displayLabel ?? selectedOption?.label}
-        >
-          <Select.Value>{selectedOption?.displayLabel ?? selectedOption?.label}</Select.Value>
-          <Select.Icon className="form-control-trigger__chevron">
-            <ChevronDown size={15} aria-hidden="true" />
-          </Select.Icon>
-        </Select.Trigger>
-        <Select.Portal>
-          <Select.Content
-            className="app-select__content"
-            position="popper"
-            sideOffset={6}
-            collisionPadding={12}
-            onEscapeKeyDown={(event) => event.stopPropagation()}
-          >
-            <Select.ScrollUpButton className="app-select__scroll-button">
-              <ChevronUp size={14} aria-hidden="true" />
-            </Select.ScrollUpButton>
-            <Select.Viewport className="app-select__viewport">
-              {visibleGroups.map((group, groupIndex) => (
-                <Select.Group key={`${group.label ?? "default"}-${groupIndex}`} className="app-select__group">
-                  {group.label && <Select.Label className="app-select__label" title={group.label}>{group.label}</Select.Label>}
-                  {group.options.map((option) => (
-                    <Select.Item
-                      key={option.value || EMPTY_SELECT_VALUE}
-                      value={option.value || EMPTY_SELECT_VALUE}
-                      className="app-select__item"
-                      title={option.label}
-                    >
-                      <Select.ItemText>{option.label}</Select.ItemText>
-                      <Select.ItemIndicator className="app-select__indicator">
-                        <Check size={14} aria-hidden="true" />
-                      </Select.ItemIndicator>
-                    </Select.Item>
-                  ))}
-                </Select.Group>
-              ))}
-            </Select.Viewport>
-            <Select.ScrollDownButton className="app-select__scroll-button">
-              <ChevronDown size={14} aria-hidden="true" />
-            </Select.ScrollDownButton>
-          </Select.Content>
-        </Select.Portal>
-      </Select.Root>
+        labelledBy={labelId}
+      />
     </div>
   );
 }

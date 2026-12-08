@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   origin_channel TEXT,
   origin_created_at TEXT,
   codex_thread_id TEXT,
+  ai_session TEXT,
   codex_project_id TEXT,
   workflow_state TEXT,
   acceptance_criteria TEXT NOT NULL DEFAULT '[]',
@@ -34,6 +35,23 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at TEXT NOT NULL,
   sync_state TEXT NOT NULL DEFAULT 'pending'
 );
+
+CREATE TABLE IF NOT EXISTS task_attachments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  file_name TEXT,
+  local_path TEXT NOT NULL UNIQUE,
+  sha256 TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_attachments_task ON task_attachments(task_id, created_at);
 
 CREATE TABLE IF NOT EXISTS codex_projects (
   id TEXT PRIMARY KEY,

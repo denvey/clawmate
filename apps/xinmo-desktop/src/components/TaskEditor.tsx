@@ -1,9 +1,10 @@
+import { taskAiSession, aiProviderLabel } from "../lib/execution-board";
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Link2, ListChecks, Play, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
-import { acceptTask, createTask, deleteTask, endFocusSession, endLegacyTimeEntry, improveTaskDraft, pickAndRegisterCodexProject, saveCodexTaskDefinition, startCodexPlanning, startCodexTask, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
+import { AlertTriangle, CalendarCheck, Check, ChevronDown, CircleCheck, Code2, Compass, Copy, ExternalLink, FolderPlus, Image as ImageIcon, Link2, ListChecks, Play, Plus, RotateCcw, Save, Search, Sparkles, Trash2, X } from "lucide-react";
+import { acceptTask, createTask, deleteTask, endFocusSession, endLegacyTimeEntry, improveTaskDraft, openCodexPlanning, openClaudeTask, pickAndRegisterCodexProject, saveCodexTaskDefinition, startCodexTask, taskAttachmentPreviewUrl, toggleTask, updateDailyPlan, updateTask } from "../lib/backend";
 import { dateInputToIso, dateInputToStartIso, dateInputValue, priorityLabel, taskTierMark } from "../lib/format";
 import { taskExternalTarget } from "../lib/external-links";
-import { useConfirmation } from "./Confirmation";
+import { useConfirmation, offerAiLaunchCommand } from "./Confirmation";
 import { DatePickerField, NumberStepperField, SelectField } from "./FormControls";
 import type { CodexProject, DashboardState, DesktopTask, TaskDraftImprovement } from "../types";
 
@@ -74,7 +75,7 @@ export function DailyPlanEditor({ dashboard, onClose, onSaved, onDeleted, onStat
     const selected = selectedTaskIds.has(task.id);
     const completed = task.status === "completed";
     const conflict = task.syncState === "conflict";
-    const acceptanceRequired = Boolean(task.codexThreadId && !completed && task.workflowState !== "accepted");
+    const acceptanceRequired = Boolean(taskAiSession(task) && !completed && task.workflowState !== "accepted");
     const status = completed ? "已完成" : task.status === "in_progress" ? "进行中" : "待办";
     const provider = task.provider === "feishu"
       ? "飞书"
@@ -524,7 +525,7 @@ export function ClassificationReview({ dashboard, onClose, onSaved, onDeleted }:
 const workflowCopy: Record<NonNullable<DesktopTask["workflowState"]>, string> = {
   defining: "定义需求与验收标准",
   ready: "已就绪，等待执行",
-  executing: "Codex 执行中",
+  executing: "AI 执行中",
   awaiting_acceptance: "等待人工验收",
   changes_requested: "验收退回，等待返工",
   accepted: "已通过验收",
@@ -687,7 +688,9 @@ export function TaskEditor({
     || (task.relatedTaskIds ?? []).length > 0
     || task.projectId || task.keyResultId,
   ));
-  const [codexOpen, setCodexOpen] = useState(() => Boolean(task.codexThreadId || task.codexProjectId));
+  const [codexOpen, setCodexOpen] = useState(() => Boolean(taskAiSession(task) || task.codexProjectId));
+  const [aiProvider, setAiProvider] = useState(() => taskAiSession(task)?.provider ?? "codex");
+  const aiBinding = taskAiSession(task);
   const [taskIdCopied, setTaskIdCopied] = useState(false);
   const [acceptanceNote, setAcceptanceNote] = useState(task.acceptanceNote ?? "");
   const [baseRevision] = useState(task.revision);
@@ -695,12 +698,13 @@ export function TaskEditor({
   const alreadyAcceptedAndCompleted = task.workflowState === "accepted" && task.status === "completed";
   const canAccept = task.status !== "cancelled"
     && !alreadyAcceptedAndCompleted
-    && Boolean(task.codexThreadId || task.workflowState || task.originType === "migration");
+    && Boolean(taskAiSession(task) || task.workflowState || task.originType === "migration");
   const manualAcceptance = task.workflowState !== "awaiting_acceptance" && !repairAcceptance;
   const recordsManualAcceptance = repairAcceptance
-    ? task.acceptanceSource !== "workflow" || !task.codexThreadId
+    ? task.acceptanceSource !== "workflow" || !taskAiSession(task)
     : manualAcceptance;
-  const codexProjectLocked = Boolean(task.codexThreadId && task.codexProjectId);
+  const codexProjectLocked = Boolean(taskAiSession(task) && task.codexProjectId);
+  const controlledActive = (dashboard.taskRuntimes ?? []).some((runtime) => runtime.taskId === task.id && runtime.source !== "hooks" && aiBinding?.provider !== "claude-code" && ["queued", "running", "waiting_input", "waiting_approval"].includes(runtime.state));
   const selectedCodexProject = codexProjects.find((project) => project.id === codexProjectId);
   const selectedProject = dashboard.projects.find((project) => project.id === projectId);
   const selectedKeyResult = dashboard.goals
@@ -750,9 +754,9 @@ export function TaskEditor({
       setError("保存为待执行前，至少添加一条验收标准");
       return undefined;
     }
-    if ((intent === "planning" || intent === "start") && !codexProjectId) {
+    if ((intent === "planning" || intent === "start") && !codexProjectId && aiBinding?.provider !== "claude-code") {
       setCodexOpen(true);
-      setError("请先选择 Codex 工作目录");
+      setError("请先选择 AI 工作目录");
       return undefined;
     }
     setBusy(true);
@@ -775,7 +779,7 @@ export function TaskEditor({
         objectiveId: objectiveId || undefined,
         keyResultId: keyResultId || undefined,
         projectId: projectId || undefined,
-        codexProjectId: codexProjectId || null,
+        codexProjectId: aiBinding?.provider === "claude-code" ? null : codexProjectId || null,
       });
       let saved: DesktopTask;
       if (creating) {
@@ -801,11 +805,11 @@ export function TaskEditor({
         );
       }
       if (intent === "planning") {
-        saved = await startCodexPlanning(saved.id, saved.revision);
-        onOpenCodex(saved);
+        if (aiProvider === "claude-code") { const launch = await openClaudeTask(saved, "planning"); saved = launch.task; offerAiLaunchCommand(launch, confirm); }
+        else await openCodexPlanning(saved.id);
       } else if (intent === "start") {
-        saved = await startCodexTask(saved.id, saved.revision);
-        onOpenCodex(saved);
+        if (aiProvider === "claude-code") { const launch = await openClaudeTask(saved, "execution"); saved = launch.task; offerAiLaunchCommand(launch, confirm); }
+        else saved = await startCodexTask(saved.id, saved.revision);
       }
       await onSaved(saved);
       return saved;
@@ -968,7 +972,7 @@ export function TaskEditor({
       message: repairAcceptance
         ? `任务已有验收记录，但完成状态未同步。此操作只补齐完成状态，不会追加重复验收记录。${focusSuffix}`
         : manualAcceptance
-        ? `这会补录真实的人工验收，直接将原任务标记为已验收和已完成；不会伪造 Codex 执行阶段或测试证据。${focusSuffix}`
+        ? `这会补录真实的人工验收，直接将原任务标记为已验收和已完成；不会伪造 AI 执行阶段或测试证据。${focusSuffix}`
         : `请确认你已经按验收标准检查并通过。原任务会标记为已验收和已完成。${focusSuffix}`,
       confirmLabel: repairAcceptance ? "修复并完成" : manualAcceptance ? "确认人工验收并完成" : "确认验收并完成",
       action: async () => {
@@ -1001,10 +1005,10 @@ export function TaskEditor({
             <h2 id="task-editor-title">{creating ? "新建任务" : "编辑任务"}</h2>
           </div>
           <div className="task-editor__header-actions">
-            {task.codexThreadId && (
+            {aiBinding && !controlledActive && (
               <button className="text-button codex-detail-link" onClick={() => onOpenCodex(task)} disabled={busy}>
                 <Code2 size={14} />
-                <span>返回 Codex</span>
+                <span>返回 {aiProviderLabel(task)}</span>
               </button>
             )}
             {taskExternalTarget(task) && (
@@ -1026,6 +1030,19 @@ export function TaskEditor({
               clearAiSuggestion();
             }} maxLength={500} autoFocus />
           </label>
+          {(task.attachments ?? []).length > 0 && (
+            <section className="task-attachments" aria-label="任务图片附件">
+              <header><ImageIcon size={14} /><strong>参考截图</strong><small>{task.attachments!.length} 张</small></header>
+              <div>
+                {task.attachments!.map((attachment, index) => (
+                  <figure key={attachment.id}>
+                    <img src={taskAttachmentPreviewUrl(attachment)} alt={`任务参考截图 ${index + 1}`} />
+                    <figcaption>{attachment.fileName ?? `截图 ${index + 1}`}</figcaption>
+                  </figure>
+                ))}
+              </div>
+            </section>
+          )}
           <fieldset className="editor-field priority-field">
             <legend>优先级</legend>
             <div className="priority-segment">
@@ -1188,15 +1205,17 @@ export function TaskEditor({
             <summary>
               <Code2 size={15} aria-hidden="true" />
               <span>
-                <strong>Codex 工作台</strong>
-                <small>{selectedCodexProject?.name ?? (task.codexThreadId ? "已关联会话，待确认工作目录" : "可先规划，再从同一会话执行")}</small>
+                <strong>AI 工作台</strong>
+                <small>{aiBinding?.provider === "claude-code" ? "已关联 Claude Code，恢复原会话" : selectedCodexProject?.name ?? (aiBinding ? "已关联会话，待确认工作目录" : "可先规划，再从同一会话执行")}</small>
               </span>
             </summary>
             <div className="codex-settings__body">
+              <SelectField label="AI 工具" value={aiProvider} disabled={busy || Boolean(aiBinding)} groups={[{ options: [{ value: "codex", label: "Codex" }, { value: "claude-code", label: "Claude Code" }] }]} onValueChange={(value) => setAiProvider(value as "codex" | "claude-code")} />
+              {aiBinding?.provider === "claude-code" ? <small className="codex-project-picker__hint">恢复时沿用钩子记录的原工作目录；无法确认目录时会显示终端命令，请在原工作目录运行。看板显示最近一次观测，恢复前请确认原会话的当前活动。</small> : <>
               <div className="codex-project-picker__controls">
                 <SelectField
                   key={`${codexProjectId}:${codexProjects.map((project) => project.id).join(",")}`}
-                  label="Codex 工作目录"
+                  label="AI 工作目录"
                   value={codexProjectId}
                   disabled={busy || codexProjectLocked}
                   groups={[{
@@ -1222,22 +1241,23 @@ export function TaskEditor({
                   ? <small className="codex-project-picker__hint">这是旧版已绑定会话，请先补选原会话所在工作目录。</small>
                   : selectedCodexProject
                     ? <small className="codex-project-picker__hint" title={selectedCodexProject.workspacePath}>{selectedCodexProject.workspacePath}</small>
-                    : <small className="codex-project-picker__hint is-warning">未选择工作目录时仍可保存任务，但不能启动 Codex。</small>}
+                    : <small className="codex-project-picker__hint is-warning">未选择工作目录时仍可保存任务，但不能启动新的 AI 会话。</small>}
+              </>}
               {!creating && <div className="codex-binding-row">
-                <span><strong>心魔 taskId</strong><small>{task.codexThreadId ? "已关联 Codex 主任务" : "复制后可用于建立关联"}</small></span>
+                <span><strong>心魔 taskId</strong><small>{aiBinding ? `已关联 ${aiProviderLabel(task)} 主会话` : "复制后可用于建立关联"}</small></span>
                 <code title={task.id}>{task.id}</code>
                 <button type="button" className="text-button" onClick={() => void copyTaskId()} disabled={busy} aria-label="复制心魔 taskId">
                   <Copy size={14} />{taskIdCopied ? "已复制" : "复制"}
                 </button>
               </div>}
               <div className="codex-workbench-actions">
-                <p>规划会绑定当前心魔任务并打开 Codex；确认定义后，执行继续复用同一条主会话，心魔会持续跟踪状态。</p>
+                <p>规划与执行复用同一条 AI 主会话。外部会话需安装钩子才能显示运行状态，规划和交付通过心魔 MCP 写回。</p>
                 <div>
-                  <button type="button" className="codex-plan-task" onClick={() => void persist("planning")} disabled={busy || !codexProjectId || definitionLocked}>
-                    <ListChecks size={15} />{busyAction === "planning" ? "正在打开" : task.codexThreadId ? "回 Codex 继续规划" : "去 Codex 规划"}
+                  <button type="button" className="codex-plan-task" onClick={() => void persist("planning")} disabled={busy || (!codexProjectId && aiBinding?.provider !== "claude-code") || definitionLocked}>
+                    <ListChecks size={15} />{busyAction === "planning" ? "正在打开 AI" : aiBinding ? `回 ${aiProviderLabel(task)} 继续规划` : `去 ${aiProvider === "claude-code" ? "Claude Code" : "Codex"} 规划`}
                   </button>
-                  <button type="button" className="codex-start-task" onClick={() => void persist("start")} disabled={busy || !codexProjectId || normalizedCriteria.length === 0 || definitionLocked}>
-                    <Play size={15} />{busyAction === "start" ? "正在启动" : task.codexThreadId ? "保存并继续执行" : "保存并开始 Codex"}
+                  <button type="button" className="codex-start-task" onClick={() => void persist("start")} disabled={busy || (!codexProjectId && aiBinding?.provider !== "claude-code") || normalizedCriteria.length === 0 || definitionLocked}>
+                    <Play size={15} />{busyAction === "start" ? "正在启动" : aiBinding ? "保存并继续执行" : `保存并开始 ${aiProvider === "claude-code" ? "Claude Code" : "Codex"}`}
                   </button>
                 </div>
               </div>
@@ -1343,7 +1363,7 @@ export function TaskEditor({
             </div>
           )}
           {task.workflowState && (
-            <section className={`codex-workflow-card state-${task.workflowState}`} aria-label="Codex 执行状态">
+            <section className={`codex-workflow-card state-${task.workflowState}`} aria-label="AI 执行状态">
               <header><Code2 size={16} /><strong>{workflowCopy[task.workflowState]}</strong></header>
               {(task.acceptanceCriteria ?? []).length > 0 && (
                 <div><span>人工验收标准</span><ol>{task.acceptanceCriteria?.map((item) => <li key={item}>{item}</li>)}</ol></div>

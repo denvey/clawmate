@@ -129,6 +129,11 @@ export interface Project extends VersionedEntity {
   feishuTaskListId?: string;
 }
 
+export interface AiSessionBinding {
+  provider: "codex" | "claude-code";
+  sessionId: string;
+}
+
 export interface Task extends VersionedEntity {
   listId?: string;
   listIds?: string[];
@@ -165,6 +170,7 @@ export interface Task extends VersionedEntity {
   tags: string[];
   /** Codex 主任务的技术 thread ID；侧边聊天和子 Agent 不得覆盖。 */
   codexThreadId?: string;
+  aiSession?: AiSessionBinding;
   /** 本机 Codex 项目的稳定 ID；绝对工作区路径不进入共享任务数据。 */
   codexProjectId?: string;
   /** AI 任务的人机协作阶段。普通人工任务可以不设置。 */
@@ -376,6 +382,7 @@ export interface CreateTaskInput {
   estimatedPomodoros?: number;
   tags?: string[];
   codexThreadId?: string;
+  aiSession?: AiSessionBinding;
   codexProjectId?: string;
   workflowState?: TaskWorkflowState;
   acceptanceCriteria?: string[];
@@ -385,7 +392,7 @@ export interface CreateTaskInput {
 
 export interface UpdateTaskInput extends Partial<Omit<
   CreateTaskInput,
-  "title" | "description" | "listId" | "dueAt" | "plannedStartAt" | "plannedEndAt" | "objectiveId" | "keyResultId" | "projectId" | "estimatedPomodoros"
+  "title" | "description" | "listId" | "dueAt" | "plannedStartAt" | "plannedEndAt" | "objectiveId" | "keyResultId" | "projectId" | "estimatedPomodoros" | "aiSession"
 >> {
   title?: string;
   description?: string | null;
@@ -403,6 +410,7 @@ export interface UpdateTaskInput extends Partial<Omit<
   completedPomodoros?: number;
   pomodoroEventIds?: string[];
   codexThreadId?: string | null;
+  aiSession?: AiSessionBinding | null;
   codexProjectId?: string | null;
   workflowState?: TaskWorkflowState | null;
   acceptanceCriteria?: string[];

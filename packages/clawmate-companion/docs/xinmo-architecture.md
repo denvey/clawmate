@@ -23,9 +23,9 @@ Codex App
 
 The Desktop cache is not a second task authority. Feishu 茜茜, 微信 Clawbot and Desktop can resolve the same personal workspace, while an external 陶然 Agent must be configured with a separate workspace. Request parameters cannot switch that mapping.
 
-## Codex task delivery loop
+## AI task delivery loop
 
-The plugin exposes an authenticated, stateless Streamable HTTP MCP endpoint at `POST /api/v1/xinmo/mcp`. It reuses OpenClaw Gateway authentication and exposes only the bounded execution tools needed by Codex. Configure Codex in `~/.codex/config.toml` (or a trusted project's `.codex/config.toml`):
+The plugin exposes an authenticated, stateless Streamable HTTP MCP endpoint at `POST /api/v1/xinmo/mcp`. It reuses OpenClaw Gateway authentication and the same task tools for Codex and Claude Code. Configure Codex in `~/.codex/config.toml` (or a trusted project's `.codex/config.toml`):
 
 ```toml
 [mcp_servers.xinmo]
@@ -44,10 +44,10 @@ npx @clawmate/clawmate codex-skill
 
 Codex can invoke it automatically when the request mentions Xinmo. In Codex App, enabled skills appear automatically after typing `/`; choose **心魔任务工作流** from that list. In CLI/IDE, use the built-in `/skills` picker or `$xinmo-workflow`. No separate custom slash command is required. The older `/prompts:*` custom-command mechanism is deprecated and is not used here.
 
-A task stores one optional `codexThreadId` plus `workflowState`, human-authored `acceptanceCriteria`, AI-authored `acceptanceEvidence`, and structured acceptance metadata (`acceptedAt`, actor, source, note, and append-only history). The enforced normal state path is:
+A task stores one optional `aiSession: { provider: "codex" | "claude-code", sessionId }` plus `workflowState`, human-authored `acceptanceCriteria`, AI-authored `acceptanceEvidence`, and structured acceptance metadata (`acceptedAt`, actor, source, note, and append-only history). `codexThreadId` is the compatibility mirror for Codex; old records and observer clients continue to work. Claude bindings clear Codex-only fields. The enforced normal state path is:
 
 ```text
-bind_codex → defining → set_ready → ready
+bind_ai → defining → set_ready → ready
                               ↓ user says execute
                           executing
                               ↓ AI automatically submits evidence
@@ -58,13 +58,52 @@ bind_codex → defining → set_ready → ready
               └──────── start_execution ────────┘
 ```
 
-The acceptance item is state on the original task, not a second business task. AI cannot call the normal completion action for a bound task, and `accept` requires explicit human confirmation. `record_manual_acceptance(confirmed=true)` is the separate audited escape hatch for real out-of-flow or historical human acceptance from active or legacy states; it moves the original task directly to `accepted + completed` without fabricating execution stages or evidence, rejects cancelled tasks, and is idempotent once accepted. Rebinding a different thread also requires confirmation, preventing a side chat or subagent from replacing the main task. No pinning, Sidecar, Executor, or worktree is involved in this loop.
+The acceptance item is state on the original task, not a second business task. AI cannot call the normal completion action for a bound task, and `accept` requires explicit human confirmation. `record_manual_acceptance(confirmed=true)` is the separate audited escape hatch for real out-of-flow or historical human acceptance from active or legacy states; it moves the original task directly to `accepted + completed` without fabricating execution stages or evidence, rejects cancelled tasks, and is idempotent once accepted. Rebinding a different provider/session requires `confirmed=true` and the explicitly reviewed `expectedRevision`. Identical binding retries return the existing task. A provider-qualified session cannot belong to two non-cancelled tasks. Local storage checks this transactionally; Feishu checks serialize binding and reactivation writes within the Gateway process, while changes from separate remote writers cannot be made atomic by Feishu's API. Its existing hashed native create token is kept in private task metadata so retries return the original task unchanged before checking a new binding. Ambiguous runtime ownership is displayed as unconfirmed.
 
 Acceptance and Desktop edits carry the revision of the state the person actually reviewed. A newer revision must be fetched and reviewed again; the client never substitutes the latest revision for a stale confirmation or form.
 
-Pomodoro and time-entry actions are attention records. They may increment `completedPomodoros`, but never change the Codex `workflowState`.
+Pomodoro and time-entry actions are attention records. They may increment `completedPomodoros`, but never change the AI `workflowState`.
 
-Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
+### External AI hooks and Claude Code
+
+In Desktop's **执行中心 → 接入外部 AI 会话**, install the Codex or Claude Code hooks. The packaged app embeds the helper and writes a stable copy under its app data directory (`~/Library/Application Support/ai.xinmo.desktop/ai-events/` on macOS). Node.js is required. CLI installation is also available:
+
+```bash
+npx --package @clawmate/clawmate xinmo-ai-hooks install codex
+npx --package @clawmate/clawmate xinmo-ai-hooks install claude-code
+```
+
+Codex uses `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`). Claude uses `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`). Installation backs up changed config, preserves other hooks and matcher metadata, and is idempotent. Malformed JSON/groups fail before configuration changes. No trust restrictions are disabled. Re-enter existing sessions after installation and grant the AI tool's normal hook/config trust prompt where required.
+
+Configure Claude Code against the same authenticated HTTP MCP endpoint. In a trusted project's `.mcp.json`, use your existing Gateway URL and an environment reference for the credential:
+
+```json
+{
+  "mcpServers": {
+    "xinmo": {
+      "type": "http",
+      "url": "https://your-nas.example.com/api/v1/xinmo/mcp",
+      "headers": { "Authorization": "Bearer ${XINMO_GATEWAY_TOKEN}" }
+    }
+  }
+}
+```
+
+Set `XINMO_GATEWAY_TOKEN` in the AI process environment using your existing credential setup; do not paste it into source control, task descriptions, hook commands, or screenshots. Use Claude's `/mcp` to review and enable this server. The repo's `.agents/skills/xinmo-workflow/SKILL.md` also works as a Claude skill: copy that directory into `.claude/skills/xinmo-workflow` in the trusted project or into `~/.claude/skills/xinmo-workflow` for user scope. Both tools use `clawmate_task` to create/update the original task, `bind_ai` to link it, and `set_ready` to save agreed criteria.
+
+For example, after the SessionStart hook provides the exact ID:
+
+```json
+{ "action": "bind_ai", "id": "existing-task-id", "provider": "claude-code", "sessionId": "actual-session-id" }
+```
+
+The task editor's **AI 工具** selector launches new Claude Code sessions in the chosen local directory with an explicit UUID (`--session-id`). Planning uses a planning-only prompt with normal permissions so the agreed plan can be written through MCP. Execution prompts explicitly call `start_execution` before work. Opening an existing session uses `claude --resume <sessionId>`; explicit planning/execution actions include the current task prompt and default permission mode. Persisted hook observations are historical evidence rather than proof of a live connection, so they never permanently block a user from recovering the original session. macOS opens Terminal when the local directory is known; otherwise Desktop shows the exact command with a copy action. If copying fails, the command remains available for manual copying or retry. If no local observed directory is available, enter the original working directory before running the copied resume command. Existing Claude bindings cannot start a Codex process.
+
+Hook callbacks synchronously enqueue atomic, bounded local events. Desktop consumes them during its existing snapshot poll, persists diagnostic observations in SQLite, and replays pending files after restart. Only exact `(provider, sessionId)` bindings are projected; prompts, conversation transcripts, full tool output, environment and credentials are not collected. Old/duplicate turn events do not overwrite a newer observed turn. A Stop or completed turn is **本轮结束**, never **AI 已交付**. Only `submit_for_acceptance` with evidence changes delivery to awaiting acceptance; human acceptance completes the task.
+
+Codex supplies turn IDs for attributable events. Claude Code often does not; its observations use the local synchronous capture order and show that source limitation. Tool requests and elicitation requests use separate identity families; an unidentifiable request stays pending until stronger evidence or a terminal event. Claude's delayed notifications carry no attributable request or turn and are ignored; immediate permission, question and elicitation hooks own the waiting state. `Stop` with background tasks reports continuing background activity; scheduled session crons report an unconfirmed state awaiting wakeup. Only their counts are retained in the detail, without commands or prompts. Subagent-only events cannot complete the main session. Missing hook coverage, a closed session, or an uncorrelated event is shown as unconfirmed, with the last observation time; silence alone does not imply offline or failure. External sessions display requests and an open/resume route; only the live Xinmo-owned Codex App Server connection can answer its own requests.
+
+Desktop synchronizes this state, places waiting-acceptance and returned tasks first while grouping equal Project/KR contexts, and opens the stored local Codex task with the official `codex://threads/<threadId>` deep link. For a task that is not bound yet, **去 Codex 规划** uses the official `codex://new?prompt=<prompt>&path=<workspace>` deep link instead of starting an App Server turn first; the prompt tells the Codex main task to call `bind_codex`, so Codex Desktop is the only interactive owner while Xinmo learns the real thread ID through MCP synchronization. Controller-owned execution never auto-opens the same active thread in Codex Desktop. The deep link is one-way and local to the computer that owns the Codex task; a stale/deleted task ID must be rebound rather than silently creating a new task.
 
 ## Observer synchronization
 

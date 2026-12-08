@@ -256,6 +256,7 @@ export function TodayView({ dashboard, busy, run, onOpenSettings, onOpenTask, on
           busy={busy}
           run={run}
           onCreateTask={onCreateTask}
+          codexProjects={dashboard.codexProjects}
           focusRequest={quickAddRequest}
         />
         <div className="task-list">

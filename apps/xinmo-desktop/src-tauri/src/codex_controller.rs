@@ -41,6 +41,7 @@ pub(crate) struct CodexTaskRuntime {
     pub(crate) thread_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) turn_id: Option<String>,
+    pub(crate) plan: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -431,14 +432,16 @@ impl CodexController {
         Ok(())
     }
 
-    pub(crate) fn start_turn(&self, thread_id: &str, prompt: &str) -> Result<String, String> {
+    pub(crate) fn start_turn(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        local_images: &[PathBuf],
+    ) -> Result<String, String> {
         self.ensure_connected()?;
         let result = self.request_connected(
             "turn/start",
-            json!({
-                "threadId": thread_id,
-                "input": [{ "type": "text", "text": prompt }]
-            }),
+            turn_start_params(thread_id, prompt, local_images)?,
         )?;
         result
             .pointer("/turn/id")
@@ -623,6 +626,21 @@ fn thread_resume_params(thread_id: &str, cwd: &Path) -> Value {
         "approvalsReviewer": "user",
         "sandbox": "workspace-write"
     })
+}
+
+fn turn_start_params(
+    thread_id: &str,
+    prompt: &str,
+    local_images: &[PathBuf],
+) -> Result<Value, String> {
+    let mut input = vec![json!({ "type": "text", "text": prompt })];
+    for path in local_images {
+        let path = path
+            .to_str()
+            .ok_or_else(|| "图片附件路径不是有效文本".to_string())?;
+        input.push(json!({ "type": "localImage", "path": path }));
+    }
+    Ok(json!({ "threadId": thread_id, "input": input }))
 }
 
 fn project_workspaces_from_response(result: &Value) -> Vec<CodexProjectWorkspace> {
@@ -814,6 +832,10 @@ fn handle_server_request(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    if !turn_id.is_empty() && runtimes.lock().ok().and_then(|values| values.get(&binding.task_id).and_then(|runtime| runtime.turn_id.clone())).is_some_and(|current| current != turn_id) {
+        let _ = write_to_stdin(stdin, &json!({ "id": id, "error": { "code": -32602, "message": "Request belongs to an obsolete turn" } }));
+        return;
+    }
     let (kind, summary, questions) = match method {
         "item/commandExecution/requestApproval" => (
             "command",
@@ -907,8 +929,40 @@ fn handle_notification(
         .pointer("/turn/id")
         .or_else(|| params.get("turnId"))
         .and_then(Value::as_str);
+    if method != "turn/started" && turn_id.is_some_and(|id| runtimes.lock().ok().and_then(|values| values.get(&binding.task_id).and_then(|item| item.turn_id.clone())).is_some_and(|current| current != id)) { return; }
     match method {
-        "turn/started" => set_runtime_and_emit(
+        "turn/plan/updated" => {
+            if let Ok(mut values) = runtimes.lock() {
+                if let Some(runtime) = values.get_mut(&binding.task_id) {
+                    runtime.plan = params.get("plan").and_then(Value::as_array).map(|plan| plan.iter().take(20).filter_map(|item| {
+                        let step = item.get("step")?.as_str()?.chars().take(250).collect::<String>();
+                        let status = item.get("status")?.as_str()?;
+                        matches!(status, "pending" | "in_progress" | "completed").then(|| json!({"step": step, "status": status}))
+                    }).collect()).unwrap_or_default();
+                    runtime.updated_at = Utc::now().to_rfc3339();
+                }
+            }
+            emit_snapshot(app, status, runtimes, pending_requests);
+        }
+        "serverRequest/resolved" => {
+            if let Some(id) = params.get("requestId") {
+                let key = serde_json::to_string(id).unwrap_or_default();
+                let removed = pending_requests.lock().ok().and_then(|mut values| {
+                    if values.get(&key).is_some_and(|request| request.thread_id == thread_id && turn_id.is_none_or(|turn| request.turn_id == turn)) { values.remove(&key) } else { None }
+                });
+                if removed.is_some() {
+                    let waiting = pending_requests.lock().ok().is_some_and(|values| values.values().any(|request| request.thread_id == thread_id));
+                    let current = runtimes.lock().ok().and_then(|values| values.get(&binding.task_id).cloned());
+                    if !waiting && current.as_ref().is_some_and(|runtime| runtime.thread_id.as_deref() == Some(thread_id) && runtime.turn_id.as_deref() == removed.as_ref().map(|request| request.turn_id.as_str()) && matches!(runtime.state.as_str(), "waiting_input" | "waiting_approval")) {
+                        set_runtime_and_emit(app, status, runtimes, pending_requests, &binding.task_id, Some(thread_id), removed.as_ref().map(|request| request.turn_id.as_str()), "running", Some("请求已处理，继续执行".into()), Some(&binding.mode));
+                    }
+                }
+            }
+            emit_snapshot(app, status, runtimes, pending_requests);
+        }
+        "turn/started" => {
+            clear_pending_for_thread(pending_requests, thread_id, None);
+            set_runtime_and_emit(
             app,
             status,
             runtimes,
@@ -923,7 +977,8 @@ fn handle_notification(
                 "Codex 正在执行".into()
             }),
             Some(&binding.mode),
-        ),
+        );
+        },
         "turn/completed" => {
             let turn_status = params
                 .pointer("/turn/status")
@@ -955,18 +1010,15 @@ fn handle_notification(
                 Some(detail.into()),
                 Some(&binding.mode),
             );
-            if binding.mode != "planning" {
-                crate::project_codex_terminal_state(app, &binding.task_id, state);
-            }
             emit_snapshot(app, status, runtimes, pending_requests);
             if state == "completed" {
                 let _ = app
                     .notification()
                     .builder()
                     .title(if binding.mode == "planning" {
-                        "Codex 规划已完成，待你确认"
+                        "Codex 规划本轮结束"
                     } else {
-                        "Codex 已完成，等待验收"
+                        "Codex 本轮结束"
                     })
                     .body(&binding.title)
                     .show();
@@ -976,6 +1028,7 @@ fn handle_notification(
             if let Some((state, detail)) =
                 runtime_state_from_thread_status(params.get("status").unwrap_or(&Value::Null))
             {
+                if matches!(state, "idle" | "unknown") { clear_pending_for_thread(pending_requests, thread_id, turn_id); }
                 set_runtime_and_emit(
                     app,
                     status,
@@ -1026,9 +1079,6 @@ fn handle_notification(
                 }),
                 Some(&binding.mode),
             );
-            if binding.mode != "planning" {
-                crate::project_codex_terminal_state(app, &binding.task_id, "failed");
-            }
             emit_snapshot(app, status, runtimes, pending_requests);
         }
         _ => {}
@@ -1050,7 +1100,7 @@ fn clear_pending_for_thread(
 
 fn runtime_state_from_turn_status(status: &str) -> Option<(&'static str, &'static str)> {
     match status {
-        "completed" => Some(("completed", "Codex 已交付，等待人工验收")),
+        "completed" => Some(("completed", "Codex 本轮结束；交付状态以任务验收流程为准")),
         "interrupted" => Some(("interrupted", "Codex 已中断")),
         "failed" => Some(("failed", "Codex 执行失败")),
         "inProgress" => Some(("running", "Codex 正在执行")),
@@ -1075,6 +1125,8 @@ fn runtime_state_from_thread_status(status: &Value) -> Option<(&'static str, &'s
             }
         }
         Some("systemError") => Some(("failed", "Codex App Server 状态异常")),
+        Some("idle") => Some(("idle", "Codex 本轮结束")),
+        Some("notLoaded") => Some(("unknown", "Codex 会话未加载，状态未确认")),
         _ => None,
     }
 }
@@ -1128,6 +1180,16 @@ fn set_controller_status(
     detail: Option<String>,
     binary_path: Option<String>,
 ) {
+    if matches!(next_status, "offline" | "error") {
+        if let Ok(mut values) = pending_requests.lock() { values.clear(); }
+        if let Ok(mut values) = runtimes.lock() {
+            for runtime in values.values_mut().filter(|runtime| matches!(runtime.state.as_str(), "running" | "queued" | "waiting_input" | "waiting_approval")) {
+                runtime.state = "unknown".into();
+                runtime.detail = Some("心魔控制连接已断开，当前执行状态未确认".into());
+                runtime.updated_at = Utc::now().to_rfc3339();
+            }
+        }
+    }
     if let Ok(mut value) = status.lock() {
         value.status = next_status.into();
         value.detail = detail;
@@ -1166,6 +1228,7 @@ fn set_runtime_and_emit(
                 thread_id: thread_id
                     .map(str::to_string)
                     .or_else(|| previous.as_ref().and_then(|item| item.thread_id.clone())),
+                plan: previous.as_ref().filter(|item| turn_id.is_none() || item.turn_id.as_deref() == turn_id).map(|item| item.plan.clone()).unwrap_or_default(),
                 turn_id: turn_id
                     .filter(|value| !value.is_empty())
                     .map(str::to_string)
@@ -1433,7 +1496,7 @@ mod tests {
         );
         assert_eq!(
             runtime_state_from_turn_status("completed"),
-            Some(("completed", "Codex 已交付，等待人工验收"))
+            Some(("completed", "Codex 本轮结束；交付状态以任务验收流程为准"))
         );
         assert_eq!(
             runtime_state_from_turn_status("failed"),
@@ -1513,6 +1576,20 @@ mod tests {
         );
         assert_eq!(resumed["threadId"], "019f7487-788d-71c1-b883-2a65c3c78274");
         assert_eq!(resumed["cwd"], "/tmp/codex-project-a");
+    }
+
+    #[test]
+    fn attaches_local_images_to_a_codex_turn_without_embedding_them_in_text() {
+        let params = turn_start_params(
+            "019f7487-788d-71c1-b883-2a65c3c78274",
+            "按截图修复边距",
+            &[PathBuf::from("/tmp/xinmo-shot.png")],
+        )
+        .expect("turn params");
+        assert_eq!(params["input"][0]["type"], "text");
+        assert_eq!(params["input"][0]["text"], "按截图修复边距");
+        assert_eq!(params["input"][1]["type"], "localImage");
+        assert_eq!(params["input"][1]["path"], "/tmp/xinmo-shot.png");
     }
 
     #[test]

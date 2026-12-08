@@ -178,6 +178,7 @@ export type ObserverAction =
     estimatedPomodoros: number | null;
     status?: TaskStatus;
     codexThreadId?: string | null;
+    aiSession?: Task["aiSession"] | null;
     codexProjectId?: string | null;
     workflowState?: TaskWorkflowState | null;
     reviewNote?: string | null;

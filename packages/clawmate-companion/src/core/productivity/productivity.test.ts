@@ -245,7 +245,7 @@ test("Codex-linked tasks require an explicit ready, execution and human acceptan
 
   const accidentalRebind = await call({ action: "bind_codex", id: taskId, threadId: otherThreadId });
   assert.equal(accidentalRebind.ok, false);
-  assert.match(accidentalRebind.error, /已经绑定其他 Codex 主任务/);
+  assert.match(accidentalRebind.error, /重新绑定 AI 主会话必须由用户明确确认/);
 
   const ready = await call({
     action: "set_ready",

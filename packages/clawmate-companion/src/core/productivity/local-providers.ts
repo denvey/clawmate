@@ -5,6 +5,8 @@ import {
   assertTaskClassificationUpdateAllowed,
   assertTaskPomodoroUpdateAllowed,
   assertTaskUpdateAllowed,
+  assertUniqueAiSession,
+  resolveTaskAiBinding,
 } from "./task-state";
 import { resolveTaskPlanning } from "./task-planning";
 import { JsonCollectionStore } from "./store";
@@ -90,6 +92,7 @@ function sortTasks(tasks: Task[]): Task[] {
 function normalizedTask(task: Task): Task {
   return {
     ...task,
+    ...resolveTaskAiBinding({}, task),
     lifecycleStage: task.lifecycleStage ?? "task",
     priority: task.priority ?? 1,
     tier: task.tier ?? (task.keyResultId ? "frog" : "side"),
@@ -187,8 +190,8 @@ export class LocalTaskProvider implements TaskProvider {
       estimatedPomodoros: input.estimatedPomodoros,
       completedPomodoros: 0,
       tags: [...(input.tags ?? [])],
-      codexThreadId: input.codexThreadId,
-      codexProjectId: input.codexProjectId,
+      ...resolveTaskAiBinding(input),
+      codexProjectId: resolveTaskAiBinding(input).aiSession?.provider === "claude-code" ? undefined : input.codexProjectId,
       workflowState: input.workflowState,
       acceptanceCriteria: [...(input.acceptanceCriteria ?? [])],
       acceptanceEvidence: [...(input.acceptanceEvidence ?? [])],
@@ -206,6 +209,7 @@ export class LocalTaskProvider implements TaskProvider {
       if (existing && normalizedTask(existing).title !== task.title) {
         throw new ClawMateError("相同幂等键已用于不同的任务内容", { code: "XINMO_IDEMPOTENCY_CONFLICT" });
       }
+      if (!existing) assertUniqueAiSession(items, task.id, task.aiSession);
       return existing ? { items, result: normalizedTask(existing) } : { items: [...items, task], result: task };
     });
   }
@@ -218,6 +222,8 @@ export class LocalTaskProvider implements TaskProvider {
       const status = input.status ?? entity.status;
       const current = normalizedTask(entity);
       assertTaskUpdateAllowed(current, input);
+      const binding = resolveTaskAiBinding(input, current);
+      assertUniqueAiSession(items, id, binding.aiSession);
       assertTaskClassificationUpdateAllowed(current, input, context);
       assertTaskPomodoroUpdateAllowed(current, input, context);
       const planning = resolveTaskPlanning(input, current);
@@ -258,10 +264,8 @@ export class LocalTaskProvider implements TaskProvider {
         pomodoroEventIds: input.pomodoroEventIds
           ? [...input.pomodoroEventIds]
           : [...(current.pomodoroEventIds ?? [])],
-        codexThreadId: input.codexThreadId === undefined
-          ? current.codexThreadId
-          : input.codexThreadId ?? undefined,
-        codexProjectId: input.codexProjectId === undefined
+        ...binding,
+        codexProjectId: binding.aiSession?.provider === "claude-code" ? undefined : input.codexProjectId === undefined
           ? current.codexProjectId
           : input.codexProjectId ?? undefined,
         workflowState: input.workflowState === undefined

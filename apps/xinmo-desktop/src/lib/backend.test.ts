@@ -6,6 +6,7 @@ import {
   applyMockTaskDeleteScope,
   connectCodexController,
   captureInboxItem,
+  createQuickCodexTask,
   createKeyResult,
   createObjective,
   createTask,
@@ -19,6 +20,7 @@ import {
   interruptCodexTask,
   listSyncIssues,
   listSyncRecovery,
+  openCodexPlanning,
   openCodexThread,
   openExternalUrl,
   endFocusSession,
@@ -30,6 +32,7 @@ import {
   startFocusSession,
   startCodexPlanning,
   startCodexTask,
+  taskAttachmentPreviewUrl,
   steerCodexTask,
   saveSyncConfig,
   saveDataSources,
@@ -145,6 +148,31 @@ describe("browser fallback state", () => {
     await expect(openCodexThread("../../settings")).rejects.toThrow(/ID 无效/);
   });
 
+  it("opens new Codex planning with the task context without starting a controller turn", async () => {
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const created = await createTask("Plan from Codex Desktop");
+    const project = await pickAndRegisterCodexProject();
+    const bound = await updateTask(created.id, {
+      expectedRevision: created.revision,
+      title: created.title,
+      priority: created.priority,
+      codexProjectId: project!.id,
+    });
+
+    await openCodexPlanning(bound.id);
+
+    const [target, windowName, features] = open.mock.calls.at(-1)!;
+    const url = new URL(String(target));
+    expect(`${url.protocol}//${url.host}`).toBe("codex://new");
+    expect(url.searchParams.get("path")).toBe(project!.workspacePath);
+    expect(url.searchParams.get("prompt")).toContain(bound.id);
+    expect(url.searchParams.get("prompt")).toContain("bind_codex");
+    expect(windowName).toBe("_blank");
+    expect(features).toBe("noopener,noreferrer");
+    const runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === bound.id);
+    expect(runtime).toBeUndefined();
+  });
+
   it("simulates controller-owned Codex start, steer, and interrupt without spawning a browser process", async () => {
     const controller = await connectCodexController();
     expect(controller.status).toBe("connected");
@@ -202,10 +230,34 @@ describe("browser fallback state", () => {
     expect(runtime?.detail).toContain("先补齐回归测试");
 
     const interrupted = await interruptCodexTask(created.id, started.revision);
-    expect(interrupted.workflowState).toBe("ready");
-    expect(interrupted.status).toBe("todo");
+    expect(interrupted.workflowState).toBe("executing");
+    expect(interrupted.status).toBe("in_progress");
     runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === created.id);
     expect(runtime?.state).toBe("interrupted");
+  });
+
+  it("persists pasted images on the same task and starts Codex with a ready definition", async () => {
+    const dashboard = await getDashboardState();
+    const project = dashboard.codexProjects?.[0];
+    expect(project).toBeTruthy();
+
+    const executing = await createQuickCodexTask("修复截图中的卡片边距", project!.id, [{
+      fileName: "spacing.png",
+      mimeType: "image/png",
+      bytes: [137, 80, 78, 71],
+      source: "clipboard",
+    }]);
+
+    expect(executing.workflowState).toBe("executing");
+    expect(executing.acceptanceCriteria).toHaveLength(2);
+    expect(executing.attachments).toHaveLength(1);
+    expect(executing.attachments?.[0].fileName).toBe("spacing.png");
+    expect(taskAttachmentPreviewUrl(executing.attachments![0])).toMatch(/^data:image\/png;base64,/);
+    const runtime = (await getDashboardState()).taskRuntimes?.find((item) => item.taskId === executing.id);
+    expect(runtime?.state).toBe("running");
+
+    const interrupted = await interruptCodexTask(executing.id, executing.revision);
+    await deleteTask(interrupted.id, "local");
   });
 
   it("supports an atomic offline focus session flow", async () => {

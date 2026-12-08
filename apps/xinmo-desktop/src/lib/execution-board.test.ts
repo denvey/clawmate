@@ -41,8 +41,8 @@ describe("execution board projection", () => {
     };
     expect(executionColumnForTask(task(), running)).toBe("executing");
     expect(executionColumnForTask(task(), { ...running, state: "waiting_input" })).toBe("waiting_user");
-    expect(executionColumnForTask(task(), { ...running, state: "failed" })).toBe("changes_requested");
-    expect(executionColumnForTask(task(), { ...running, state: "completed" })).toBe("waiting_user");
+    expect(executionColumnForTask(task(), { ...running, state: "failed" })).toBe("waiting_user");
+    expect(executionColumnForTask(task(), { ...running, state: "completed" })).toBe("ready");
     const planning = { ...running, mode: "planning" as const };
     expect(executionColumnForTask(task({ workflowState: "defining" }), planning)).toBe("defining");
     expect(executionColumnForTask(task({ workflowState: "defining" }), { ...planning, state: "completed" })).toBe("defining");
@@ -72,7 +72,7 @@ describe("execution board projection", () => {
     }, "changes_requested")).toEqual({ action: "request_changes" });
     expect(boardDropDecision(task({ workflowState: "awaiting_acceptance" }), {
       taskId: "task-1", state: "waiting_approval", updatedAt: "2026-08-23T08:00:00.000Z",
-    }, "changes_requested")).toEqual({ reason: "请先处理 Codex 的审批或输入请求，再决定是否退回修改" });
+    }, "changes_requested")).toEqual({ reason: "请先处理 AI 的审批或输入请求，再决定是否退回修改" });
     expect(boardDropDecision(task({ workflowState: "ready" }), undefined, "completed"))
       .toEqual({ reason: "不能通过拖拽制造完成或验收；请完成真实人工验收" });
   });
