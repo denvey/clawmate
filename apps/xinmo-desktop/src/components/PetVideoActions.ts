@@ -253,6 +253,10 @@ export const PET_VIDEO_ACTIONS: Record<PetVideoAction, PetVideoActionAsset> = {
 
 const H3_PET_ROOT = "/pets/yunji-campus-h3";
 const H3_VIDEO_DURATION_MS = 4_458;
+const H3_PRECUT_MOTION_FILES: Partial<Record<PetVideoAction, string>> = {
+  idle: "idle-live-24fps.webp",
+  "flirt-close": "playful-show-live-24fps.webp",
+};
 type H3PetActionOverride = {
   durationMs: number;
   fallbackAction: PetVideoAction;
@@ -305,11 +309,12 @@ export const H3_PET_VIDEO_ACTIONS = Object.fromEntries(
     const override = H3_PET_ACTION_OVERRIDES[action as keyof typeof H3_PET_ACTION_OVERRIDES];
     const fallbackAction = override?.fallbackAction ?? action;
     const poster = `${H3_PET_ROOT}/motion/${fallbackAction}-poster.webp`;
+    const precutFile = H3_PRECUT_MOTION_FILES[action];
     return [action, {
       ...PET_VIDEO_ACTIONS[action],
       videoPath: `${H3_PET_ROOT}/video/${override?.videoFile ?? action}.mp4`,
       installed: true,
-      precutSrc: undefined,
+      precutSrc: precutFile ? `${H3_PET_ROOT}/motion/${precutFile}` : undefined,
       fallbackSrc: poster,
       reducedMotionSrc: poster,
       presentation: "portrait" as const,

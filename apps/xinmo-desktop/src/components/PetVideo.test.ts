@@ -182,6 +182,60 @@ describe("PetVideo", () => {
     expect(onEnded).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the previous pre-cut frame visible until the next animation is decoded, then swaps atomically", () => {
+    const props = {
+      loop: true,
+      durationMs: 2_875,
+      presentation: "portrait" as const,
+      label: "pet",
+      handoffDurationMs: 120,
+    };
+    const { container, rerender } = render(createElement(PetVideo, {
+      ...props,
+      precutSrc: "/idle-transparent.webp",
+    }));
+
+    fireEvent.load(container.querySelector(".pet-video__precut--incoming") as HTMLImageElement);
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toBe("/idle-transparent.webp");
+
+    rerender(createElement(PetVideo, {
+      ...props,
+      loop: false,
+      durationMs: 15_083,
+      precutSrc: "/playful-transparent.webp",
+    }));
+
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toBe("/idle-transparent.webp");
+    const incoming = container.querySelector(".pet-video__precut--incoming") as HTMLImageElement;
+    expect(incoming.getAttribute("src")).toBe("/playful-transparent.webp");
+    expect(container.querySelectorAll(".pet-video__precut")).toHaveLength(2);
+
+    fireEvent.load(incoming);
+    expect(container.querySelectorAll(".pet-video__precut")).toHaveLength(1);
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toBe("/playful-transparent.webp");
+  });
+
+  it("promotes a cached pre-cut image even when the browser does not emit another load event", () => {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(360);
+
+    const { container } = render(createElement(PetVideo, {
+      precutSrc: "/cached-transparent.webp",
+      loop: true,
+      durationMs: 2_875,
+      presentation: "portrait",
+      label: "cached pet",
+    }));
+
+    expect(container.querySelectorAll(".pet-video__precut")).toHaveLength(1);
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toBe("/cached-transparent.webp");
+    expect(container.querySelector(".pet-video")?.getAttribute("data-frame-ready")).toBe("true");
+  });
+
   it("does not show a mid-action poster when a one-shot video is the first source", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 

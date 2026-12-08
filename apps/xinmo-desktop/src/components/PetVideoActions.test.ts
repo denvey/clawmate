@@ -44,10 +44,16 @@ describe("pet video characters", () => {
         `/pets/yunji-campus-h3/video/${expectedVideoFile}.mp4`,
       );
       expect(H3_PET_VIDEO_ACTIONS[action].presentation).toBe("portrait");
-      expect(H3_PET_VIDEO_ACTIONS[action].precutSrc).toBeUndefined();
+      const expectedPrecut = action === "idle"
+        ? "/pets/yunji-campus-h3/motion/idle-live-24fps.webp"
+        : action === "flirt-close"
+          ? "/pets/yunji-campus-h3/motion/playful-show-live-24fps.webp"
+          : undefined;
+      expect(H3_PET_VIDEO_ACTIONS[action].precutSrc).toBe(expectedPrecut);
     }
     expect(H3_PET_VIDEO_ACTIONS.idle.seamlessFromIdle).toBe(true);
     expect(H3_PET_VIDEO_ACTIONS.idle.videoPath).toContain("/video/idle.mp4");
+    expect(H3_PET_VIDEO_ACTIONS.idle.precutSrc).toContain("/motion/idle-live-24fps.webp");
     expect(H3_PET_VIDEO_ACTIONS.success).toMatchObject({
       durationMs: 15_084,
       seamlessFromIdle: false,
@@ -66,6 +72,7 @@ describe("pet video characters", () => {
       durationMs: 15_084,
       seamlessFromIdle: false,
       videoPath: expect.stringContaining("/video/playful-show.mp4"),
+      precutSrc: expect.stringContaining("/motion/playful-show-live-24fps.webp"),
       fallbackSrc: expect.stringContaining("/motion/confirm-poster.webp"),
     });
     expect(H3_PET_VIDEO_ACTIONS["pat-shy"]).toMatchObject({

@@ -46,7 +46,9 @@ describe("CompanionPet", () => {
 
     expect(container.querySelector(".pet-presence")?.getAttribute("data-video-stage")).toBe("action");
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("flirt-close");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/playful-show.mp4");
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/motion/playful-show-live-24fps.webp");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
   });
 
   it("plays a life scene from the separate H3 catalog and returns to idle on media end", () => {
@@ -69,7 +71,9 @@ describe("CompanionPet", () => {
     fireEvent.ended(container.querySelector(".pet-video__source") as HTMLVideoElement);
 
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/idle.mp4");
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/motion/idle-live-24fps.webp");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
   });
 
   it("plays an additional random reward from the separate H3 catalog", () => {
@@ -107,7 +111,7 @@ describe("CompanionPet", () => {
     expect(container.querySelector(".companion-card")).toBeNull();
   });
 
-  it("renders the complete H3 character catalog when that character is selected", () => {
+  it("renders the H3 idle loop through the pre-cut animation path", () => {
     const { container } = render(
       <CompanionPet
         companion={COMPANION_FIXTURES.push}
@@ -117,12 +121,17 @@ describe("CompanionPet", () => {
     );
 
     expect(container.querySelector(".pet-presence")?.getAttribute("data-pet-character")).toBe("campus-h3");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/pets/yunji-campus-h3/video/idle.mp4");
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/pets/yunji-campus-h3/motion/idle-live-24fps.webp");
+    expect(container.querySelector(".pet-video")?.getAttribute("data-renderer")).toBe("precut-animation");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
+    expect(container.querySelector(".pet-video__canvas")).toBeNull();
     expect(container.querySelector(".pet-video")?.getAttribute("data-presentation")).toBe("portrait");
     expect(screen.getByRole("button", { name: "与桌宠互动" })).toBeTruthy();
   });
 
   it("queues H3 actions until the moving idle reaches its natural loop boundary", () => {
+    vi.useFakeTimers();
     const { container, rerender } = render(
       <CompanionPet
         companion={COMPANION_FIXTURES.push}
@@ -130,7 +139,8 @@ describe("CompanionPet", () => {
         videoActions={H3_PET_VIDEO_ACTIONS}
       />,
     );
-    const canvas = container.querySelector(".pet-video__canvas");
+    const idlePrecut = container.querySelector(".pet-video__precut") as HTMLImageElement;
+    fireEvent.load(idlePrecut);
 
     rerender(
       <CompanionPet
@@ -141,15 +151,11 @@ describe("CompanionPet", () => {
       />,
     );
 
-    expect(container.querySelector(".pet-video__canvas")).toBe(canvas);
     expect(container.querySelector(".pet-presence")?.getAttribute("data-video-stage")).toBe("queued");
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
+    expect(container.querySelector(".pet-video__precut")).toBe(idlePrecut);
 
-    const video = container.querySelector(".pet-video__source") as HTMLVideoElement;
-    video.currentTime = 4.3;
-    fireEvent.timeUpdate(video);
-    video.currentTime = 0.05;
-    fireEvent.timeUpdate(video);
+    act(() => vi.advanceTimersByTime(H3_PET_VIDEO_ACTIONS.idle.durationMs));
 
     expect(container.querySelector(".pet-presence")?.getAttribute("data-video-stage")).toBe("action");
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("attention");
@@ -181,7 +187,9 @@ describe("CompanionPet", () => {
 
     expect(container.querySelector(".pet-presence")?.getAttribute("data-video-stage")).toBe("action");
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("flirt-close");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/playful-show.mp4");
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/motion/playful-show-live-24fps.webp");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
   });
 
   it("maps a direct feedback action onto its matching pre-cut animation", () => {
@@ -195,7 +203,7 @@ describe("CompanionPet", () => {
     expect(container.querySelector(".pet-video")?.getAttribute("data-loop")).toBe("false");
   });
 
-  it("returns one-shot videos to the looping idle video when playback ends", () => {
+  it("returns one-shot videos to the looping idle WebP when playback ends", () => {
     vi.useFakeTimers();
     const { container } = render(
       <CompanionPet
@@ -213,12 +221,14 @@ describe("CompanionPet", () => {
     fireEvent.ended(container.querySelector(".pet-video__source") as HTMLVideoElement);
 
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/idle.mp4");
-    expect((container.querySelector(".pet-video__source") as HTMLVideoElement).loop).toBe(true);
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/motion/idle-live-24fps.webp");
+    expect(container.querySelector(".pet-video")?.getAttribute("data-loop")).toBe("true");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
     expect(container.querySelector(".pet-video")?.getAttribute("data-handoff-duration-ms")).toBe("220");
   });
 
-  it("uses a delayed watchdog without a reward cover when the complete interaction never reports ended", () => {
+  it("returns the complete H3 WebP interaction to idle after its one-shot duration", () => {
     vi.useFakeTimers();
     const { container } = render(
       <CompanionPet
@@ -230,11 +240,25 @@ describe("CompanionPet", () => {
       />,
     );
 
-    act(() => vi.advanceTimersByTime(H3_PET_VIDEO_ACTIONS["flirt-close"].durationMs + 999));
+    const precut = container.querySelector(".pet-video__precut") as HTMLImageElement;
+    expect(precut.getAttribute("src")).toContain("/motion/playful-show-live-24fps.webp");
+    fireEvent.load(precut);
+
+    act(() => vi.advanceTimersByTime(H3_PET_VIDEO_ACTIONS["flirt-close"].durationMs - 1));
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("flirt-close");
 
     act(() => vi.advanceTimersByTime(1));
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
+    const idlePrecut = Array.from(container.querySelectorAll(".pet-video__precut"))
+      .find((image) => image.getAttribute("src")?.includes("/motion/idle-live-24fps.webp")) as HTMLImageElement;
+    expect(idlePrecut).toBeTruthy();
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toContain("/motion/playful-show-live-24fps.webp");
+
+    fireEvent.load(idlePrecut);
+    expect(container.querySelectorAll(".pet-video__precut")).toHaveLength(1);
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toContain("/motion/idle-live-24fps.webp");
   });
 
   it("returns the Latin reward directly to idle without a decorative cover", () => {
@@ -251,7 +275,9 @@ describe("CompanionPet", () => {
     fireEvent.ended(container.querySelector(".pet-video__source") as HTMLVideoElement);
 
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/idle.mp4");
+    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+      .toContain("/motion/idle-live-24fps.webp");
+    expect(container.querySelector(".pet-video__source")).toBeNull();
   });
 
   it("returns a WebP compatibility action to idle after its one-shot duration", () => {
@@ -268,7 +294,15 @@ describe("CompanionPet", () => {
     act(() => vi.advanceTimersByTime(PET_VIDEO_ACTIONS.success.durationMs));
 
     expect(container.querySelector(".pet-figure-motion")?.getAttribute("data-video-action")).toBe("idle");
-    expect(container.querySelector(".pet-video__precut")?.getAttribute("src"))
+    const idlePrecut = Array.from(container.querySelectorAll(".pet-video__precut"))
+      .find((image) => image.getAttribute("src")?.includes("idle-live-24fps.webp")) as HTMLImageElement;
+    expect(idlePrecut).toBeTruthy();
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
+      .toContain("encourage-live-24fps.webp");
+
+    fireEvent.load(idlePrecut);
+    expect(container.querySelectorAll(".pet-video__precut")).toHaveLength(1);
+    expect(container.querySelector(".pet-video__precut--active")?.getAttribute("src"))
       .toContain("idle-live-24fps.webp");
   });
 
@@ -287,7 +321,7 @@ describe("CompanionPet", () => {
     expect(container.querySelector(".pet-video")?.classList.contains("is-mirrored")).toBe(false);
   });
 
-  it("keeps one H3 idle canvas visible while directional drag feedback changes", () => {
+  it("keeps one H3 idle WebP visible while directional drag feedback changes", () => {
     const { container, rerender } = render(
       <CompanionPet
         companion={COMPANION_FIXTURES.push}
@@ -295,7 +329,7 @@ describe("CompanionPet", () => {
         videoActions={H3_PET_VIDEO_ACTIONS}
       />,
     );
-    const canvas = container.querySelector(".pet-video__canvas");
+    const precut = container.querySelector(".pet-video__precut");
 
     rerender(
       <CompanionPet
@@ -306,9 +340,9 @@ describe("CompanionPet", () => {
       />,
     );
 
-    expect(container.querySelector(".pet-video__canvas")).toBe(canvas);
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/idle.mp4");
-    expect(container.querySelector(".pet-video__transition")?.getAttribute("src")).toContain("idle-poster.webp");
+    expect(container.querySelector(".pet-video__precut")).toBe(precut);
+    expect(container.querySelector(".pet-video__source")).toBeNull();
+    expect(container.querySelector(".pet-video__canvas")).toBeNull();
 
     rerender(
       <CompanionPet
@@ -318,8 +352,8 @@ describe("CompanionPet", () => {
       />,
     );
 
-    expect(container.querySelector(".pet-video__canvas")).toBe(canvas);
-    expect(container.querySelector(".pet-video__source")?.getAttribute("src")).toContain("/video/idle.mp4");
+    expect(container.querySelector(".pet-video__precut")).toBe(precut);
+    expect(container.querySelector(".pet-video__source")).toBeNull();
   });
 
   it("dismisses H3 notifications without jumping into the incompatible side-facing exit clip", () => {

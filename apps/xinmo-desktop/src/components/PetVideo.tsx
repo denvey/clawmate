@@ -301,6 +301,7 @@ export function PetVideo({
   const videoRef = useRef<VideoFrameElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handoffCanvasRef = useRef<HTMLCanvasElement>(null);
+  const incomingPrecutRef = useRef<HTMLImageElement>(null);
   const maskBuffers = useRef<BackgroundMaskBuffers | undefined>(undefined);
   const onLoopBoundaryRef = useRef(onLoopBoundary);
   const previousPlaybackTimeRef = useRef<number | undefined>(undefined);
@@ -308,6 +309,7 @@ export function PetVideo({
   const [videoFailed, setVideoFailed] = useState(false);
   const [precutFailed, setPrecutFailed] = useState(false);
   const [precutReady, setPrecutReady] = useState(false);
+  const [activePrecutSrc, setActivePrecutSrc] = useState<string>();
   const [fallbackFailed, setFallbackFailed] = useState(false);
   const [paintedSrc, setPaintedSrc] = useState<string>();
   const [handoffActive, setHandoffActive] = useState(false);
@@ -315,8 +317,9 @@ export function PetVideo({
   useEffect(() => setVideoFailed(false), [src]);
   useEffect(() => {
     setPrecutFailed(false);
-    setPrecutReady(false);
-  }, [precutSrc]);
+    setPrecutReady(Boolean(precutSrc && activePrecutSrc === precutSrc));
+    if (!precutSrc) setActivePrecutSrc(undefined);
+  }, [activePrecutSrc, precutSrc]);
   useEffect(() => {
     previousPlaybackTimeRef.current = undefined;
     setHandoffActive(false);
@@ -325,6 +328,12 @@ export function PetVideo({
   useEffect(() => {
     onLoopBoundaryRef.current = onLoopBoundary;
   }, [onLoopBoundary]);
+
+  const handlePrecutLoad = useCallback((loadedSrc: string) => {
+    if (loadedSrc !== precutSrc) return;
+    setPrecutReady(true);
+    setActivePrecutSrc(loadedSrc);
+  }, [precutSrc]);
 
   const observePlaybackPosition = useCallback((video: HTMLVideoElement) => {
     const playbackTime = video.currentTime;
@@ -495,6 +504,19 @@ export function PetVideo({
   const renderer = showsPrecut
     ? "precut-animation"
     : showsVideo ? "video" : showsFallbackImage ? "fallback-image" : "sprite-fallback";
+  const incomingPrecutSrc = showsPrecut && precutSrc !== activePrecutSrc
+    ? precutSrc
+    : undefined;
+
+  useEffect(() => {
+    const image = incomingPrecutRef.current;
+    if (
+      !incomingPrecutSrc
+      || !image?.complete
+      || image.naturalWidth <= 0
+    ) return;
+    handlePrecutLoad(incomingPrecutSrc);
+  }, [handlePrecutLoad, incomingPrecutSrc]);
 
   return (
     <div
@@ -506,15 +528,26 @@ export function PetVideo({
       data-frame-ready={currentFrameReady ? "true" : "false"}
       data-handoff-duration-ms={handoffDurationMs}
     >
-      {showsPrecut && precutSrc && (
+      {showsPrecut && activePrecutSrc && (
         <img
-          key={precutSrc}
-          className="pet-video__precut"
-          src={precutSrc}
+          key={activePrecutSrc}
+          className="pet-video__precut pet-video__precut--active"
+          src={activePrecutSrc}
           alt=""
           aria-hidden="true"
           draggable={false}
-          onLoad={() => setPrecutReady(true)}
+        />
+      )}
+      {incomingPrecutSrc && (
+        <img
+          key={incomingPrecutSrc}
+          ref={incomingPrecutRef}
+          className="pet-video__precut pet-video__precut--incoming"
+          src={incomingPrecutSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          onLoad={() => handlePrecutLoad(incomingPrecutSrc)}
           onError={() => setPrecutFailed(true)}
         />
       )}
